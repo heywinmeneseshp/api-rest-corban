@@ -35,6 +35,8 @@ router.post('/visitas/:visitaUuid/fotos', auth, uploadFotosLabor, laborCulturalC
 // depende de haberla creado, se valida en el controlador con los datos ya
 // consultados).
 router.get('/visitas', auth, laborCulturalController.listVisitas);
+// Evaluaciones sin revisar del revisor de la sesión (la web las abre al iniciar). Antes de '/visitas/:visitaUuid'.
+router.get('/visitas/por-revisar', auth, laborCulturalController.pendientesPorRevisar);
 router.get('/visitas/:visitaUuid', auth, laborCulturalController.getVisita);
 // Contenido de una foto (streameado desde Drive) — mismo criterio de acceso
 // que getVisita, validado en el controlador contra la visita dueña de la

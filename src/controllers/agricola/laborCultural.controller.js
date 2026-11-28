@@ -49,6 +49,15 @@ export const laborCulturalController = {
     }
   },
 
+  async pendientesPorRevisar(req, res, next) {
+    try {
+      const data = await laborCulturalService.pendientesPorRevisar(req.user);
+      ApiResponse.send(res, { statusCode: HTTP_STATUS.OK, message: 'Evaluaciones por revisar', data });
+    } catch (error) {
+      next(error);
+    }
+  },
+
   async listVisitas(req, res, next) {
     try {
       // Sin permiso dedicado: cualquier autenticado puede ver el listado de

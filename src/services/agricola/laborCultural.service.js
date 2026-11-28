@@ -238,6 +238,30 @@ async function terceraFirmaVisita() {
 }
 
 export const laborCulturalService = {
+  // Evaluaciones sin revisar que le tocan al usuario: solo si tiene un rol configurado como revisor; de sus fincas (sin fincas
+  // asignadas = todas) y sin las que registró él (no puede aprobar las suyas). La web se las abre al iniciar hasta que las revise.
+  async pendientesPorRevisar(user) {
+    await ensureTable();
+    const rolesActivos = await sequelize.query(`SELECT rol_nombre FROM ${TABLE_REVISOR} WHERE activo = 1`, { type: 'SELECT' });
+    const revisores = new Set(rolesActivos.map((r) => r.rol_nombre));
+    if (!(user?.roles || []).some((r) => revisores.has(r))) return { items: [] };
+    const fincaUuids = await getFincaUuidsPermitidas(user);
+    if (fincaUuids && !fincaUuids.length) return { items: [] };
+    const items = await sequelize.query(
+      `SELECT visita_uuid AS visitaUuid, MAX(finca_nombre) AS fincaNombre, fecha, MAX(semana_codigo) AS semanaCodigo,
+              MAX(usuario_nombre) AS usuarioNombre
+         FROM ${TABLE}
+        WHERE revisado_en IS NULL AND visita_uuid IS NOT NULL
+          AND (usuario_uuid IS NULL OR usuario_uuid <> :yo)
+          ${fincaUuids ? 'AND finca_uuid IN (:fincaUuids)' : ''}
+        GROUP BY visita_uuid, fecha
+        ORDER BY fecha ASC, MIN(created_at) ASC
+        LIMIT 50`,
+      { replacements: { yo: user?.uuid || '', fincaUuids }, type: 'SELECT' },
+    );
+    return { items };
+  },
+
   async getTerceraFirma() {
     return { usuario: await terceraFirmaVisita() };
   },
