@@ -296,7 +296,7 @@ export const capacitacionService = {
   async candidatos(user) {
     if (!puedeGestionar(user)) throw ApiError.forbidden('No tienes permiso para programar capacitaciones');
     const alcance = alcanceColaboradores(user, 'ver', null, { porPermisos: false });
-    const [colabs, usuarios] = await Promise.all([
+    const [colabs, usuarios, lugares] = await Promise.all([
       Colaborador.findAll({
         where: { estado: true, ...(alcance || {}) },
         attributes: ['uuid', 'nombre', 'apellido', 'documento', 'cargo', 'userId'],
@@ -307,6 +307,7 @@ export const capacitacionService = {
         order: [['nombre', 'ASC']],
       }),
       User.findAll({ where: { estado: true }, attributes: ['uuid', 'nombre', 'apellido', 'email', 'cargo'], order: [['nombre', 'ASC']] }),
+      AsistenciaLugar.findAll({ attributes: ['uuid', 'nombre', 'tipo'], order: [['nombre', 'ASC']] }),
     ]);
     return {
       colaboradores: colabs.map((c) => ({
@@ -319,6 +320,8 @@ export const capacitacionService = {
         tieneRostro: (c.rostros || []).length > 0,
       })),
       usuarios: usuarios.map((u) => ({ uuid: u.uuid, nombre: nombreDe(u), email: u.email, cargo: u.cargo })),
+      // Lugares (oficinas, plantas...) donde también se puede dictar la capacitación, además de las fincas.
+      lugares: lugares.map((l) => ({ uuid: l.uuid, nombre: l.nombre, tipo: l.tipo })),
     };
   },
 
