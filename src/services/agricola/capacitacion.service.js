@@ -383,35 +383,42 @@ export const capacitacionService = {
     return { yaMarcada: false, asistioEn: inv.asistioEn };
   },
 
-  // El capacitador registra con reconocimiento facial a un invitado (los que no tienen usuario, o cualquiera enrolado).
+  // Asistencia con reconocimiento facial: la toma quien la programó, quien gestiona o cualquier usuario invitado, desde su
+  // celular. Se reconoce entre TODOS los colaboradores activos con rostro enrolado; si el reconocido no estaba invitado, se
+  // agrega como invitado al registrarlo.
   async marcarBiometrico(uuid, { descriptor, respuestas }, user) {
     const cap = await findOrFail(uuid);
-    if (!esCreador(cap, user) && !puedeGestionar(user)) throw ApiError.forbidden('Solo quien programó la capacitación puede tomar la asistencia');
-    if (cap.estado !== 'ABIERTA') throw ApiError.badRequest('Habilita primero la marcación de la capacitación');
+    const yo = await invitacionDe(cap, user);
+    if (!esCreador(cap, user) && !puedeGestionar(user) && !(yo && yo.userId === user.id)) {
+      throw ApiError.forbidden('Solo quien programó la capacitación o un usuario invitado puede tomar la asistencia');
+    }
+    if (cap.estado !== 'ABIERTA') throw ApiError.badRequest('La marcación de esta capacitación no está habilitada');
     if (!descriptorValido(descriptor)) throw ApiError.badRequest('Rostro no válido, intenta de nuevo');
-    const colabIds = (cap.invitados || []).map((i) => i.colaboradorId).filter(Boolean);
-    if (!colabIds.length) throw ApiError.badRequest('No hay colaboradores invitados con rostro registrado');
     const conRostro = await Colaborador.findAll({
-      where: { id: colabIds },
-      attributes: ['id', 'uuid', 'nombre', 'apellido'],
+      where: { estado: true },
+      attributes: ['id', 'uuid', 'nombre', 'apellido', 'userId'],
       include: [{ model: ColaboradorRostro, as: 'rostros', attributes: ['descriptor'], required: true }],
     });
     const candidatos = conRostro.map((c) => ({
       id: c.id,
       uuid: c.uuid,
+      userId: c.userId,
       nombre: nombreDe(c),
       vectores: c.rostros.map((r) => (typeof r.descriptor === 'string' ? JSON.parse(r.descriptor) : r.descriptor)),
     }));
-    if (!candidatos.length) throw ApiError.badRequest('Ninguno de los invitados tiene el rostro registrado');
+    if (!candidatos.length) throw ApiError.badRequest('No hay colaboradores con el rostro registrado');
     const r = identificar(descriptor, candidatos);
     if (r.estado !== 'VERIFICADA') {
-      return { estado: r.estado === 'AMBIGUA' ? 'AMBIGUA' : 'NO_RECONOCIDA', mensaje: 'No se reconoció a ningún invitado. Intenta de nuevo con buena luz.' };
+      return { estado: r.estado === 'AMBIGUA' ? 'AMBIGUA' : 'NO_RECONOCIDA', mensaje: 'No se reconoció el rostro. Intenta de nuevo con buena luz.' };
     }
-    const inv = cap.invitados.find((i) => i.colaboradorId === r.mejor.candidato.id);
-    if (inv.asistioEn) return { estado: 'YA_MARCADA', nombre: r.mejor.candidato.nombre, asistioEn: inv.asistioEn };
+    const c = r.mejor.candidato;
+    // Su invitación (por ficha o por su usuario); si no estaba invitado, se agrega ahora.
+    let inv = (cap.invitados || []).find((i) => i.colaboradorId === c.id || (c.userId && i.userId === c.userId));
+    if (inv?.asistioEn) return { estado: 'YA_MARCADA', nombre: c.nombre, asistioEn: inv.asistioEn };
     const validas = validarRespuestas(ordenar(cap.preguntas), respuestas);
+    if (!inv) inv = await CapacitacionInvitado.create({ capacitacionId: cap.id, colaboradorId: c.id, userId: c.userId || null, createdBy: user.id });
     await registrarAsistencia(inv, { metodo: 'BIOMETRICO', respuestas: validas, registradoPor: user.id, distancia: r.mejor.distancia });
-    return { estado: 'MARCADA', nombre: r.mejor.candidato.nombre, asistioEn: inv.asistioEn };
+    return { estado: 'MARCADA', nombre: c.nombre, asistioEn: inv.asistioEn, agregado: !cap.invitados.some((i) => i.id === inv.id) };
   },
 };
 
