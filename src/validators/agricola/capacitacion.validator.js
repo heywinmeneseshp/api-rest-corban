@@ -1,0 +1,80 @@
+import Joi from 'joi';
+
+const uuidParam = Joi.string().guid({ version: 'uuidv4' }).required();
+const uuidRef = Joi.string().guid({ version: 'uuidv4' });
+const texto = (max) => Joi.string().trim().max(max).allow('', null);
+
+const cuerpo = {
+  tema: Joi.string().trim().max(200),
+  objetivos: Joi.string().trim().max(5000).allow('', null),
+  temasTratados: Joi.string().trim().max(5000).allow('', null),
+  dirigidaA: texto(255),
+  fecha: Joi.date().iso(),
+  hora: Joi.string().pattern(/^\d{2}:\d{2}$/).allow('', null),
+  duracion: texto(60),
+  competencias: texto(255),
+  frecuencia: texto(100),
+  materialDidactico: texto(255),
+  entidad: texto(150),
+  capacitadorNombre: texto(150),
+  fincaUuid: uuidRef.allow(null, ''),
+  lugarUuid: uuidRef.allow(null, ''),
+  enlaces: Joi.array().items(Joi.object({ titulo: texto(200), url: Joi.string().trim().uri({ scheme: ['http', 'https'] }).max(1000).required() })).max(30),
+  preguntas: Joi.array()
+    .items(
+      Joi.object({
+        texto: Joi.string().trim().max(500).required(),
+        tipo: Joi.string().valid('ABIERTA', 'OPCIONES').default('ABIERTA'),
+        opciones: Joi.array().items(Joi.string().trim().max(200)).max(10).when('tipo', { is: 'OPCIONES', then: Joi.array().min(2).required() }),
+      }),
+    )
+    .max(30),
+  userUuids: Joi.array().items(uuidRef).max(500),
+  colaboradorUuids: Joi.array().items(uuidRef).max(500),
+};
+
+export const crearCapacitacionSchema = Joi.object({
+  body: Joi.object({ ...cuerpo, tema: cuerpo.tema.required(), fecha: cuerpo.fecha.required() }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
+
+export const actualizarCapacitacionSchema = Joi.object({
+  body: Joi.object(cuerpo).min(1),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
+export const capacitacionUuidSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
+export const listarCapacitacionesSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({}),
+  query: Joi.object({
+    estado: Joi.string().valid('PROGRAMADA', 'ABIERTA', 'CERRADA'),
+    fincaUuid: uuidRef,
+    desde: Joi.date().iso(),
+    hasta: Joi.date().iso(),
+  }),
+});
+
+const respuestas = Joi.array()
+  .items(Joi.object({ preguntaUuid: uuidRef.required(), respuesta: Joi.string().trim().max(2000).allow('') }))
+  .max(30)
+  .default([]);
+
+export const marcarCapacitacionSchema = Joi.object({
+  body: Joi.object({ respuestas }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
+export const marcarBiometricoSchema = Joi.object({
+  body: Joi.object({ descriptor: Joi.array().items(Joi.number()).length(128).required(), respuestas }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});

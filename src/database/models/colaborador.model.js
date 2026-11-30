@@ -10,6 +10,8 @@ Colaborador.init(
     nombre: { type: DataTypes.STRING(150), allowNull: false },
     apellido: { type: DataTypes.STRING(150), allowNull: true },
     documento: { type: DataTypes.STRING(30), allowNull: true },
+    // Sexo (M/F): lo pide el formato de registro de capacitaciones.
+    sexo: { type: DataTypes.ENUM('M', 'F'), allowNull: true },
     email: { type: DataTypes.STRING(150), allowNull: true },
     cargo: { type: DataTypes.STRING(100), allowNull: true },
     // Cargo del maestro (Maestros → Cargos); `cargo` guarda la copia de su nombre.

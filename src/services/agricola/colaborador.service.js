@@ -190,6 +190,7 @@ export const colaboradorService = {
           nombre: capitalizarPalabras(payload.nombre),
           apellido: capitalizarPalabras(payload.apellido) || null,
           documento: payload.documento || null,
+          sexo: payload.sexo || null,
           telefono: payload.telefono || null,
           email: payload.email || null,
           fechaIngreso: payload.fechaIngreso ? new Date(payload.fechaIngreso).toISOString().slice(0, 10) : null,
@@ -223,6 +224,7 @@ export const colaboradorService = {
     if (payload.nombre !== undefined) data.nombre = capitalizarPalabras(payload.nombre);
     if (payload.apellido !== undefined) data.apellido = capitalizarPalabras(payload.apellido) || null;
     if (payload.documento !== undefined) data.documento = payload.documento || null;
+    if (payload.sexo !== undefined) data.sexo = payload.sexo || null;
     if (payload.telefono !== undefined) data.telefono = payload.telefono || null;
     if (payload.email !== undefined) data.email = payload.email || null;
     if (payload.fechaIngreso !== undefined) data.fechaIngreso = payload.fechaIngreso ? new Date(payload.fechaIngreso).toISOString().slice(0, 10) : null;
@@ -390,6 +392,7 @@ export const colaboradorService = {
       nombre: capitalizarPalabras(payload.nombre || yo.nombre),
       apellido: capitalizarPalabras(payload.apellido || yo.apellido) || null,
       documento: payload.documento || null,
+      sexo: payload.sexo || null,
       telefono: payload.telefono || null,
       email: yo.email || null,
       ...cargoResuelto,

@@ -274,7 +274,13 @@ export const PERMISOS_CATALOGO = [
     nombre: 'Colaboradores',
     codigo: null,
     pantallas: [
-      { nombre: 'Colaboradores', acceso: 'menu.maestros.colaboradores', app: 'campo', filas: [crud('colaborador')] },
+      {
+        nombre: 'Colaboradores',
+        acceso: 'menu.maestros.colaboradores',
+        app: 'campo',
+        filas: [crud('colaborador')],
+        especiales: [especial('capacitacion.gestionar', 'Capacitaciones: programarlas (web), habilitar la marcación y tomar asistencia biométrica (App Finca)')],
+      },
       {
         nombre: 'Asistencia',
         acceso: 'menu.asistencia',

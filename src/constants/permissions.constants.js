@@ -208,6 +208,7 @@ export const PERMISSIONS = {
   COLABORADOR_CREAR: 'colaborador.crear',
   COLABORADOR_EDITAR: 'colaborador.editar',
   COLABORADOR_ELIMINAR: 'colaborador.eliminar',
+  CAPACITACION_GESTIONAR: 'capacitacion.gestionar',
 
   LABOR_PROGRAMACION_VER: 'labor_programacion.ver',
   LABOR_PROGRAMACION_CREAR: 'labor_programacion.crear',
@@ -561,6 +562,7 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.COLABORADOR_CREAR, nombre: 'Crear colaboradores' },
   { codigo: PERMISSIONS.COLABORADOR_EDITAR, nombre: 'Editar colaboradores' },
   { codigo: PERMISSIONS.COLABORADOR_ELIMINAR, nombre: 'Eliminar colaboradores' },
+  { codigo: PERMISSIONS.CAPACITACION_GESTIONAR, nombre: 'Programar capacitaciones, habilitar la marcación y tomar asistencia biométrica' },
 
   { codigo: PERMISSIONS.LABOR_PROGRAMACION_VER, nombre: 'Ver el calendario de labores' },
   { codigo: PERMISSIONS.LABOR_PROGRAMACION_CREAR, nombre: 'Programar labores (únicas o recurrentes)' },

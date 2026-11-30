@@ -1,0 +1,415 @@
+import { Op } from 'sequelize';
+import { sequelize } from '../../database/connection.js';
+import {
+  Capacitacion,
+  CapacitacionEnlace,
+  CapacitacionPregunta,
+  CapacitacionInvitado,
+  CapacitacionRespuesta,
+  Colaborador,
+  ColaboradorRostro,
+  Finca,
+  User,
+  AsistenciaLugar,
+} from '../../database/associations.js';
+import { ApiError } from '../../utils/ApiError.js';
+import { ROLES } from '../../constants/roles.constants.js';
+import { PERMISSIONS } from '../../constants/permissions.constants.js';
+import { alcanceColaboradores } from './colaborador.service.js';
+import { identificar, descriptorValido } from './asistencia.service.js';
+
+// Capacitaciones (Colaboradores). Se programan en la web (quien tenga `capacitacion.gestionar`), se invita a usuarios y a
+// colaboradores sin usuario; el creador habilita la marcación desde App Finca. Los invitados con usuario marcan ellos mismos
+// respondiendo las preguntas (si las hay); a los demás los registra el capacitador con reconocimiento facial.
+
+const esAdmin = (user) => (user?.roles || []).includes(ROLES.ADMINISTRADOR);
+const puedeGestionar = (user) => esAdmin(user) || (user?.permissions || []).includes(PERMISSIONS.CAPACITACION_GESTIONAR);
+const esCreador = (cap, user) => Boolean(user?.id) && cap.createdBy === user.id;
+const nombreDe = (x) => (x ? `${x.nombre || ''} ${x.apellido || ''}`.trim() : null);
+
+const CAMPOS = ['tema', 'objetivos', 'temasTratados', 'dirigidaA', 'fecha', 'hora', 'duracion', 'competencias', 'frecuencia', 'materialDidactico', 'entidad', 'capacitadorNombre'];
+
+const INCLUDE_INVITADOS = {
+  model: CapacitacionInvitado,
+  as: 'invitados',
+  include: [
+    { model: User, as: 'usuario', attributes: ['id', 'uuid', 'nombre', 'apellido', 'cargo', 'firmaDriveId'] },
+    {
+      model: Colaborador,
+      as: 'colaborador',
+      attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'sexo', 'cargo', 'userId'],
+      include: [{ model: Finca, as: 'finca', attributes: ['uuid', 'nombre'] }],
+    },
+    { model: CapacitacionRespuesta, as: 'respuestas', attributes: ['preguntaId', 'respuesta'] },
+  ],
+};
+
+const INCLUDE_DETALLE = [
+  { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'] },
+  { model: AsistenciaLugar, as: 'lugar', attributes: ['id', 'uuid', 'nombre'], paranoid: false },
+  { model: User, as: 'creador', attributes: ['id', 'uuid', 'nombre', 'apellido', 'cargo', 'firmaDriveId'] },
+  { model: CapacitacionEnlace, as: 'enlaces', attributes: ['titulo', 'url', 'orden'] },
+  { model: CapacitacionPregunta, as: 'preguntas', attributes: ['id', 'uuid', 'texto', 'tipo', 'opciones', 'orden'] },
+  INCLUDE_INVITADOS,
+];
+
+const ordenar = (lista) => [...(lista || [])].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0));
+const opcionesDe = (p) => (typeof p.opciones === 'string' ? JSON.parse(p.opciones) : p.opciones) || [];
+
+function serializarInvitado(inv, preguntasPorId, { conRespuestas }) {
+  const c = inv.colaborador;
+  const u = inv.usuario;
+  return {
+    uuid: inv.uuid,
+    tipo: u ? 'USUARIO' : 'COLABORADOR',
+    nombre: nombreDe(c) || nombreDe(u) || '—',
+    documento: c?.documento || null,
+    sexo: c?.sexo || null,
+    cargo: c?.cargo || u?.cargo || null,
+    fincaNombre: c?.finca?.nombre || null,
+    usuarioUuid: u?.uuid || null,
+    colaboradorUuid: c?.uuid || null,
+    tieneFirma: Boolean(u?.firmaDriveId),
+    asistioEn: inv.asistioEn,
+    metodo: inv.metodo,
+    ...(conRespuestas
+      ? {
+          respuestas: (inv.respuestas || []).map((r) => ({
+            preguntaUuid: preguntasPorId.get(r.preguntaId)?.uuid || null,
+            pregunta: preguntasPorId.get(r.preguntaId)?.texto || '',
+            respuesta: r.respuesta,
+          })),
+        }
+      : {}),
+  };
+}
+
+function serializar(cap, user, { detalle = true } = {}) {
+  const gestiona = puedeGestionar(user) || esCreador(cap, user);
+  const preguntas = ordenar(cap.preguntas);
+  const preguntasPorId = new Map(preguntas.map((p) => [p.id, p]));
+  const invitados = (cap.invitados || []).map((i) => serializarInvitado(i, preguntasPorId, { conRespuestas: gestiona }));
+  const base = {
+    uuid: cap.uuid,
+    ...Object.fromEntries(CAMPOS.map((k) => [k, cap[k] ?? null])),
+    estado: cap.estado,
+    habilitadaEn: cap.habilitadaEn,
+    cerradaEn: cap.cerradaEn,
+    finca: cap.finca ? { uuid: cap.finca.uuid, nombre: cap.finca.nombre } : null,
+    lugar: cap.lugar ? { uuid: cap.lugar.uuid, nombre: cap.lugar.nombre } : null,
+    creador: cap.creador ? { uuid: cap.creador.uuid, nombre: nombreDe(cap.creador), cargo: cap.creador.cargo || null, tieneFirma: Boolean(cap.creador.firmaDriveId) } : null,
+    soyCreador: esCreador(cap, user),
+    puedoGestionar: gestiona,
+    totalInvitados: invitados.length,
+    totalAsistentes: invitados.filter((i) => i.asistioEn).length,
+    totalPreguntas: preguntas.length,
+  };
+  if (!detalle) return base;
+  return {
+    ...base,
+    enlaces: ordenar(cap.enlaces).map((e) => ({ titulo: e.titulo, url: e.url })),
+    preguntas: preguntas.map((p) => ({ uuid: p.uuid, texto: p.texto, tipo: p.tipo, opciones: opcionesDe(p) })),
+    invitados: gestiona ? invitados : [],
+  };
+}
+
+async function findOrFail(uuid, opts = {}) {
+  const cap = await Capacitacion.findOne({ where: { uuid }, include: INCLUDE_DETALLE, ...opts });
+  if (!cap) throw ApiError.notFound('Capacitación no encontrada');
+  return cap;
+}
+
+// Invitación del usuario de la sesión: por su usuario o por su ficha de colaborador vinculada.
+async function invitacionDe(cap, user) {
+  if (!user?.id) return null;
+  const colab = await Colaborador.findOne({ where: { userId: user.id }, attributes: ['id'] });
+  return (cap.invitados || []).find((i) => i.userId === user.id || (colab && i.colaboradorId === colab.id)) || null;
+}
+
+async function resolverUbicacion(payload) {
+  const out = {};
+  if (payload.fincaUuid !== undefined) {
+    if (payload.fincaUuid) {
+      const f = await Finca.findOne({ where: { uuid: payload.fincaUuid }, attributes: ['id'] });
+      if (!f) throw ApiError.badRequest('Finca no encontrada');
+      out.fincaId = f.id;
+    } else out.fincaId = null;
+  }
+  if (payload.lugarUuid !== undefined) {
+    if (payload.lugarUuid) {
+      const l = await AsistenciaLugar.findOne({ where: { uuid: payload.lugarUuid }, attributes: ['id'] });
+      if (!l) throw ApiError.badRequest('Lugar no encontrado');
+      out.lugarId = l.id;
+    } else out.lugarId = null;
+  }
+  return out;
+}
+
+// Invitados: usuarios y colaboradores. Un colaborador con usuario queda como un solo invitado (marca él mismo). Se conservan
+// los que ya estaban (con su asistencia); se quitan los que salieron de la lista, salvo los que ya asistieron.
+async function guardarInvitados(cap, { userUuids = [], colaboradorUuids = [] }, actorId, transaction) {
+  const usuarios = userUuids.length ? await User.findAll({ where: { uuid: userUuids }, attributes: ['id'], transaction }) : [];
+  const colabs = colaboradorUuids.length ? await Colaborador.findAll({ where: { uuid: colaboradorUuids }, attributes: ['id', 'userId'], transaction }) : [];
+  const fichas = usuarios.length ? await Colaborador.findAll({ where: { userId: usuarios.map((u) => u.id) }, attributes: ['id', 'userId'], transaction }) : [];
+  const fichaDeUsuario = new Map(fichas.map((c) => [c.userId, c.id]));
+
+  const deseados = new Map(); // clave -> { userId, colaboradorId }
+  for (const u of usuarios) deseados.set(`u${u.id}`, { userId: u.id, colaboradorId: fichaDeUsuario.get(u.id) || null });
+  for (const c of colabs) {
+    if (c.userId) {
+      if (!deseados.has(`u${c.userId}`)) deseados.set(`u${c.userId}`, { userId: c.userId, colaboradorId: c.id });
+    } else deseados.set(`c${c.id}`, { userId: null, colaboradorId: c.id });
+  }
+
+  const actuales = await CapacitacionInvitado.findAll({ where: { capacitacionId: cap.id }, transaction });
+  const claveDe = (i) => (i.userId ? `u${i.userId}` : `c${i.colaboradorId}`);
+  const actualesPorClave = new Map(actuales.map((i) => [claveDe(i), i]));
+
+  const aBorrar = actuales.filter((i) => !deseados.has(claveDe(i)) && !i.asistioEn).map((i) => i.id);
+  if (aBorrar.length) await CapacitacionInvitado.destroy({ where: { id: aBorrar }, transaction });
+  const nuevos = [...deseados.entries()].filter(([k]) => !actualesPorClave.has(k)).map(([, v]) => ({ capacitacionId: cap.id, ...v, createdBy: actorId }));
+  if (nuevos.length) await CapacitacionInvitado.bulkCreate(nuevos, { transaction });
+}
+
+async function guardarEnlacesYPreguntas(cap, payload, actorId, transaction) {
+  if (payload.enlaces !== undefined) {
+    await CapacitacionEnlace.destroy({ where: { capacitacionId: cap.id }, transaction });
+    const enlaces = (payload.enlaces || []).filter((e) => e?.url);
+    if (enlaces.length) {
+      await CapacitacionEnlace.bulkCreate(enlaces.map((e, i) => ({ capacitacionId: cap.id, titulo: e.titulo || null, url: e.url, orden: i, createdBy: actorId })), { transaction });
+    }
+  }
+  if (payload.preguntas !== undefined) {
+    const yaRespondieron = await CapacitacionRespuesta.count({
+      include: [{ model: CapacitacionPregunta, as: 'pregunta', where: { capacitacionId: cap.id }, attributes: [] }],
+      transaction,
+    });
+    const preguntas = (payload.preguntas || []).filter((p) => p?.texto?.trim());
+    if (yaRespondieron) {
+      // Con respuestas guardadas no se reemplazan (se perderían): solo se permite dejarlas igual.
+      const actuales = await CapacitacionPregunta.findAll({ where: { capacitacionId: cap.id }, order: [['orden', 'ASC']], transaction });
+      const igual = actuales.length === preguntas.length && actuales.every((a, i) => a.texto === preguntas[i].texto.trim());
+      if (!igual) throw ApiError.badRequest('Ya hay respuestas registradas: no se pueden cambiar las preguntas');
+      return;
+    }
+    await CapacitacionPregunta.destroy({ where: { capacitacionId: cap.id }, transaction });
+    if (preguntas.length) {
+      await CapacitacionPregunta.bulkCreate(
+        preguntas.map((p, i) => ({
+          capacitacionId: cap.id,
+          texto: p.texto.trim(),
+          tipo: p.tipo === 'OPCIONES' ? 'OPCIONES' : 'ABIERTA',
+          opciones: p.tipo === 'OPCIONES' ? (p.opciones || []).map((o) => String(o).trim()).filter(Boolean) : null,
+          orden: i,
+          createdBy: actorId,
+        })),
+        { transaction },
+      );
+    }
+  }
+}
+
+// Respuestas obligatorias: una por pregunta; en las de opciones, una de las opciones.
+function validarRespuestas(preguntas, respuestas = []) {
+  const porPregunta = new Map((respuestas || []).map((r) => [r.preguntaUuid, String(r.respuesta ?? '').trim()]));
+  return preguntas.map((p) => {
+    const valor = porPregunta.get(p.uuid);
+    if (!valor) throw ApiError.badRequest(`Responde la pregunta: ${p.texto}`);
+    if (p.tipo === 'OPCIONES' && !opcionesDe(p).includes(valor)) throw ApiError.badRequest(`Elige una de las opciones en: ${p.texto}`);
+    return { preguntaId: p.id, respuesta: valor };
+  });
+}
+
+async function registrarAsistencia(inv, { metodo, respuestas, registradoPor, distancia = null }) {
+  await sequelize.transaction(async (transaction) => {
+    await CapacitacionRespuesta.destroy({ where: { invitadoId: inv.id }, transaction });
+    if (respuestas.length) await CapacitacionRespuesta.bulkCreate(respuestas.map((r) => ({ ...r, invitadoId: inv.id, createdBy: registradoPor })), { transaction });
+    await inv.update({ asistioEn: new Date(), metodo, registradoPor, distancia }, { transaction });
+  });
+}
+
+export const capacitacionService = {
+  async listar(query, user) {
+    if (!puedeGestionar(user)) throw ApiError.forbidden('No tienes permiso para ver las capacitaciones');
+    const where = {};
+    if (query.estado) where.estado = query.estado;
+    if (query.fincaUuid) {
+      const f = await Finca.findOne({ where: { uuid: query.fincaUuid }, attributes: ['id'] });
+      where.fincaId = f ? f.id : -1;
+    }
+    if (query.desde || query.hasta) where.fecha = { ...(query.desde ? { [Op.gte]: query.desde } : {}), ...(query.hasta ? { [Op.lte]: query.hasta } : {}) };
+    const filas = await Capacitacion.findAll({
+      where,
+      include: [
+        { model: Finca, as: 'finca', attributes: ['uuid', 'nombre'] },
+        { model: AsistenciaLugar, as: 'lugar', attributes: ['uuid', 'nombre'], paranoid: false },
+        { model: User, as: 'creador', attributes: ['id', 'uuid', 'nombre', 'apellido', 'cargo', 'firmaDriveId'] },
+        { model: CapacitacionPregunta, as: 'preguntas', attributes: ['id'] },
+        { model: CapacitacionInvitado, as: 'invitados', attributes: ['id', 'asistioEn'] },
+      ],
+      order: [['fecha', 'DESC'], ['id', 'DESC']],
+    });
+    return { items: filas.map((c) => serializar(c, user, { detalle: false })) };
+  },
+
+  // Para App Finca: las capacitaciones abiertas o programadas donde está invitado, y las que creó (sin cerrar).
+  async mias(user) {
+    const colab = await Colaborador.findOne({ where: { userId: user.id }, attributes: ['id'] });
+    const invitaciones = await CapacitacionInvitado.findAll({
+      where: { [Op.or]: [{ userId: user.id }, ...(colab ? [{ colaboradorId: colab.id }] : [])] },
+      attributes: ['capacitacionId', 'asistioEn'],
+    });
+    const ids = invitaciones.map((i) => i.capacitacionId);
+    const filas = await Capacitacion.findAll({
+      where: { estado: { [Op.ne]: 'CERRADA' }, [Op.or]: [{ createdBy: user.id }, ...(ids.length ? [{ id: ids }] : [])] },
+      include: [
+        { model: Finca, as: 'finca', attributes: ['uuid', 'nombre'] },
+        { model: AsistenciaLugar, as: 'lugar', attributes: ['uuid', 'nombre'], paranoid: false },
+        { model: User, as: 'creador', attributes: ['id', 'uuid', 'nombre', 'apellido', 'cargo', 'firmaDriveId'] },
+        { model: CapacitacionPregunta, as: 'preguntas', attributes: ['id'] },
+        { model: CapacitacionInvitado, as: 'invitados', attributes: ['id', 'asistioEn'] },
+      ],
+      order: [['fecha', 'ASC'], ['id', 'ASC']],
+    });
+    const marcada = new Map(invitaciones.map((i) => [i.capacitacionId, i.asistioEn]));
+    return {
+      items: filas.map((c) => ({
+        ...serializar(c, user, { detalle: false }),
+        soyInvitado: marcada.has(c.id),
+        miAsistencia: marcada.get(c.id) || null,
+      })),
+    };
+  },
+
+  async detalle(uuid, user) {
+    const cap = await findOrFail(uuid);
+    const inv = await invitacionDe(cap, user);
+    if (!inv && !puedeGestionar(user) && !esCreador(cap, user)) throw ApiError.forbidden('No estás invitado a esta capacitación');
+    return {
+      ...serializar(cap, user),
+      soyInvitado: Boolean(inv),
+      miAsistencia: inv?.asistioEn || null,
+    };
+  },
+
+  // A quién se puede invitar: colaboradores activos de su alcance (con o sin usuario) y usuarios activos.
+  async candidatos(user) {
+    if (!puedeGestionar(user)) throw ApiError.forbidden('No tienes permiso para programar capacitaciones');
+    const alcance = alcanceColaboradores(user, 'ver', null, { porPermisos: false });
+    const [colabs, usuarios] = await Promise.all([
+      Colaborador.findAll({
+        where: { estado: true, ...(alcance || {}) },
+        attributes: ['uuid', 'nombre', 'apellido', 'documento', 'cargo', 'userId'],
+        include: [
+          { model: Finca, as: 'finca', attributes: ['nombre'] },
+          { model: ColaboradorRostro, as: 'rostros', attributes: ['id'], required: false },
+        ],
+        order: [['nombre', 'ASC']],
+      }),
+      User.findAll({ where: { estado: true }, attributes: ['uuid', 'nombre', 'apellido', 'email', 'cargo'], order: [['nombre', 'ASC']] }),
+    ]);
+    return {
+      colaboradores: colabs.map((c) => ({
+        uuid: c.uuid,
+        nombre: nombreDe(c),
+        documento: c.documento,
+        cargo: c.cargo,
+        fincaNombre: c.finca?.nombre || null,
+        tieneUsuario: Boolean(c.userId),
+        tieneRostro: (c.rostros || []).length > 0,
+      })),
+      usuarios: usuarios.map((u) => ({ uuid: u.uuid, nombre: nombreDe(u), email: u.email, cargo: u.cargo })),
+    };
+  },
+
+  async crear(payload, user) {
+    if (!puedeGestionar(user)) throw ApiError.forbidden('No tienes permiso para programar capacitaciones');
+    const ubic = await resolverUbicacion(payload);
+    const uuid = await sequelize.transaction(async (transaction) => {
+      const cap = await Capacitacion.create(
+        { ...Object.fromEntries(CAMPOS.filter((k) => payload[k] !== undefined).map((k) => [k, payload[k] || null])), ...ubic, createdBy: user.id },
+        { transaction },
+      );
+      await guardarEnlacesYPreguntas(cap, payload, user.id, transaction);
+      await guardarInvitados(cap, payload, user.id, transaction);
+      return cap.uuid;
+    });
+    return this.detalle(uuid, user);
+  },
+
+  async actualizar(uuid, payload, user) {
+    const cap = await Capacitacion.findOne({ where: { uuid } });
+    if (!cap) throw ApiError.notFound('Capacitación no encontrada');
+    if (!puedeGestionar(user) && !esCreador(cap, user)) throw ApiError.forbidden('No puedes editar esta capacitación');
+    if (cap.estado === 'CERRADA') throw ApiError.badRequest('La capacitación está cerrada');
+    const ubic = await resolverUbicacion(payload);
+    await sequelize.transaction(async (transaction) => {
+      await cap.update({ ...Object.fromEntries(CAMPOS.filter((k) => payload[k] !== undefined).map((k) => [k, payload[k] || null])), ...ubic, updatedBy: user.id }, { transaction });
+      await guardarEnlacesYPreguntas(cap, payload, user.id, transaction);
+      if (payload.userUuids !== undefined || payload.colaboradorUuids !== undefined) await guardarInvitados(cap, payload, user.id, transaction);
+    });
+    return this.detalle(uuid, user);
+  },
+
+  async eliminar(uuid, user) {
+    const cap = await Capacitacion.findOne({ where: { uuid } });
+    if (!cap) throw ApiError.notFound('Capacitación no encontrada');
+    if (!puedeGestionar(user) && !esCreador(cap, user)) throw ApiError.forbidden('No puedes eliminar esta capacitación');
+    await cap.update({ deletedBy: user.id });
+    await cap.destroy();
+  },
+
+  async cambiarEstado(uuid, estado, user) {
+    const cap = await Capacitacion.findOne({ where: { uuid } });
+    if (!cap) throw ApiError.notFound('Capacitación no encontrada');
+    if (!esCreador(cap, user) && !esAdmin(user) && !puedeGestionar(user)) throw ApiError.forbidden('Solo quien programó la capacitación puede habilitarla o cerrarla');
+    if (estado === 'ABIERTA') await cap.update({ estado, habilitadaEn: cap.habilitadaEn || new Date(), cerradaEn: null, updatedBy: user.id });
+    else await cap.update({ estado, cerradaEn: new Date(), updatedBy: user.id });
+    return this.detalle(uuid, user);
+  },
+
+  // El invitado marca su propia asistencia (App Finca), respondiendo las preguntas.
+  async marcar(uuid, { respuestas }, user) {
+    const cap = await findOrFail(uuid);
+    if (cap.estado !== 'ABIERTA') throw ApiError.badRequest('La marcación de esta capacitación no está habilitada');
+    const inv = await invitacionDe(cap, user);
+    if (!inv) throw ApiError.forbidden('No estás invitado a esta capacitación');
+    if (inv.asistioEn) return { yaMarcada: true, asistioEn: inv.asistioEn };
+    const validas = validarRespuestas(ordenar(cap.preguntas), respuestas);
+    await registrarAsistencia(inv, { metodo: 'APP', respuestas: validas, registradoPor: user.id });
+    return { yaMarcada: false, asistioEn: inv.asistioEn };
+  },
+
+  // El capacitador registra con reconocimiento facial a un invitado (los que no tienen usuario, o cualquiera enrolado).
+  async marcarBiometrico(uuid, { descriptor, respuestas }, user) {
+    const cap = await findOrFail(uuid);
+    if (!esCreador(cap, user) && !puedeGestionar(user)) throw ApiError.forbidden('Solo quien programó la capacitación puede tomar la asistencia');
+    if (cap.estado !== 'ABIERTA') throw ApiError.badRequest('Habilita primero la marcación de la capacitación');
+    if (!descriptorValido(descriptor)) throw ApiError.badRequest('Rostro no válido, intenta de nuevo');
+    const colabIds = (cap.invitados || []).map((i) => i.colaboradorId).filter(Boolean);
+    if (!colabIds.length) throw ApiError.badRequest('No hay colaboradores invitados con rostro registrado');
+    const conRostro = await Colaborador.findAll({
+      where: { id: colabIds },
+      attributes: ['id', 'uuid', 'nombre', 'apellido'],
+      include: [{ model: ColaboradorRostro, as: 'rostros', attributes: ['descriptor'], required: true }],
+    });
+    const candidatos = conRostro.map((c) => ({
+      id: c.id,
+      uuid: c.uuid,
+      nombre: nombreDe(c),
+      vectores: c.rostros.map((r) => (typeof r.descriptor === 'string' ? JSON.parse(r.descriptor) : r.descriptor)),
+    }));
+    if (!candidatos.length) throw ApiError.badRequest('Ninguno de los invitados tiene el rostro registrado');
+    const r = identificar(descriptor, candidatos);
+    if (r.estado !== 'VERIFICADA') {
+      return { estado: r.estado === 'AMBIGUA' ? 'AMBIGUA' : 'NO_RECONOCIDA', mensaje: 'No se reconoció a ningún invitado. Intenta de nuevo con buena luz.' };
+    }
+    const inv = cap.invitados.find((i) => i.colaboradorId === r.mejor.candidato.id);
+    if (inv.asistioEn) return { estado: 'YA_MARCADA', nombre: r.mejor.candidato.nombre, asistioEn: inv.asistioEn };
+    const validas = validarRespuestas(ordenar(cap.preguntas), respuestas);
+    await registrarAsistencia(inv, { metodo: 'BIOMETRICO', respuestas: validas, registradoPor: user.id, distancia: r.mejor.distancia });
+    return { estado: 'MARCADA', nombre: r.mejor.candidato.nombre, asistioEn: inv.asistioEn };
+  },
+};
+
+export default capacitacionService;

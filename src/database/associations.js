@@ -117,6 +117,7 @@ import { ComprobanteAspersionKml } from './models/comprobanteAspersionKml.model.
 import { AsistenciaAvisoJornada } from './models/asistenciaAvisoJornada.model.js';
 import { AsistenciaAvisoSuperior } from './models/asistenciaAvisoSuperior.model.js';
 import { AsistenciaNovedad } from './models/asistenciaNovedad.model.js';
+import { Capacitacion, CapacitacionEnlace, CapacitacionPregunta, CapacitacionInvitado, CapacitacionRespuesta } from './models/capacitacion.model.js';
 import { AspersionCantidadAjuste } from './models/aspersionCantidadAjuste.model.js';
 import { IngredienteActivo } from './models/ingredienteActivo.model.js';
 import { FracCodigo } from './models/fracCodigo.model.js';
@@ -866,6 +867,19 @@ export const setupAssociations = () => {
   ComprobanteAspersionParte.belongsTo(ComprobanteAspersion, { foreignKey: 'comprobanteId', as: 'comprobante' });
   AspersionCantidadAjuste.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
   AsistenciaNovedad.belongsTo(Colaborador, { foreignKey: 'colaboradorId', as: 'colaborador' });
+
+  // Capacitaciones (Colaboradores).
+  Capacitacion.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  Capacitacion.belongsTo(AsistenciaLugar, { foreignKey: 'lugarId', as: 'lugar', constraints: false });
+  Capacitacion.belongsTo(User, { foreignKey: 'createdBy', as: 'creador', constraints: false });
+  Capacitacion.hasMany(CapacitacionEnlace, { foreignKey: 'capacitacionId', as: 'enlaces' });
+  Capacitacion.hasMany(CapacitacionPregunta, { foreignKey: 'capacitacionId', as: 'preguntas' });
+  Capacitacion.hasMany(CapacitacionInvitado, { foreignKey: 'capacitacionId', as: 'invitados' });
+  CapacitacionInvitado.belongsTo(Capacitacion, { foreignKey: 'capacitacionId', as: 'capacitacion' });
+  CapacitacionInvitado.belongsTo(User, { foreignKey: 'userId', as: 'usuario', constraints: false });
+  CapacitacionInvitado.belongsTo(Colaborador, { foreignKey: 'colaboradorId', as: 'colaborador', constraints: false });
+  CapacitacionInvitado.hasMany(CapacitacionRespuesta, { foreignKey: 'invitadoId', as: 'respuestas' });
+  CapacitacionRespuesta.belongsTo(CapacitacionPregunta, { foreignKey: 'preguntaId', as: 'pregunta' });
   ComprobanteAspersionParticipante.belongsTo(ComprobanteAspersion, { foreignKey: 'comprobanteId', as: 'comprobante' });
   ComprobanteAspersionParticipante.belongsTo(Colaborador, { foreignKey: 'colaboradorId', as: 'colaborador' });
   withAuditAssociations(ComprobanteAspersion);
@@ -1001,6 +1015,11 @@ export {
   AsistenciaAvisoJornada,
   AsistenciaAvisoSuperior,
   AsistenciaNovedad,
+  Capacitacion,
+  CapacitacionEnlace,
+  CapacitacionPregunta,
+  CapacitacionInvitado,
+  CapacitacionRespuesta,
   UsuarioLugar,
   IngredienteActivo,
   FracCodigo,
