@@ -15,7 +15,8 @@ import {
 import { ApiError } from '../../utils/ApiError.js';
 import { ROLES } from '../../constants/roles.constants.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
-import { alcanceColaboradores } from './colaborador.service.js';
+import { alcanceColaboradores, validarDocumentoUnico } from './colaborador.service.js';
+import { resolverCargo } from '../seguridad/cargo.service.js';
 import { identificar, descriptorValido } from './asistencia.service.js';
 import { mailService } from '../sistema/mail.service.js';
 import { logger } from '../../utils/logger.js';
@@ -107,7 +108,7 @@ const INCLUDE_INVITADOS = {
     {
       model: Colaborador,
       as: 'colaborador',
-      attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'sexo', 'cargo', 'userId'],
+      attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'sexo', 'cargo', 'userId', 'firmaTrazos'],
       include: [{ model: Finca, as: 'finca', attributes: ['uuid', 'nombre'] }],
     },
     { model: CapacitacionRespuesta, as: 'respuestas', attributes: ['preguntaId', 'respuesta', 'correcta'] },
@@ -143,6 +144,8 @@ function serializarInvitado(inv, preguntasPorId, { conRespuestas }) {
     usuarioUuid: u?.uuid || null,
     colaboradorUuid: c?.uuid || null,
     tieneFirma: Boolean(u?.firmaDriveId),
+    // Firma dibujada en App Finca (de su ficha de colaborador), para el registro.
+    firmaTrazos: (typeof c?.firmaTrazos === 'string' ? JSON.parse(c.firmaTrazos) : c?.firmaTrazos) || null,
     asistioEn: inv.asistioEn,
     metodo: inv.metodo,
     calificacion: calificacionDe(inv),
@@ -376,6 +379,34 @@ async function programarSiguiente(cap, user) {
   return nueva;
 }
 
+// Ficha del colaborador al marcar: si le falta cédula, sexo, cargo o firma se piden en ese momento. Primero se aplican los
+// datos que llegaron (actualizando la ficha) y luego se revisa qué sigue faltando. La firma no falta si el usuario vinculado
+// tiene firma en su perfil.
+async function completarFicha(colaboradorId, datos, actorId) {
+  const c = await Colaborador.findByPk(colaboradorId, {
+    attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'sexo', 'cargo', 'cargoId', 'userId', 'firmaTrazos'],
+    include: [{ model: User, as: 'usuario', attributes: ['id', 'firmaDriveId'] }],
+  });
+  if (!c) return { faltan: [] };
+  if (datos && Object.keys(datos).length) {
+    const cambio = { updatedBy: actorId };
+    if (datos.documento && !c.documento) {
+      await validarDocumentoUnico(datos.documento, c.id);
+      cambio.documento = datos.documento.trim();
+    }
+    if (datos.sexo && !c.sexo) cambio.sexo = datos.sexo;
+    if (datos.cargo && !c.cargo) Object.assign(cambio, await resolverCargo(datos.cargo, { crearSiNoExiste: true, actorId }));
+    if (datos.firma && !c.firmaTrazos) cambio.firmaTrazos = datos.firma;
+    await c.update(cambio);
+  }
+  const faltan = [];
+  if (!c.documento) faltan.push('documento');
+  if (!c.sexo) faltan.push('sexo');
+  if (!c.cargo) faltan.push('cargo');
+  if (!c.firmaTrazos && !c.usuario?.firmaDriveId) faltan.push('firma');
+  return { faltan, colaborador: { uuid: c.uuid, nombre: nombreDe(c) } };
+}
+
 export const capacitacionService = {
   async listar(query, user) {
     if (!puedeGestionar(user)) throw ApiError.forbidden('No tienes permiso para ver las capacitaciones');
@@ -538,13 +569,19 @@ export const capacitacionService = {
   },
 
   // El invitado marca su propia asistencia (App Finca), respondiendo las preguntas.
-  async marcar(uuid, { respuestas }, user) {
+  async marcar(uuid, { respuestas, datos }, user) {
     const cap = await findOrFail(uuid);
     if (cap.estado !== 'ABIERTA') throw ApiError.badRequest('La marcación de esta capacitación no está habilitada');
     const inv = await invitacionDe(cap, user);
     if (!inv) throw ApiError.forbidden('No estás invitado a esta capacitación');
     if (inv.asistioEn) return { yaMarcada: true, asistioEn: inv.asistioEn };
     const validas = validarRespuestas(ordenar(cap.preguntas), respuestas);
+    // Su ficha de colaborador (por la invitación o por su usuario): si le faltan datos, se piden antes de registrar.
+    const fichaId = inv.colaboradorId || (await Colaborador.findOne({ where: { userId: user.id }, attributes: ['id'] }))?.id;
+    if (fichaId) {
+      const { faltan, colaborador } = await completarFicha(fichaId, datos, user.id);
+      if (faltan.length) return { estado: 'FALTAN_DATOS', faltan, nombre: colaborador.nombre };
+    }
     await registrarAsistencia(inv, { metodo: 'APP', respuestas: validas, registradoPor: user.id });
     return { yaMarcada: false, asistioEn: inv.asistioEn, ...resultadoDe(ordenar(cap.preguntas), validas) };
   },
@@ -552,7 +589,7 @@ export const capacitacionService = {
   // Asistencia con reconocimiento facial: la toma quien la programó, quien gestiona o cualquier usuario invitado, desde su
   // celular. Se reconoce entre TODOS los colaboradores activos con rostro enrolado; si el reconocido no estaba invitado, se
   // agrega como invitado al registrarlo.
-  async marcarBiometrico(uuid, { descriptor, respuestas }, user) {
+  async marcarBiometrico(uuid, { descriptor, respuestas, datos }, user) {
     const cap = await findOrFail(uuid);
     const yo = await invitacionDe(cap, user);
     if (!esCreador(cap, user) && !puedeGestionar(user) && !(yo && yo.userId === user.id)) {
@@ -582,6 +619,9 @@ export const capacitacionService = {
     let inv = (cap.invitados || []).find((i) => i.colaboradorId === c.id || (c.userId && i.userId === c.userId));
     if (inv?.asistioEn) return { estado: 'YA_MARCADA', nombre: c.nombre, asistioEn: inv.asistioEn };
     const validas = validarRespuestas(ordenar(cap.preguntas), respuestas);
+    // Si a su ficha le faltan datos, se piden (la app reenvía el mismo rostro con los datos) antes de registrar.
+    const { faltan } = await completarFicha(c.id, datos, user.id);
+    if (faltan.length) return { estado: 'FALTAN_DATOS', faltan, nombre: c.nombre };
     if (!inv) inv = await CapacitacionInvitado.create({ capacitacionId: cap.id, colaboradorId: c.id, userId: c.userId || null, createdBy: user.id });
     await registrarAsistencia(inv, { metodo: 'BIOMETRICO', respuestas: validas, registradoPor: user.id, distancia: r.mejor.distancia });
     return { estado: 'MARCADA', nombre: c.nombre, asistioEn: inv.asistioEn, agregado: !cap.invitados.some((i) => i.id === inv.id), ...resultadoDe(ordenar(cap.preguntas), validas) };

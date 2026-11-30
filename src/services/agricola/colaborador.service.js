@@ -74,7 +74,7 @@ async function resolverLugarPredeterminado({ fincaUuid, lugarUuid }, user, { sol
   return { fincaId, lugarId: null };
 }
 
-async function validarDocumentoUnico(documento, exceptoId = null) {
+export async function validarDocumentoUnico(documento, exceptoId = null) {
   const doc = normalizarDocumento(documento);
   if (!doc) return;
   const [otro] = await sequelize.query(

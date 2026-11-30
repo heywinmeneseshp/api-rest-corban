@@ -12,6 +12,8 @@ Colaborador.init(
     documento: { type: DataTypes.STRING(30), allowNull: true },
     // Sexo (M/F): lo pide el formato de registro de capacitaciones.
     sexo: { type: DataTypes.ENUM('M', 'F'), allowNull: true },
+    // Firma dibujada en App Finca (trazos), pedida al marcar una capacitación si no la tiene.
+    firmaTrazos: { type: DataTypes.JSON, allowNull: true, field: 'firma_trazos' },
     email: { type: DataTypes.STRING(150), allowNull: true },
     cargo: { type: DataTypes.STRING(100), allowNull: true },
     // Cargo del maestro (Maestros → Cargos); `cargo` guarda la copia de su nombre.

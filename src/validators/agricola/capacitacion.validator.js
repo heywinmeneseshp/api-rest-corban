@@ -65,13 +65,27 @@ export const listarCapacitacionesSchema = Joi.object({
   }),
 });
 
+const trazosFirma = Joi.object({
+  ancho: Joi.number().min(10).max(5000).required(),
+  alto: Joi.number().min(10).max(5000).required(),
+  trazos: Joi.array().items(Joi.array().items(Joi.array().items(Joi.number()).length(2)).min(1).max(2000)).min(1).max(200).required(),
+});
+
+// Datos que faltan en la ficha del colaborador y se piden al marcar (cédula, sexo, cargo y firma).
+const datosFicha = Joi.object({
+  documento: Joi.string().trim().min(3).max(30),
+  sexo: Joi.string().valid('M', 'F'),
+  cargo: Joi.string().trim().max(100),
+  firma: trazosFirma,
+});
+
 const respuestas = Joi.array()
   .items(Joi.object({ preguntaUuid: uuidRef.required(), respuesta: Joi.string().trim().max(2000).allow('') }))
   .max(30)
   .default([]);
 
 export const marcarCapacitacionSchema = Joi.object({
-  body: Joi.object({ respuestas }),
+  body: Joi.object({ respuestas, datos: datosFicha }),
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
 });
@@ -93,7 +107,7 @@ export const firmaCapacitadorSchema = Joi.object({
 });
 
 export const marcarBiometricoSchema = Joi.object({
-  body: Joi.object({ descriptor: Joi.array().items(Joi.number()).length(128).required(), respuestas }),
+  body: Joi.object({ descriptor: Joi.array().items(Joi.number()).length(128).required(), respuestas, datos: datosFicha }),
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
 });
