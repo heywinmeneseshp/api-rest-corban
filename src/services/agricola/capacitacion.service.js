@@ -17,6 +17,8 @@ import { ROLES } from '../../constants/roles.constants.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { alcanceColaboradores } from './colaborador.service.js';
 import { identificar, descriptorValido } from './asistencia.service.js';
+import { mailService } from '../sistema/mail.service.js';
+import { logger } from '../../utils/logger.js';
 
 // Capacitaciones (Colaboradores). Se programan en la web (quien tenga `capacitacion.gestionar`), se invita a usuarios y a
 // colaboradores sin usuario; el creador habilita la marcación desde App Finca. Los invitados con usuario marcan ellos mismos
@@ -27,7 +29,75 @@ const puedeGestionar = (user) => esAdmin(user) || (user?.permissions || []).incl
 const esCreador = (cap, user) => Boolean(user?.id) && cap.createdBy === user.id;
 const nombreDe = (x) => (x ? `${x.nombre || ''} ${x.apellido || ''}`.trim() : null);
 
-const CAMPOS = ['tema', 'objetivos', 'temasTratados', 'dirigidaA', 'fecha', 'hora', 'duracion', 'competencias', 'frecuencia', 'materialDidactico', 'entidad', 'capacitadorNombre'];
+const CAMPOS = ['tema', 'objetivos', 'temasTratados', 'dirigidaA', 'fecha', 'hora', 'duracion', 'competencias', 'frecuencia', 'materialDidactico', 'entidad', 'capacitadorNombre', 'frecuenciaCada', 'frecuenciaUnidad'];
+
+// Frecuencia: «Cada 6 meses», «Cada semana», «Cada 15 días»; sin frecuencia = única vez.
+const UNIDADES = { DIAS: ['día', 'días'], SEMANAS: ['semana', 'semanas'], MESES: ['mes', 'meses'] };
+export const textoFrecuencia = (cada, unidad) => {
+  if (!cada || !UNIDADES[unidad]) return 'Única vez';
+  return Number(cada) === 1 ? `Cada ${UNIDADES[unidad][0]}` : `Cada ${cada} ${UNIDADES[unidad][1]}`;
+};
+// Fecha de la siguiente según la frecuencia (YYYY-MM-DD).
+const sumarFrecuencia = (fecha, cada, unidad) => {
+  const d = new Date(`${String(fecha).slice(0, 10)}T12:00:00Z`);
+  if (unidad === 'DIAS') d.setUTCDate(d.getUTCDate() + cada);
+  else if (unidad === 'SEMANAS') d.setUTCDate(d.getUTCDate() + cada * 7);
+  else d.setUTCMonth(d.getUTCMonth() + cada);
+  return d.toISOString().slice(0, 10);
+};
+// Normaliza los campos que llegan del formulario: la frecuencia también se guarda en texto para el formato de registro.
+const datosDe = (payload) => {
+  const data = Object.fromEntries(CAMPOS.filter((k) => payload[k] !== undefined).map((k) => [k, payload[k] === '' ? null : payload[k]]));
+  if (payload.frecuenciaCada !== undefined || payload.frecuenciaUnidad !== undefined) {
+    const cada = Number(payload.frecuenciaCada) || null;
+    const unidad = cada ? payload.frecuenciaUnidad || 'MESES' : null;
+    data.frecuenciaCada = cada;
+    data.frecuenciaUnidad = unidad;
+    data.frecuencia = textoFrecuencia(cada, unidad);
+  }
+  return data;
+};
+
+// Correo de invitación a los invitados con correo (el usuario o su ficha de colaborador). No bloquea ni hace fallar el guardado.
+async function enviarInvitaciones(capId, invitadoIds = null) {
+  try {
+    const cap = await Capacitacion.findByPk(capId, { include: INCLUDE_DETALLE });
+    const invitados = (cap.invitados || []).filter((i) => !invitadoIds || invitadoIds.includes(i.id));
+    if (!invitados.length) return;
+    const usuarios = await User.findAll({ where: { id: invitados.map((i) => i.userId).filter(Boolean) }, attributes: ['id', 'email'] });
+    const colabs = await Colaborador.findAll({ where: { id: invitados.map((i) => i.colaboradorId).filter(Boolean) }, attributes: ['id', 'email'] });
+    const correoUsuario = new Map(usuarios.map((u) => [u.id, u.email]));
+    const correoColab = new Map(colabs.map((c) => [c.id, c.email]));
+    const fecha = String(cap.fecha).slice(0, 10).split('-').reverse().join('/');
+    const lugar = cap.finca?.nombre || cap.lugar?.nombre || null;
+    const preguntas = (cap.preguntas || []).length;
+    const lineas = [
+      `Fuiste invitado a la capacitación «${cap.tema}».`,
+      '',
+      `Fecha: ${fecha}${cap.hora ? ` a las ${cap.hora}` : ''}`,
+      ...(lugar ? [`Lugar: ${lugar}`] : []),
+      ...(cap.duracion ? [`Duración: ${cap.duracion}`] : []),
+      ...(cap.capacitadorNombre ? [`Capacitador: ${cap.capacitadorNombre}`] : []),
+      ...(cap.frecuenciaCada ? [`Frecuencia: ${textoFrecuencia(cap.frecuenciaCada, cap.frecuenciaUnidad)}`] : []),
+      ...(cap.objetivos ? ['', `Objetivos: ${cap.objetivos}`] : []),
+      ...((cap.enlaces || []).length ? ['', 'Material de estudio:', ...cap.enlaces.map((e) => `• ${e.titulo ? `${e.titulo}: ` : ''}${e.url}`)] : []),
+      '',
+      `Marca tu asistencia en App Finca → Capacitaciones cuando el capacitador la habilite${preguntas ? ` (deberás responder ${preguntas} pregunta${preguntas === 1 ? '' : 's'})` : ''}.`,
+    ];
+    const enviados = new Set();
+    for (const inv of invitados) {
+      const email = correoUsuario.get(inv.userId) || correoColab.get(inv.colaboradorId);
+      if (!email || enviados.has(email.toLowerCase())) continue;
+      enviados.add(email.toLowerCase());
+      const nombre = nombreDe(inv.colaborador) || nombreDe(inv.usuario);
+      await mailService
+        .sendComunicado({ email, nombre }, { asunto: `Capacitación programada: ${cap.tema}`, mensaje: lineas.join('\n') })
+        .catch((e) => logger.error('No se pudo enviar la invitación a la capacitación', { email, message: e.message }));
+    }
+  } catch (e) {
+    logger.error('Invitaciones de capacitación', { message: e.message });
+  }
+}
 
 const INCLUDE_INVITADOS = {
   model: CapacitacionInvitado,
@@ -92,6 +162,8 @@ function serializar(cap, user, { detalle = true } = {}) {
   const base = {
     uuid: cap.uuid,
     ...Object.fromEntries(CAMPOS.map((k) => [k, cap[k] ?? null])),
+    frecuenciaTexto: textoFrecuencia(cap.frecuenciaCada, cap.frecuenciaUnidad),
+    proximaFecha: cap.frecuenciaCada ? sumarFrecuencia(cap.fecha, cap.frecuenciaCada, cap.frecuenciaUnidad) : null,
     estado: cap.estado,
     habilitadaEn: cap.habilitadaEn,
     cerradaEn: cap.cerradaEn,
@@ -168,7 +240,9 @@ async function guardarInvitados(cap, { userUuids = [], colaboradorUuids = [] }, 
   const aBorrar = actuales.filter((i) => !deseados.has(claveDe(i)) && !i.asistioEn).map((i) => i.id);
   if (aBorrar.length) await CapacitacionInvitado.destroy({ where: { id: aBorrar }, transaction });
   const nuevos = [...deseados.entries()].filter(([k]) => !actualesPorClave.has(k)).map(([, v]) => ({ capacitacionId: cap.id, ...v, createdBy: actorId }));
-  if (nuevos.length) await CapacitacionInvitado.bulkCreate(nuevos, { transaction });
+  if (!nuevos.length) return [];
+  const creados = await CapacitacionInvitado.bulkCreate(nuevos, { transaction });
+  return creados.map((c) => c.id);
 }
 
 async function guardarEnlacesYPreguntas(cap, payload, actorId, transaction) {
@@ -226,6 +300,43 @@ async function registrarAsistencia(inv, { metodo, respuestas, registradoPor, dis
     if (respuestas.length) await CapacitacionRespuesta.bulkCreate(respuestas.map((r) => ({ ...r, invitadoId: inv.id, createdBy: registradoPor })), { transaction });
     await inv.update({ asistioEn: new Date(), metodo, registradoPor, distancia }, { transaction });
   });
+}
+
+// Con frecuencia, al cerrar una capacitación se programa la siguiente: misma ficha, enlaces, preguntas e invitados (los
+// que estaban invitados), con la fecha corrida según la frecuencia, y se envían las invitaciones. Si ya existe, no se repite.
+async function programarSiguiente(cap, user) {
+  if (!cap.frecuenciaCada || !cap.frecuenciaUnidad) return null;
+  const ya = await Capacitacion.findOne({ where: { origenId: cap.id }, attributes: ['id'] });
+  if (ya) return null;
+  const completa = await Capacitacion.findByPk(cap.id, { include: INCLUDE_DETALLE });
+  const nueva = await sequelize.transaction(async (transaction) => {
+    const n = await Capacitacion.create(
+      {
+        ...Object.fromEntries(CAMPOS.map((k) => [k, completa[k] ?? null])),
+        frecuencia: textoFrecuencia(completa.frecuenciaCada, completa.frecuenciaUnidad),
+        fecha: sumarFrecuencia(completa.fecha, completa.frecuenciaCada, completa.frecuenciaUnidad),
+        fincaId: completa.fincaId,
+        lugarId: completa.lugarId,
+        origenId: completa.id,
+        createdBy: completa.createdBy || user.id,
+      },
+      { transaction },
+    );
+    const enlaces = ordenar(completa.enlaces);
+    if (enlaces.length) await CapacitacionEnlace.bulkCreate(enlaces.map((e, i) => ({ capacitacionId: n.id, titulo: e.titulo, url: e.url, orden: i, createdBy: user.id })), { transaction });
+    const preguntas = ordenar(completa.preguntas);
+    if (preguntas.length) {
+      await CapacitacionPregunta.bulkCreate(
+        preguntas.map((p, i) => ({ capacitacionId: n.id, texto: p.texto, tipo: p.tipo, opciones: opcionesDe(p), orden: i, createdBy: user.id })),
+        { transaction },
+      );
+    }
+    const invitados = (completa.invitados || []).map((i) => ({ capacitacionId: n.id, userId: i.userId, colaboradorId: i.colaboradorId, createdBy: user.id }));
+    if (invitados.length) await CapacitacionInvitado.bulkCreate(invitados, { transaction });
+    return n;
+  });
+  enviarInvitaciones(nueva.id);
+  return nueva;
 }
 
 export const capacitacionService = {
@@ -329,15 +440,13 @@ export const capacitacionService = {
     if (!puedeGestionar(user)) throw ApiError.forbidden('No tienes permiso para programar capacitaciones');
     const ubic = await resolverUbicacion(payload);
     const uuid = await sequelize.transaction(async (transaction) => {
-      const cap = await Capacitacion.create(
-        { ...Object.fromEntries(CAMPOS.filter((k) => payload[k] !== undefined).map((k) => [k, payload[k] || null])), ...ubic, createdBy: user.id },
-        { transaction },
-      );
+      const cap = await Capacitacion.create({ ...datosDe(payload), ...ubic, createdBy: user.id }, { transaction });
       await guardarEnlacesYPreguntas(cap, payload, user.id, transaction);
       await guardarInvitados(cap, payload, user.id, transaction);
-      return cap.uuid;
+      return cap;
     });
-    return this.detalle(uuid, user);
+    enviarInvitaciones(uuid.id);
+    return this.detalle(uuid.uuid, user);
   },
 
   async actualizar(uuid, payload, user) {
@@ -346,11 +455,14 @@ export const capacitacionService = {
     if (!puedeGestionar(user) && !esCreador(cap, user)) throw ApiError.forbidden('No puedes editar esta capacitación');
     if (cap.estado === 'CERRADA') throw ApiError.badRequest('La capacitación está cerrada');
     const ubic = await resolverUbicacion(payload);
-    await sequelize.transaction(async (transaction) => {
-      await cap.update({ ...Object.fromEntries(CAMPOS.filter((k) => payload[k] !== undefined).map((k) => [k, payload[k] || null])), ...ubic, updatedBy: user.id }, { transaction });
+    const nuevosIds = await sequelize.transaction(async (transaction) => {
+      await cap.update({ ...datosDe(payload), ...ubic, updatedBy: user.id }, { transaction });
       await guardarEnlacesYPreguntas(cap, payload, user.id, transaction);
-      if (payload.userUuids !== undefined || payload.colaboradorUuids !== undefined) await guardarInvitados(cap, payload, user.id, transaction);
+      if (payload.userUuids !== undefined || payload.colaboradorUuids !== undefined) return guardarInvitados(cap, payload, user.id, transaction);
+      return [];
     });
+    // Solo a los que se agregaron en esta edición.
+    if (nuevosIds.length) enviarInvitaciones(cap.id, nuevosIds);
     return this.detalle(uuid, user);
   },
 
@@ -367,7 +479,10 @@ export const capacitacionService = {
     if (!cap) throw ApiError.notFound('Capacitación no encontrada');
     if (!esCreador(cap, user) && !esAdmin(user) && !puedeGestionar(user)) throw ApiError.forbidden('Solo quien programó la capacitación puede habilitarla o cerrarla');
     if (estado === 'ABIERTA') await cap.update({ estado, habilitadaEn: cap.habilitadaEn || new Date(), cerradaEn: null, updatedBy: user.id });
-    else await cap.update({ estado, cerradaEn: new Date(), updatedBy: user.id });
+    else {
+      await cap.update({ estado, cerradaEn: new Date(), updatedBy: user.id });
+      await programarSiguiente(cap, user);
+    }
     return this.detalle(uuid, user);
   },
 

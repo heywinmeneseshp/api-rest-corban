@@ -23,6 +23,10 @@ Capacitacion.init(
     duracion: { type: DataTypes.STRING(60), allowNull: true },
     competencias: { type: DataTypes.STRING(255), allowNull: true },
     frecuencia: { type: DataTypes.STRING(100), allowNull: true },
+    // Programación: cada N días/semanas/meses (null = única vez). Al cerrarla se crea la siguiente (origenId = la anterior).
+    frecuenciaCada: { type: DataTypes.INTEGER, allowNull: true, field: 'frecuencia_cada' },
+    frecuenciaUnidad: { type: DataTypes.ENUM('DIAS', 'SEMANAS', 'MESES'), allowNull: true, field: 'frecuencia_unidad' },
+    origenId: { type: DataTypes.INTEGER, allowNull: true, field: 'origen_id' },
     materialDidactico: { type: DataTypes.STRING(255), allowNull: true, field: 'material_didactico' },
     entidad: { type: DataTypes.STRING(150), allowNull: true },
     capacitadorNombre: { type: DataTypes.STRING(150), allowNull: true, field: 'capacitador_nombre' },

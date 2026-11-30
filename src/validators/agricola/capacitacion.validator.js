@@ -14,6 +14,8 @@ const cuerpo = {
   duracion: texto(60),
   competencias: texto(255),
   frecuencia: texto(100),
+  frecuenciaCada: Joi.number().integer().min(1).max(365).allow(null),
+  frecuenciaUnidad: Joi.string().valid('DIAS', 'SEMANAS', 'MESES').allow(null, ''),
   materialDidactico: texto(255),
   entidad: texto(150),
   capacitadorNombre: texto(150),
