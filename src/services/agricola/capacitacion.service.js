@@ -163,6 +163,8 @@ function serializar(cap, user, { detalle = true } = {}) {
     uuid: cap.uuid,
     ...Object.fromEntries(CAMPOS.map((k) => [k, cap[k] ?? null])),
     frecuenciaTexto: textoFrecuencia(cap.frecuenciaCada, cap.frecuenciaUnidad),
+    firmada: Boolean(cap.firmaCapacitador),
+    firmaCapacitadorEn: cap.firmaCapacitadorEn || null,
     proximaFecha: cap.frecuenciaCada ? sumarFrecuencia(cap.fecha, cap.frecuenciaCada, cap.frecuenciaUnidad) : null,
     estado: cap.estado,
     habilitadaEn: cap.habilitadaEn,
@@ -182,6 +184,8 @@ function serializar(cap, user, { detalle = true } = {}) {
     enlaces: ordenar(cap.enlaces).map((e) => ({ titulo: e.titulo, url: e.url })),
     preguntas: preguntas.map((p) => ({ uuid: p.uuid, texto: p.texto, tipo: p.tipo, opciones: opcionesDe(p) })),
     invitados: gestiona ? invitados : [],
+    // Trazos de la firma del capacitador (para el formato de registro).
+    firmaCapacitador: gestiona ? (typeof cap.firmaCapacitador === 'string' ? JSON.parse(cap.firmaCapacitador) : cap.firmaCapacitador) || null : null,
   };
 }
 
@@ -480,9 +484,22 @@ export const capacitacionService = {
     if (!esCreador(cap, user) && !esAdmin(user) && !puedeGestionar(user)) throw ApiError.forbidden('Solo quien programó la capacitación puede habilitarla o cerrarla');
     if (estado === 'ABIERTA') await cap.update({ estado, habilitadaEn: cap.habilitadaEn || new Date(), cerradaEn: null, updatedBy: user.id });
     else {
+      if (!cap.firmaCapacitador) throw ApiError.badRequest('Firma la capacitación antes de cerrarla');
       await cap.update({ estado, cerradaEn: new Date(), updatedBy: user.id });
       await programarSiguiente(cap, user);
     }
+    return this.detalle(uuid, user);
+  },
+
+  // Firma del capacitador (App Finca): la dibuja quien la programó o quien gestiona; se puede volver a firmar mientras no esté cerrada.
+  async firmar(uuid, { firma }, user) {
+    const cap = await Capacitacion.findOne({ where: { uuid } });
+    if (!cap) throw ApiError.notFound('Capacitación no encontrada');
+    if (!esCreador(cap, user) && !puedeGestionar(user)) throw ApiError.forbidden('Solo quien programó la capacitación puede firmarla');
+    if (cap.estado === 'CERRADA') throw ApiError.badRequest('La capacitación está cerrada');
+    const redondear = (n) => Math.round(n * 10) / 10;
+    const limpia = { ancho: redondear(firma.ancho), alto: redondear(firma.alto), trazos: firma.trazos.map((t) => t.map(([x, y]) => [redondear(x), redondear(y)])) };
+    await cap.update({ firmaCapacitador: limpia, firmaCapacitadorEn: new Date(), firmaCapacitadorPor: user.id, updatedBy: user.id });
     return this.detalle(uuid, user);
   },
 

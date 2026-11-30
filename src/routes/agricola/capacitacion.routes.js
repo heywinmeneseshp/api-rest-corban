@@ -9,6 +9,7 @@ import {
   listarCapacitacionesSchema,
   marcarCapacitacionSchema,
   marcarBiometricoSchema,
+  firmaCapacitadorSchema,
 } from '../../validators/agricola/capacitacion.validator.js';
 
 // Capacitaciones (Colaboradores). Los permisos se validan en el servicio: programar requiere `capacitacion.gestionar`;
@@ -24,6 +25,7 @@ router.put('/:uuid', auth, validate(actualizarCapacitacionSchema), capacitacionC
 router.delete('/:uuid', auth, validate(capacitacionUuidSchema), capacitacionController.eliminar);
 router.post('/:uuid/habilitar', auth, validate(capacitacionUuidSchema), capacitacionController.habilitar);
 router.post('/:uuid/cerrar', auth, validate(capacitacionUuidSchema), capacitacionController.cerrar);
+router.post('/:uuid/firma', auth, validate(firmaCapacitadorSchema), capacitacionController.firmar);
 router.post('/:uuid/marcar', auth, validate(marcarCapacitacionSchema), capacitacionController.marcar);
 router.post('/:uuid/marcar-biometrico', auth, validate(marcarBiometricoSchema), capacitacionController.marcarBiometrico);
 

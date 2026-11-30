@@ -75,6 +75,22 @@ export const marcarCapacitacionSchema = Joi.object({
   query: Joi.object({}),
 });
 
+export const firmaCapacitadorSchema = Joi.object({
+  body: Joi.object({
+    firma: Joi.object({
+      ancho: Joi.number().min(10).max(5000).required(),
+      alto: Joi.number().min(10).max(5000).required(),
+      trazos: Joi.array()
+        .items(Joi.array().items(Joi.array().items(Joi.number()).length(2)).min(1).max(2000))
+        .min(1)
+        .max(200)
+        .required(),
+    }).required(),
+  }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
 export const marcarBiometricoSchema = Joi.object({
   body: Joi.object({ descriptor: Joi.array().items(Joi.number()).length(128).required(), respuestas }),
   params: Joi.object({ uuid: uuidParam }),

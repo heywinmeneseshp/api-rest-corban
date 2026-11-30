@@ -27,6 +27,10 @@ Capacitacion.init(
     frecuenciaCada: { type: DataTypes.INTEGER, allowNull: true, field: 'frecuencia_cada' },
     frecuenciaUnidad: { type: DataTypes.ENUM('DIAS', 'SEMANAS', 'MESES'), allowNull: true, field: 'frecuencia_unidad' },
     origenId: { type: DataTypes.INTEGER, allowNull: true, field: 'origen_id' },
+    // Firma del capacitador dibujada en App Finca: { ancho, alto, trazos: [[[x, y], ...], ...] }.
+    firmaCapacitador: { type: DataTypes.JSON, allowNull: true, field: 'firma_capacitador' },
+    firmaCapacitadorEn: { type: DataTypes.DATE, allowNull: true, field: 'firma_capacitador_en' },
+    firmaCapacitadorPor: { type: DataTypes.INTEGER, allowNull: true, field: 'firma_capacitador_por' },
     materialDidactico: { type: DataTypes.STRING(255), allowNull: true, field: 'material_didactico' },
     entidad: { type: DataTypes.STRING(150), allowNull: true },
     capacitadorNombre: { type: DataTypes.STRING(150), allowNull: true, field: 'capacitador_nombre' },

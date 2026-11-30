@@ -31,6 +31,9 @@ export const capacitacionController = {
   cerrar: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { message: 'Capacitación cerrada', data: await capacitacionService.cambiarEstado(req.params.uuid, 'CERRADA', req.user) });
   }),
+  firmar: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Firma guardada', data: await capacitacionService.firmar(req.params.uuid, req.body, req.user) });
+  }),
   marcar: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { message: 'Asistencia registrada', data: await capacitacionService.marcar(req.params.uuid, req.body, req.user) });
   }),
