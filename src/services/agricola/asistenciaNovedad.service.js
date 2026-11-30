@@ -47,6 +47,7 @@ const aDto = (n) => {
     dias: diasEntre(desde, hasta),
     diasHabiles: n.tipo === 'VACACIONES' ? diasHabiles(desde, hasta) : null,
     horas: n.horas === null ? null : Number(n.horas),
+    diasCompensados: n.tipo === 'COMPENSACION_VACACIONES' && n.dias !== null ? Number(n.dias) : null,
     referencia: n.referencia,
     observaciones: n.observaciones,
     colaborador: n.colaborador
@@ -66,16 +67,20 @@ async function saldoHoras(colaboradorId, { excluirId = null, transaction } = {})
 
 // Vacaciones (días hábiles): causadas = 15 por año desde el ingreso, proporcional día a día hasta hoy; tomadas = las
 // disfrutadas antes del sistema + las registradas.
+// Días que descuenta del saldo de vacaciones una novedad: disfrutadas = días hábiles del rango; compensadas = días pagados.
+const diasDescontados = (n) => (n.tipo === 'COMPENSACION_VACACIONES' ? Number(n.dias || 0) : diasHabiles(dia(n.fechaDesde), dia(n.fechaHasta)));
+
 async function saldoVacaciones(colaborador, { excluirId = null } = {}) {
   if (!colaborador.fechaIngreso) return null;
   const ingreso = dia(colaborador.fechaIngreso);
   const dias = Math.max(0, diasEntre(ingreso, hoy()) - 1);
   const causadas = (DIAS_VACACIONES_ANIO * dias) / 365;
   const filas = await AsistenciaNovedad.findAll({
-    where: { colaboradorId: colaborador.id, tipo: 'VACACIONES', ...(excluirId ? { id: { [Op.ne]: excluirId } } : {}) },
-    attributes: ['fechaDesde', 'fechaHasta'],
+    where: { colaboradorId: colaborador.id, tipo: ['VACACIONES', 'COMPENSACION_VACACIONES'], ...(excluirId ? { id: { [Op.ne]: excluirId } } : {}) },
+    attributes: ['tipo', 'fechaDesde', 'fechaHasta', 'dias'],
   });
-  const tomadas = Number(colaborador.vacacionesPrevias || 0) + filas.reduce((s, f) => s + diasHabiles(dia(f.fechaDesde), dia(f.fechaHasta)), 0);
+  // Tomadas: las disfrutadas (días hábiles del rango) y las compensadas en dinero (días registrados).
+  const tomadas = Number(colaborador.vacacionesPrevias || 0) + filas.reduce((s, f) => s + diasDescontados(f), 0);
   return { ingreso, causadas: r2(causadas), tomadas: r2(tomadas), disponibles: r2(causadas - tomadas) };
 }
 
@@ -109,6 +114,15 @@ async function validar(datos, colaboradorId, existente = null) {
     });
     if (cruce) throw ApiError.badRequest(`Ya tiene una novedad en esas fechas (${dia(cruce.fechaDesde)} a ${dia(cruce.fechaHasta)})`);
   }
+  // Compensación en dinero: un solo día (la fecha de pago) y los días compensados, sin pasar del saldo.
+  let dias = datos.dias !== undefined ? datos.dias : existente?.dias;
+  dias = dias === null || dias === undefined || dias === '' ? null : Number(dias);
+  if (tipo === 'COMPENSACION_VACACIONES') {
+    if (!(dias > 0)) throw ApiError.badRequest('Indica los días de vacaciones que se compensan');
+    const c = await Colaborador.findByPk(colaboradorId, { attributes: COLABORADOR_ATTRS });
+    const saldo = c ? await saldoVacaciones(c, { excluirId: existente?.id }) : null;
+    if (saldo && dias > saldo.disponibles + 1e-9) throw ApiError.badRequest(`No tiene días suficientes de vacaciones: tiene ${saldo.disponibles} disponibles`);
+  } else dias = null;
   if (tipo === 'COMPENSATORIO_TOMADO') {
     const saldo = await saldoHoras(colaboradorId, { excluirId: existente?.id });
     if (horas > saldo + 1e-9) throw ApiError.badRequest(`No tiene horas suficientes de compensatorio: el saldo es ${Math.round(saldo * 100) / 100} h`);
@@ -116,8 +130,9 @@ async function validar(datos, colaboradorId, existente = null) {
   return {
     tipo,
     fechaDesde: desde,
-    fechaHasta: hasta,
+    fechaHasta: tipo === 'COMPENSACION_VACACIONES' ? desde : hasta,
     horas,
+    dias,
     referencia: (datos.referencia !== undefined ? datos.referencia : existente?.referencia)?.toString().trim() || null,
     observaciones: (datos.observaciones !== undefined ? datos.observaciones : existente?.observaciones)?.toString().trim() || null,
   };
@@ -178,7 +193,10 @@ export const asistenciaNovedadService = {
     const colaboradores = await Colaborador.findAll({ where: { estado: true, ...whereColaboradores(query, user) }, attributes: COLABORADOR_ATTRS });
     const ids = colaboradores.map((c) => c.id);
     const novedades = ids.length
-      ? await AsistenciaNovedad.findAll({ where: { colaboradorId: ids, tipo: [...COMPENSATORIOS, 'VACACIONES'] }, attributes: ['colaboradorId', 'tipo', 'horas', 'fechaDesde', 'fechaHasta'] })
+      ? await AsistenciaNovedad.findAll({
+          where: { colaboradorId: ids, tipo: [...COMPENSATORIOS, 'VACACIONES', 'COMPENSACION_VACACIONES'] },
+          attributes: ['colaboradorId', 'tipo', 'horas', 'dias', 'fechaDesde', 'fechaHasta'],
+        })
       : [];
     const porColaborador = new Map(ids.map((id) => [id, []]));
     for (const n of novedades) porColaborador.get(n.colaboradorId).push(n);
@@ -192,7 +210,8 @@ export const asistenciaNovedadService = {
           const ingreso = dia(c.fechaIngreso);
           const causadas = (DIAS_VACACIONES_ANIO * Math.max(0, diasEntre(ingreso, hoy()) - 1)) / 365;
           const vTomadas =
-            Number(c.vacacionesPrevias || 0) + lista.filter((n) => n.tipo === 'VACACIONES').reduce((s, n) => s + diasHabiles(dia(n.fechaDesde), dia(n.fechaHasta)), 0);
+            Number(c.vacacionesPrevias || 0) +
+            lista.filter((n) => n.tipo === 'VACACIONES' || n.tipo === 'COMPENSACION_VACACIONES').reduce((s, n) => s + diasDescontados(n), 0);
           vacaciones = { ingreso, causadas: r2(causadas), tomadas: r2(vTomadas), disponibles: r2(causadas - vTomadas) };
         }
         return {

@@ -151,12 +151,13 @@ export const eliminarMarcacionSchema = Joi.object({
 });
 
 // ─── Novedades ───
-const TIPOS_NOVEDAD = ['VACACIONES', 'COMPENSATORIO_GANADO', 'COMPENSATORIO_TOMADO', 'INCAPACIDAD', 'PERMISO_REMUNERADO', 'PERMISO_NO_REMUNERADO', 'LICENCIA', 'CALAMIDAD'];
+const TIPOS_NOVEDAD = ['VACACIONES', 'COMPENSATORIO_GANADO', 'COMPENSATORIO_TOMADO', 'INCAPACIDAD', 'PERMISO_REMUNERADO', 'PERMISO_NO_REMUNERADO', 'LICENCIA', 'CALAMIDAD', 'COMPENSACION_VACACIONES'];
 const datosNovedad = {
   tipo: Joi.string().valid(...TIPOS_NOVEDAD),
   fechaDesde: Joi.date().iso(),
   fechaHasta: Joi.date().iso(),
   horas: Joi.number().positive().max(10000).allow(null),
+  dias: Joi.number().positive().max(1000).allow(null),
   referencia: Joi.string().max(100).allow('', null),
   observaciones: Joi.string().max(1000).allow('', null),
 };
