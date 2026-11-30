@@ -155,7 +155,17 @@ export const comprobanteAspersionRepository = {
                   model: AspersionProgramacionComponente,
                   as: 'componentes',
                   include: [
-                    { model: Articulo, as: 'articulo', attributes: ['id', 'uuid', 'nombre', 'codigo'] },
+                    // Mismos datos del insumo que en una sola parte: sin ellos el comprobante de varias partes
+                    // salia sin ingrediente activo, concentracion ni dosis.
+                    {
+                      model: Articulo,
+                      as: 'articulo',
+                      attributes: ['id', 'uuid', 'nombre', 'codigo', 'dosisPorHectarea', 'concentracionIa'],
+                      include: [
+                        { model: IngredienteActivo, as: 'ingredientesActivos', attributes: ['nombre'], through: { attributes: [] }, required: false },
+                        { model: UnidadMedida, as: 'dosisUnidad', attributes: ['nombre', 'simbolo'] },
+                      ],
+                    },
                     { model: UnidadMedida, as: 'unidad', attributes: ['uuid', 'nombre', 'simbolo'] },
                   ],
                 },
