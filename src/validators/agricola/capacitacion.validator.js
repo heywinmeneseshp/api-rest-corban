@@ -28,6 +28,7 @@ const cuerpo = {
         texto: Joi.string().trim().max(500).required(),
         tipo: Joi.string().valid('ABIERTA', 'OPCIONES').default('ABIERTA'),
         opciones: Joi.array().items(Joi.string().trim().max(200)).max(10).when('tipo', { is: 'OPCIONES', then: Joi.array().min(2).required() }),
+        respuestaCorrecta: Joi.string().trim().max(200).allow('', null),
       }),
     )
     .max(30),

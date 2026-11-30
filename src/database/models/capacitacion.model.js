@@ -67,6 +67,8 @@ CapacitacionPregunta.init(
     texto: { type: DataTypes.STRING(500), allowNull: false },
     tipo: { type: DataTypes.ENUM('ABIERTA', 'OPCIONES'), allowNull: false, defaultValue: 'ABIERTA' },
     opciones: { type: DataTypes.JSON, allowNull: true },
+    // Respuesta correcta (solo preguntas de opciones; null = no se califica).
+    respuestaCorrecta: { type: DataTypes.STRING(200), allowNull: true, field: 'respuesta_correcta' },
     orden: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
     ...auditoria,
   },
@@ -85,6 +87,9 @@ CapacitacionInvitado.init(
     metodo: { type: DataTypes.ENUM('APP', 'BIOMETRICO'), allowNull: true },
     registradoPor: { type: DataTypes.INTEGER, allowNull: true, field: 'registrado_por' },
     distancia: { type: DataTypes.DECIMAL(8, 4), allowNull: true },
+    // Calificación: aciertos de las preguntas calificables.
+    aciertos: { type: DataTypes.INTEGER, allowNull: true },
+    calificables: { type: DataTypes.INTEGER, allowNull: true },
     ...auditoria,
   },
   { sequelize, modelName: 'CapacitacionInvitado', tableName: 'capacitacion_invitados', underscored: true },
@@ -97,6 +102,7 @@ CapacitacionRespuesta.init(
     invitadoId: { type: DataTypes.INTEGER, allowNull: false, field: 'invitado_id' },
     preguntaId: { type: DataTypes.INTEGER, allowNull: false, field: 'pregunta_id' },
     respuesta: { type: DataTypes.TEXT, allowNull: false },
+    correcta: { type: DataTypes.BOOLEAN, allowNull: true },
     ...auditoria,
   },
   { sequelize, modelName: 'CapacitacionRespuesta', tableName: 'capacitacion_respuestas', underscored: true },

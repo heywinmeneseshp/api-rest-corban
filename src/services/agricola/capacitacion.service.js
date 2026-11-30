@@ -110,7 +110,7 @@ const INCLUDE_INVITADOS = {
       attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'sexo', 'cargo', 'userId'],
       include: [{ model: Finca, as: 'finca', attributes: ['uuid', 'nombre'] }],
     },
-    { model: CapacitacionRespuesta, as: 'respuestas', attributes: ['preguntaId', 'respuesta'] },
+    { model: CapacitacionRespuesta, as: 'respuestas', attributes: ['preguntaId', 'respuesta', 'correcta'] },
   ],
 };
 
@@ -119,10 +119,13 @@ const INCLUDE_DETALLE = [
   { model: AsistenciaLugar, as: 'lugar', attributes: ['id', 'uuid', 'nombre'], paranoid: false },
   { model: User, as: 'creador', attributes: ['id', 'uuid', 'nombre', 'apellido', 'cargo', 'firmaDriveId'] },
   { model: CapacitacionEnlace, as: 'enlaces', attributes: ['titulo', 'url', 'orden'] },
-  { model: CapacitacionPregunta, as: 'preguntas', attributes: ['id', 'uuid', 'texto', 'tipo', 'opciones', 'orden'] },
+  { model: CapacitacionPregunta, as: 'preguntas', attributes: ['id', 'uuid', 'texto', 'tipo', 'opciones', 'respuestaCorrecta', 'orden'] },
   INCLUDE_INVITADOS,
 ];
 
+// Calificación del invitado: { aciertos, total, porcentaje } o null si no hubo preguntas calificables.
+const calificacionDe = (inv) =>
+  inv?.calificables ? { aciertos: inv.aciertos || 0, total: inv.calificables, porcentaje: Math.round(((inv.aciertos || 0) / inv.calificables) * 100) } : null;
 const ordenar = (lista) => [...(lista || [])].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0));
 const opcionesDe = (p) => (typeof p.opciones === 'string' ? JSON.parse(p.opciones) : p.opciones) || [];
 
@@ -142,12 +145,14 @@ function serializarInvitado(inv, preguntasPorId, { conRespuestas }) {
     tieneFirma: Boolean(u?.firmaDriveId),
     asistioEn: inv.asistioEn,
     metodo: inv.metodo,
+    calificacion: calificacionDe(inv),
     ...(conRespuestas
       ? {
           respuestas: (inv.respuestas || []).map((r) => ({
             preguntaUuid: preguntasPorId.get(r.preguntaId)?.uuid || null,
             pregunta: preguntasPorId.get(r.preguntaId)?.texto || '',
             respuesta: r.respuesta,
+            correcta: r.correcta ?? null,
           })),
         }
       : {}),
@@ -182,7 +187,7 @@ function serializar(cap, user, { detalle = true } = {}) {
   return {
     ...base,
     enlaces: ordenar(cap.enlaces).map((e) => ({ titulo: e.titulo, url: e.url })),
-    preguntas: preguntas.map((p) => ({ uuid: p.uuid, texto: p.texto, tipo: p.tipo, opciones: opcionesDe(p) })),
+    preguntas: preguntas.map((p) => ({ uuid: p.uuid, texto: p.texto, tipo: p.tipo, opciones: opcionesDe(p), califica: Boolean(p.respuestaCorrecta), ...(gestiona ? { respuestaCorrecta: p.respuestaCorrecta || null } : {}) })),
     invitados: gestiona ? invitados : [],
     // Trazos de la firma del capacitador (para el formato de registro).
     firmaCapacitador: gestiona ? (typeof cap.firmaCapacitador === 'string' ? JSON.parse(cap.firmaCapacitador) : cap.firmaCapacitador) || null : null,
@@ -278,6 +283,7 @@ async function guardarEnlacesYPreguntas(cap, payload, actorId, transaction) {
           texto: p.texto.trim(),
           tipo: p.tipo === 'OPCIONES' ? 'OPCIONES' : 'ABIERTA',
           opciones: p.tipo === 'OPCIONES' ? (p.opciones || []).map((o) => String(o).trim()).filter(Boolean) : null,
+          respuestaCorrecta: correctaValida(p),
           orden: i,
           createdBy: actorId,
         })),
@@ -287,22 +293,49 @@ async function guardarEnlacesYPreguntas(cap, payload, actorId, transaction) {
   }
 }
 
-// Respuestas obligatorias: una por pregunta; en las de opciones, una de las opciones.
+// La respuesta correcta solo aplica a preguntas de opciones y debe ser una de ellas.
+function correctaValida(p) {
+  if (p.tipo !== 'OPCIONES' || !p.respuestaCorrecta) return null;
+  const opciones = (p.opciones || []).map((o) => String(o).trim());
+  const c = String(p.respuestaCorrecta).trim();
+  if (!opciones.includes(c)) throw ApiError.badRequest(`La respuesta correcta de «${p.texto}» debe ser una de sus opciones`);
+  return c;
+}
+
+// Respuestas obligatorias: una por pregunta; en las de opciones, una de las opciones. Las que tienen respuesta correcta se califican.
 function validarRespuestas(preguntas, respuestas = []) {
   const porPregunta = new Map((respuestas || []).map((r) => [r.preguntaUuid, String(r.respuesta ?? '').trim()]));
   return preguntas.map((p) => {
     const valor = porPregunta.get(p.uuid);
     if (!valor) throw ApiError.badRequest(`Responde la pregunta: ${p.texto}`);
     if (p.tipo === 'OPCIONES' && !opcionesDe(p).includes(valor)) throw ApiError.badRequest(`Elige una de las opciones en: ${p.texto}`);
-    return { preguntaId: p.id, respuesta: valor };
+    return { preguntaId: p.id, respuesta: valor, correcta: p.respuestaCorrecta ? valor === p.respuestaCorrecta : null };
   });
+}
+
+// Resultado para quien respondió: cada pregunta con su respuesta, si acertó y cuál era la correcta; y la calificación.
+function resultadoDe(preguntas, validas) {
+  const porId = new Map(validas.map((v) => [v.preguntaId, v]));
+  const detalle = preguntas.map((p) => ({
+    pregunta: p.texto,
+    respuesta: porId.get(p.id)?.respuesta ?? null,
+    correcta: porId.get(p.id)?.correcta ?? null,
+    respuestaCorrecta: p.respuestaCorrecta || null,
+  }));
+  const calificables = detalle.filter((d) => d.correcta !== null);
+  const aciertos = calificables.filter((d) => d.correcta).length;
+  return { detalle, calificacion: calificables.length ? { aciertos, total: calificables.length, porcentaje: Math.round((aciertos / calificables.length) * 100) } : null };
 }
 
 async function registrarAsistencia(inv, { metodo, respuestas, registradoPor, distancia = null }) {
   await sequelize.transaction(async (transaction) => {
     await CapacitacionRespuesta.destroy({ where: { invitadoId: inv.id }, transaction });
     if (respuestas.length) await CapacitacionRespuesta.bulkCreate(respuestas.map((r) => ({ ...r, invitadoId: inv.id, createdBy: registradoPor })), { transaction });
-    await inv.update({ asistioEn: new Date(), metodo, registradoPor, distancia }, { transaction });
+    const calificables = respuestas.filter((r) => r.correcta !== null && r.correcta !== undefined);
+    await inv.update(
+      { asistioEn: new Date(), metodo, registradoPor, distancia, aciertos: calificables.length ? calificables.filter((r) => r.correcta).length : null, calificables: calificables.length || null },
+      { transaction },
+    );
   });
 }
 
@@ -331,7 +364,7 @@ async function programarSiguiente(cap, user) {
     const preguntas = ordenar(completa.preguntas);
     if (preguntas.length) {
       await CapacitacionPregunta.bulkCreate(
-        preguntas.map((p, i) => ({ capacitacionId: n.id, texto: p.texto, tipo: p.tipo, opciones: opcionesDe(p), orden: i, createdBy: user.id })),
+        preguntas.map((p, i) => ({ capacitacionId: n.id, texto: p.texto, tipo: p.tipo, opciones: opcionesDe(p), respuestaCorrecta: p.respuestaCorrecta || null, orden: i, createdBy: user.id })),
         { transaction },
       );
     }
@@ -404,6 +437,7 @@ export const capacitacionService = {
       ...serializar(cap, user),
       soyInvitado: Boolean(inv),
       miAsistencia: inv?.asistioEn || null,
+      miCalificacion: inv?.asistioEn ? calificacionDe(inv) : null,
     };
   },
 
@@ -512,7 +546,7 @@ export const capacitacionService = {
     if (inv.asistioEn) return { yaMarcada: true, asistioEn: inv.asistioEn };
     const validas = validarRespuestas(ordenar(cap.preguntas), respuestas);
     await registrarAsistencia(inv, { metodo: 'APP', respuestas: validas, registradoPor: user.id });
-    return { yaMarcada: false, asistioEn: inv.asistioEn };
+    return { yaMarcada: false, asistioEn: inv.asistioEn, ...resultadoDe(ordenar(cap.preguntas), validas) };
   },
 
   // Asistencia con reconocimiento facial: la toma quien la programó, quien gestiona o cualquier usuario invitado, desde su
@@ -550,7 +584,7 @@ export const capacitacionService = {
     const validas = validarRespuestas(ordenar(cap.preguntas), respuestas);
     if (!inv) inv = await CapacitacionInvitado.create({ capacitacionId: cap.id, colaboradorId: c.id, userId: c.userId || null, createdBy: user.id });
     await registrarAsistencia(inv, { metodo: 'BIOMETRICO', respuestas: validas, registradoPor: user.id, distancia: r.mejor.distancia });
-    return { estado: 'MARCADA', nombre: c.nombre, asistioEn: inv.asistioEn, agregado: !cap.invitados.some((i) => i.id === inv.id) };
+    return { estado: 'MARCADA', nombre: c.nombre, asistioEn: inv.asistioEn, agregado: !cap.invitados.some((i) => i.id === inv.id), ...resultadoDe(ordenar(cap.preguntas), validas) };
   },
 };
 
