@@ -1,0 +1,13 @@
+import 'dotenv/config';
+import { setupAssociations, Finca } from './src/database/associations.js';
+import { evaluacionRepository as r } from './src/repositories/agricola/evaluacion.repository.js';
+import { adjuntarTotales } from './src/services/agricola/sumaBrutaTotal.js';
+setupAssociations();
+const f = await Finca.findOne({ where: { nombre: 'CALIFORNIA' } });
+const evs = await r.findAllPorSemana({ fincaIds: [f.id], anio: 2026, solo: ['sumaBruta'] });
+const sel = evs.filter((e) => ['S47-2026','S48-2026','S45-2026'].includes(e.semana.codigo));
+const tot = await adjuntarTotales(sel.map((e) => e.sumaBruta));
+const por = {};
+sel.forEach((e, i) => { const k = e.semana.codigo + ' ' + e.planta.lote.nombre; (por[k] ||= []).push(tot[i].total); });
+for (const [k, v] of Object.entries(por).sort()) console.log(k, 'plantas', v.length, 'suma', v.reduce((a,b)=>a+b,0), 'max', Math.max(...v));
+process.exit(0);
