@@ -38,7 +38,38 @@ const parsearJson = (v, porDefecto) => {
     return porDefecto;
   }
 };
-// Último envío de la proyección (pronostico_envios) o null.
+// Guarda una versión de la proyección (pronostico_envios): las Cajas Proyectadas de cada finca y semana. `correos` vacío = versión
+// guardada sin enviar.
+async function guardarVersionFilas(query, rows, user, enviadoPorNombre, correos, mensaje) {
+  const filas = rows.map((r) => ({
+    fincaUuid: r.fincaUuid ?? null,
+    fincaNombre: r.fincaNombre || null,
+    semanaCodigo: r.semanaCodigo,
+    cajas: Math.round(Number(r.cajasProyectada ?? r.cajasTotal ?? r.cajas20kg ?? 0) * 100) / 100,
+  }));
+  const ahora = new Date();
+  const uuid = crypto.randomUUID();
+  await sequelize.query(
+    `INSERT INTO pronostico_envios (uuid, enviado_por, enviado_por_nombre, destinatarios, mensaje, filtros, filas, created_at, updated_at)
+     VALUES (:uuid, :enviadoPor, :enviadoPorNombre, :destinatarios, :mensaje, :filtros, :filas, :ahora, :ahora)`,
+    {
+      replacements: {
+        uuid,
+        enviadoPor: user?.id ?? null,
+        enviadoPorNombre,
+        destinatarios: JSON.stringify(correos),
+        mensaje: mensaje || null,
+        filtros: JSON.stringify({ fincaUuids: query.fincaUuids || null, semanaInicioUuid: query.semanaInicioUuid || null, semanas: query.semanas || null }),
+        filas: JSON.stringify(filas),
+        ahora,
+      },
+      type: QueryTypes.INSERT,
+    },
+  );
+  return { uuid, ahora };
+}
+
+// Última versión de la proyección (enviada o solo guardada, tabla pronostico_envios) o null.
 async function ultimoEnvio() {
   const [fila] = await sequelize.query(
     'SELECT uuid, enviado_por_nombre AS enviadoPorNombre, destinatarios, filas, created_at AS enviadoEn FROM pronostico_envios ORDER BY id DESC LIMIT 1',
@@ -1763,33 +1794,17 @@ export const pronosticoService = {
       }
     }
     if (fallas.length === correos.length) throw ApiError.badRequest(`No se pudo enviar el correo: ${fallas[0].mensaje}`);
-    const filas = rows.map((r) => ({
-      fincaUuid: r.fincaUuid ?? null,
-      fincaNombre: r.fincaNombre || null,
-      semanaCodigo: r.semanaCodigo,
-      cajas: Math.round(Number(r.cajasProyectada ?? r.cajasTotal ?? r.cajas20kg ?? 0) * 100) / 100,
-    }));
-    const ahora = new Date();
-    const uuid = crypto.randomUUID();
-    await sequelize.query(
-      `INSERT INTO pronostico_envios (uuid, enviado_por, enviado_por_nombre, destinatarios, mensaje, filtros, filas, created_at, updated_at)
-       VALUES (:uuid, :enviadoPor, :enviadoPorNombre, :destinatarios, :mensaje, :filtros, :filas, :ahora, :ahora)`,
-      {
-        replacements: {
-          uuid,
-          enviadoPor: user?.id ?? null,
-          enviadoPorNombre,
-          destinatarios: JSON.stringify(correos),
-          mensaje: mensaje || null,
-          filtros: JSON.stringify({ fincaUuids: query.fincaUuids || null, semanaInicioUuid: query.semanaInicioUuid || null, semanas: query.semanas || null }),
-          filas: JSON.stringify(filas),
-          ahora,
-        },
-        type: QueryTypes.INSERT,
-      },
-    );
+    const { uuid, ahora } = await guardarVersionFilas(query, rows, user, enviadoPorNombre, correos, mensaje);
     await this.guardarDestinatariosEnvio(correos, user?.id);
     return { uuid, enviadoEn: ahora, enviadoPorNombre, destinatarios: correos, enviados: correos.length - fallas.length, fallas };
+  },
+
+  // Guarda la versión actual (Cajas Proyectadas por finca y semana) sin enviar correo; la tabla compara contra la última versión.
+  async guardarVersion(query, user) {
+    const { rows } = await computeForecast(query, user);
+    const enviadoPorNombre = user?.nombre ? `${user.nombre} ${user.apellido || ''}`.trim() : user?.usuario || null;
+    const { uuid, ahora } = await guardarVersionFilas(query, rows, user, enviadoPorNombre, [], null);
+    return { uuid, enviadoEn: ahora, enviadoPorNombre, destinatarios: [] };
   },
 
   async listarEnvios() {

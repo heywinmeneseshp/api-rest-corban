@@ -68,6 +68,14 @@ router.put('/cajas-adicionales', auth, permission(PERMISSIONS.PROYECCION_EDITAR)
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200: { description: Enviado }
+ * /pronostico/version:
+ *   post:
+ *     tags: [Pronóstico]
+ *     summary: Guarda la versión actual de la proyección (Cajas Proyectadas) sin enviar correo
+ *     description: Mismos filtros de `/pronostico/exportar` en la query. La proyección compara contra la última versión (enviada o guardada).
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: Versión guardada }
  * /pronostico/envio/destinatarios:
  *   get:
  *     tags: [Pronóstico]
@@ -92,6 +100,9 @@ router.put('/cajas-adicionales', auth, permission(PERMISSIONS.PROYECCION_EDITAR)
 router.post('/enviar', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(enviarPronosticoSchema), asyncHandler(async (req, res) => {
   const data = await pronosticoService.enviarPronostico(req.query, req.body, req.user);
   ApiResponse.send(res, { message: data.fallas.length ? `Enviado a ${data.enviados} de ${data.destinatarios.length} correos` : 'Proyección enviada', data });
+}));
+router.post('/version', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(exportarPronosticoSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Versión guardada', data: await pronosticoService.guardarVersion(req.query, req.user) });
 }));
 router.get('/envio/destinatarios', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Destinatarios', data: await pronosticoService.getDestinatariosEnvio() });
