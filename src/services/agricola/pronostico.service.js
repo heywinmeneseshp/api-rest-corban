@@ -31,6 +31,8 @@ const CLAVE_PATRON_MANUAL = 'pronostico_patron_manual';
 const CLAVE_DESTINATARIOS_ENVIO = 'pronostico_envio_destinatarios';
 // Ajustes a mano de Cajas por producto: { [semanaCodigo]: { [productoUuid]: cajas } } (reemplazan el reparto de esa celda).
 const CLAVE_AJUSTES_PRODUCTOS = 'pronostico_productos_ajustes';
+// Abreviaturas de los productos en las tablas de la Proyección semanal: { [productoUuid]: 'BFT' }.
+const CLAVE_ABREVIATURAS_PRODUCTOS = 'pronostico_productos_abreviaturas';
 const parsearJson = (v, porDefecto) => {
   if (v === null || v === undefined) return porDefecto;
   if (typeof v !== 'string') return v;
@@ -1824,6 +1826,19 @@ export const pronosticoService = {
   },
 
   // Ajustes a mano de Cajas por producto (celda semana × producto), para todos: { [semanaCodigo]: { [productoUuid]: cajas } }.
+  async getAbreviaturasProductos() {
+    return leerMapa(CLAVE_ABREVIATURAS_PRODUCTOS);
+  },
+
+  async guardarAbreviaturaProducto({ productoUuid, abreviatura }, actorId) {
+    const mapa = await leerMapa(CLAVE_ABREVIATURAS_PRODUCTOS);
+    const txt = abreviatura ? String(abreviatura).trim() : '';
+    if (txt) mapa[productoUuid] = txt.slice(0, 20);
+    else delete mapa[productoUuid];
+    await configuracionRepository.upsert(CLAVE_ABREVIATURAS_PRODUCTOS, JSON.stringify(mapa), actorId);
+    return mapa;
+  },
+
   async getAjustesProductos() {
     return leerMapa(CLAVE_AJUSTES_PRODUCTOS);
   },

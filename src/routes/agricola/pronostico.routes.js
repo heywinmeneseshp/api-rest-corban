@@ -8,7 +8,7 @@ import { proyeccionService } from '../../services/agricola/proyeccion.service.js
 import { pronosticoService } from '../../services/agricola/pronostico.service.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, abreviaturaProductoSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
 
 const router = Router();
 
@@ -89,6 +89,19 @@ router.put('/cajas-adicionales', auth, permission(PERMISSIONS.PROYECCION_EDITAR)
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200: { description: OK }
+ * /pronostico/productos/abreviaturas:
+ *   get:
+ *     tags: [Pronóstico]
+ *     summary: Abreviaturas de los productos en las tablas de la Proyección semanal ({ productoUuid abreviatura })
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ *   put:
+ *     tags: [Pronóstico]
+ *     summary: Guarda (o quita, con abreviatura vacía) la abreviatura de un producto
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
  * /pronostico/productos/ajustes/historial:
  *   get:
  *     tags: [Pronóstico]
@@ -126,6 +139,12 @@ router.post('/enviar', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate
 }));
 router.post('/version', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarVersionSchema), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Versión guardada', data: await pronosticoService.guardarVersion(req.query, req.body, req.user) });
+}));
+router.get('/productos/abreviaturas', auth, permission(PERMISSIONS.PRONOSTICO_VER), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Abreviaturas de productos', data: await pronosticoService.getAbreviaturasProductos() });
+}));
+router.put('/productos/abreviaturas', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(abreviaturaProductoSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Abreviatura guardada', data: await pronosticoService.guardarAbreviaturaProducto(req.body, req.user?.id) });
 }));
 router.get('/productos/ajustes', auth, permission(PERMISSIONS.PRONOSTICO_VER), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Ajustes por producto', data: await pronosticoService.getAjustesProductos() });

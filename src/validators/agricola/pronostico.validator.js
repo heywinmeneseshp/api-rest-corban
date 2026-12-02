@@ -69,6 +69,11 @@ export const ajusteProductoSchema = Joi.object({
   params: Joi.object({}),
   query: Joi.object({}),
 });
+export const abreviaturaProductoSchema = Joi.object({
+  body: Joi.object({ productoUuid: Joi.string().guid().required(), abreviatura: Joi.string().trim().max(20).allow('', null).required() }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
 export const historialAjusteSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({}),
