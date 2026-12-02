@@ -76,6 +76,10 @@ Reglas:
 - La referencia técnica de labores NO se menciona en el texto: no escribas «referencia técnica», el nombre del estudio, su
   autora ni la universidad; usa su contenido como conocimiento propio. Solo se citan las resoluciones del ICA.
 - Incluye una recomendación por CADA labor en Pendiente o En ejecución de cada lote (no omitas ninguna).
+- Redacción natural: no pegues el estado a la frase («realizar el control de maleza en Pendiente» está MAL). Escribe por
+  ejemplo «Lote 6: realizar el control de maleza, que está pendiente, …» o «Lote 6: terminar el desmache, que está en
+  ejecución, …». Empieza cada recomendación con el lote, usa minúsculas en los nombres de las labores y frases claras, sin
+  repetir ideas.
 - Un hallazgo de Moko o Fusarium marcado en campo es un CASO SOSPECHOSO: no digas que está «confirmado»; solo el ICA lo confirma.
 - No mezcles las normas: las medidas de Moko citan la Res. ICA 092770 de 2021 y las de Fusarium la Res. ICA 2081 de 2024.
   En cada cita indica de cuál resolución es el numeral.
