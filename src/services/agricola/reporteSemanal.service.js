@@ -1,8 +1,8 @@
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
+import { sequelize } from '../../database/connection.js';
 import {
   Finca,
   Semana,
-  PrecipitacionDiaria,
   AspersionProgramacion,
   MezclaVersion,
   MezclaComponente,
@@ -14,7 +14,8 @@ import { adjuntarValoresPorHoja, calcularIndicadorHoja } from './sumaBrutaTotal.
 // Reporte semanal por finca para Excel (Power Query): una fila por finca y semana con
 //  - SB_H3 y SB_H5: indicador de Suma Bruta de la hoja 3 y 5 (misma fórmula que el gráfico, calcularIndicadorHoja);
 //  - YLI y YLS: promedio de las evaluaciones de Infección de la semana;
-//  - Precipitación: suma de los mm de Precipitación Diaria de la finca entre el inicio y el fin de la semana;
+//  - Precipitación: suma de los mm del ANALISTA (tabla Clima, lo que se ingresa a mano en la app móvil) entre el inicio y
+//    el fin de la semana; no cuenta las filas que creó sola la estación meteorológica;
 //  - Insumo principal y secundario: los de la mezcla de las aspersiones EJECUTADAS en la semana (receta activa).
 // Filtros por query: anio, semana (número o código), desde / hasta (código de semana), finca (nombres o uuids).
 
@@ -117,17 +118,27 @@ export const reporteSemanalService = {
         f.nInfeccion += 1;
       });
 
-    // Precipitación diaria acumulada por semana.
-    const lluvias = await PrecipitacionDiaria.findAll({
-      where: { fecha: { [Op.between]: [desde, hasta] }, ...(fincaIds ? { fincaId: fincaIds } : {}) },
-      include: [{ model: Finca, as: 'finca', attributes: ['id', 'nombre'], required: false }],
-    });
-    const fincasLluvia = new Map();
+    // Precipitación del analista (tabla Clima, ingreso manual en la app móvil) acumulada por semana. Las filas que crea la
+    // estación meteorológica por su cuenta («Estación meteorológica») no cuentan.
+    const fincasFiltro = fincaIds ? await Finca.findAll({ where: { id: fincaIds }, attributes: ['uuid'] }) : null;
+    const lluvias = await sequelize.query(
+      `SELECT c.finca_uuid AS fincaUuid, c.finca_nombre AS fincaNombre, DATE_FORMAT(c.fecha, '%Y-%m-%d') AS fecha, c.mm
+         FROM clima c
+        WHERE c.fecha BETWEEN :desde AND :hasta
+          AND (c.usuario_nombre IS NULL OR c.usuario_nombre <> 'Estación meteorológica')
+          ${fincasFiltro ? 'AND c.finca_uuid IN (:fincaUuids)' : ''}`,
+      {
+        replacements: { desde, hasta, fincaUuids: fincasFiltro ? fincasFiltro.map((f) => f.uuid).concat('') : [] },
+        type: QueryTypes.SELECT,
+      },
+    );
+    const fincasLluvia = new Map(
+      (await Finca.findAll({ where: { uuid: [...new Set(lluvias.map((l) => l.fincaUuid))] }, attributes: ['id', 'uuid', 'nombre'] })).map((f) => [f.uuid, f]),
+    );
     for (const l of lluvias) {
       const semana = semanaDeFecha(l.fecha);
-      if (!semana) continue;
-      const finca = l.finca || fincasLluvia.get(l.fincaId) || { id: l.fincaId, nombre: l.fincaNombre };
-      fincasLluvia.set(l.fincaId, finca);
+      const finca = fincasLluvia.get(l.fincaUuid);
+      if (!semana || !finca) continue;
       const f = fila(finca, semana);
       f.mm = (f.mm || 0) + (Number(l.mm) || 0);
     }
