@@ -48,7 +48,12 @@ export const guardarPatronManualSchema = Joi.object({
 // Envío por correo de la proyección: los filtros van en la query (los mismos de /exportar).
 const correos = Joi.array().items(Joi.string().trim().email()).min(1).max(50);
 export const enviarPronosticoSchema = Joi.object({
-  body: Joi.object({ destinatarios: correos.required(), mensaje: Joi.string().trim().max(2000).allow('', null) }),
+  body: Joi.object({
+    destinatarios: correos.required(),
+    mensaje: Joi.string().trim().max(2000).allow('', null),
+    // Excel armado en la web (p. ej. cajas por producto) para enviar en vez del general.
+    adjunto: Joi.object({ nombre: Joi.string().trim().pattern(/\.xlsx$/).max(200).required(), base64: Joi.string().base64().max(6000000).required() }).allow(null),
+  }),
   params: Joi.object({}),
   query: querySchema,
 });

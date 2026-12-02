@@ -1744,13 +1744,14 @@ export const pronosticoService = {
 
   // Envía por correo el Excel de la proyección (mismos filtros que /exportar) y guarda las Cajas Proyectadas enviadas, para
   // comparar después lo que se ve contra este envío. La lista de destinatarios queda guardada para el próximo envío.
-  async enviarPronostico(query, { destinatarios, mensaje }, user) {
+  async enviarPronostico(query, { destinatarios, mensaje, adjunto }, user) {
     const correos = [...new Set((destinatarios || []).map((c) => String(c).trim().toLowerCase()).filter(Boolean))];
     if (!correos.length) throw ApiError.badRequest('Agrega al menos un correo');
     const { rows, meta } = await computeForecast(query, user);
-    const buffer = await this.exportPronosticoToExcel(query, user);
     const semana = meta?.semanaInicio?.codigo || '';
-    const nombreArchivo = `proyeccion-semanal-${semana || Date.now()}.xlsx`;
+    // Con `adjunto` (Excel armado en la web, p. ej. cajas por producto) se envía ese; si no, el Excel general de la proyección.
+    const buffer = adjunto?.base64 ? Buffer.from(adjunto.base64, 'base64') : await this.exportPronosticoToExcel(query, user);
+    const nombreArchivo = adjunto?.nombre || `proyeccion-semanal-${semana || Date.now()}.xlsx`;
     const enviadoPorNombre = user?.nombre ? `${user.nombre} ${user.apellido || ''}`.trim() : user?.usuario || null;
     const texto = (mensaje && String(mensaje).trim()) || `Adjunto la proyección semanal de cajas${semana ? ` desde la semana ${semana}` : ''}.`;
     const fallas = [];
