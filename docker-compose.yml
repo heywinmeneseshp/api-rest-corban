@@ -70,6 +70,10 @@ services:
       # y pegar el resultado en una sola línea en el panel de despliegue.
       GOOGLE_DRIVE_CREDENTIALS: '${GOOGLE_DRIVE_CREDENTIALS:-}'
       GOOGLE_DRIVE_CREDENTIALS_B64: '${GOOGLE_DRIVE_CREDENTIALS_B64:-}'
+      # IA (Nemotron de NVIDIA) para «Mejorar con IA»; sin clave el botón responde que no está configurada.
+      NEMOTRON_API_KEY: '${NEMOTRON_API_KEY:-}'
+      NEMOTRON_BASE_URL: '${NEMOTRON_BASE_URL:-https://integrate.api.nvidia.com/v1}'
+      NEMOTRON_MODEL: '${NEMOTRON_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}'
       GOOGLE_DRIVE_FOLDER: '${GOOGLE_DRIVE_FOLDER:-}'
 
     networks:
