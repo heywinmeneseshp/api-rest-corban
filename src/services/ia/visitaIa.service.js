@@ -1,5 +1,6 @@
 import { ApiError } from '../../utils/ApiError.js';
 import { chatNemotron, validarRitmo } from './nemotron.client.js';
+import { RESOLUCION_MOKO } from './conocimientoMoko.js';
 
 // IA sobre la evaluación de labores culturales (app móvil), con los datos que el evaluador cargó en la visita:
 // - resumen: borrador de la observación general (situación, hallazgos, recomendaciones y conclusión) solo con esos datos;
@@ -57,7 +58,20 @@ Reglas:
 - Usa SOLO los datos recibidos. No inventes cifras, causas, productos, dosis, fechas ni lotes que no estén en los datos.
 - Conserva exactamente los nombres de los lotes y los datos de las observaciones.
 - Si el evaluador ya escribió una observación general, intégrala sin perder su contenido.
-- Responde solo con el texto, sin comillas ni explicaciones adicionales.`;
+- MOKO: si hay Moko presente o alguna observación menciona síntomas de Moko, las recomendaciones deben apoyarse en las
+  medidas CONCRETAS de la Resolución ICA 092770 de 2021 que tienes abajo, citando el numeral (por ejemplo «delimitar la
+  zona roja de 5 m y aislarla (num. 4.1)», «notificar el caso sospechoso al ICA (art. 7)», «pediluvio con amonio
+  cuaternario al 1 % (num. 4.1.1)»). Prioriza: notificación al ICA, delimitación de zona roja y amarilla, erradicación,
+  desinfección de herramientas y calzado, suspensión del riego y prohibiciones. Si no hay Moko, menciona como mucho el
+  monitoreo permanente y la desinfección de herramientas (num. 4.3) solo si viene al caso. No cites numerales que no estén
+  en el resumen de la resolución ni inventes otras normas.
+- Si en los datos aparece otra norma (por ejemplo en el nombre de un protocolo), no la corrijas ni la cambies.
+- En cada recomendación de Moko termina con la referencia entre paréntesis, por ejemplo «(Res. ICA 092770 de 2021, num. 4.1.1)» o «(art. 7)».
+- Texto plano: sin negritas, sin asteriscos ni otro formato markdown.
+- Responde solo con el texto, sin comillas ni explicaciones adicionales.
+
+Resumen de la norma vigente sobre Moko (úsalo solo para las recomendaciones de Moko):
+${RESOLUCION_MOKO}`;
 
 const INSTRUCCIONES_REVISION = `Eres un revisor de calidad de evaluaciones de labores culturales en fincas bananeras. Vas a recibir los datos de una visita.
 Busca CONTRADICCIONES entre el estado marcado de una labor y lo que dice la observación del mismo lote. Ejemplos:
@@ -110,7 +124,9 @@ export const visitaIaService = {
       { maxTokens: 1500, temperature: 0.3 },
     );
     if (!texto) throw new ApiError(502, 'La IA no devolvió un texto.');
-    return { observacion: texto.replace(/^["“]|["”]$/g, '').trim().slice(0, 5000) };
+    // Texto plano para la app: sin comillas envolventes ni marcas de negrita/cursiva de markdown.
+    const limpio = texto.replace(/^["“]|["”]$/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '').trim();
+    return { observacion: limpio.slice(0, 5000) };
   },
 
   async revisar(visita, usuarioId) {
