@@ -31,7 +31,7 @@ function datosEnTexto(v) {
   lineas.push(`Moko presente: ${v.moko?.presente ? `Sí (lotes: ${(v.moko.lotes || []).join(', ') || 'no indicados'})` : 'No'}`);
   lineas.push(`Fusarium (FOC R4) presente: ${v.fusarium?.presente ? `Sí (lotes: ${(v.fusarium.lotes || []).join(', ') || 'no indicados'})` : 'No'}`);
   lineas.push(`Cumple protocolo FOC-R4 (Ley 2081 de 2024): ${v.cumpleProtocoloFocR4 ? 'Sí' : 'No'}`);
-  lineas.push(`Cumple protocolo Moko (Resolución ICA 1468 de 2013): ${v.cumpleProtocoloMoko ? 'Sí' : 'No'}`);
+  lineas.push(`Cumple protocolo Moko: ${v.cumpleProtocoloMoko ? 'Sí' : 'No'}`);
   if (v.observacionGeneral?.trim()) lineas.push('', `Observación general escrita por el evaluador: ${v.observacionGeneral.trim()}`);
   return lineas.join('\n');
 }
@@ -51,7 +51,7 @@ Hallazgos:
 (Moko y Fusarium con sus lotes, y el cumplimiento de los protocolos de bioseguridad; si no hay hallazgos, dilo en una frase)
 
 Recomendaciones:
-(lista numerada; SOLO sobre las labores en Pendiente o En ejecución, los hallazgos y lo que dicen las observaciones de los lotes)
+(lista numerada, una por lote o por tema; SOLO sobre las labores en Pendiente o En ejecución, los hallazgos y lo que dicen las observaciones de los lotes)
 
 Conclusión:
 (un párrafo corto)
@@ -74,13 +74,21 @@ Reglas:
 - LABORES ATRASADAS: cuando una labor esté pendiente o en ejecución explica en una frase por qué importa y qué debe quedar
   bien hecho, solo con lo que dice el conocimiento de abajo. No inventes frecuencias, dosis ni umbrales que no estén ahí.
 - Incluye una recomendación por CADA labor en Pendiente o En ejecución de cada lote (no omitas ninguna).
-- Redacción natural: no pegues el estado a la frase («realizar el control de maleza en Pendiente» está MAL). Escribe por
-  ejemplo «Lote 6: realizar el control de maleza, que está pendiente, …» o «Lote 6: terminar el desmache, que está en
-  ejecución, …». Empieza cada recomendación con el lote, usa minúsculas en los nombres de las labores y frases claras, sin
-  repetir ideas.
-- Respeta el estado EXACTO de cada labor según los datos: si está Pendiente di «que está pendiente» y usa «realizar»;
-  solo si está En ejecución di «que está en ejecución» y usa «terminar». No cambies un estado por otro.
-- Un hallazgo de Moko o Fusarium marcado en campo es un CASO SOSPECHOSO: no digas que está «confirmado»; solo el ICA lo confirma.
+- Redacción humana: escribe como un ingeniero agrónomo que le deja el informe al administrador de la finca, en tono
+  cercano y profesional, con frases completas y bien conectadas. Varía los verbos (realizar, terminar, revisar, programar,
+  priorizar, limpiar…) y la forma de empezar las frases; no repitas la misma plantilla en cada línea. Agrupa en una sola
+  recomendación lo de un mismo lote cuando tenga sentido. Evita fórmulas rígidas, frases de relleno y palabras rebuscadas.
+  Nunca pegues el estado a la frase («realizar el control de maleza en Pendiente» está MAL).
+  Ejemplo del tono buscado: «En el lote 6 conviene hacer cuanto antes el control de maleza, que sigue pendiente: la
+  gramínea en el plateo le quita nutrientes a la planta y puede hospedar plagas. Aprovechen también para terminar el
+  desmache, que va en ejecución, cuidando de no dejar dobles ni rebrotes.»
+- Formato: los títulos exactamente como arriba (Situación general:, Hallazgos:, Recomendaciones:, Conclusión:), no en
+  mayúsculas. Las recomendaciones van numeradas (1., 2., 3.…), cada una en su propia línea.
+- Antes de terminar, verifica que TODA labor en Pendiente o En ejecución de cada lote tenga su recomendación, y que la
+  conclusión no diga que algo está hecho o avanzado si en los datos no es así.
+- Respeta el estado EXACTO de cada labor según los datos (Pendiente = no se ha hecho; En ejecución = va a medias). No
+  cambies un estado por otro.
+- Un hallazgo de Moko o Fusarium marcado en campo es un CASO SOSPECHOSO: no uses «confirmado», «se confirma» ni «presencia confirmada»; escribe «caso sospechoso de Moko» (o de Fusarium). Solo el ICA lo confirma.
 - Texto plano: sin negritas, sin asteriscos ni otro formato markdown.
 - Responde solo con el texto, sin comillas ni explicaciones adicionales.
 
@@ -150,7 +158,16 @@ export const visitaIaService = {
     const sinCitas = sinReferencia
       .replace(/\s*\((?:[^()]*?(?:Res\.|Resoluci[oó]n|num\.|numeral|art\.|art[ií]culo|ICA \d)[^()]*)\)/gi, '')
       .replace(/,?\s*(?:seg[uú]n|conforme a|de acuerdo con) (?:la )?(?:Res\.|Resoluci[oó]n) ICA [\d ]+de \d{4}(?:,? (?:num\.|numeral|art\.) [\d.]+)?/gi, '');
-    const limpio = sinCitas.replace(/^["“]|["”]$/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '').trim();
+    // Un hallazgo de campo es siempre un caso sospechoso: si el modelo igual dice «confirmado», se corrige.
+    const sinConfirmar = sinCitas
+      .replace(/caso sospechoso confirmado/gi, 'caso sospechoso')
+      .replace(/se confirm[óo] la presencia de (Moko|Fusarium)/gi, 'se reportó un caso sospechoso de $1')
+      .replace(/se confirma la presencia de (Moko|Fusarium)/gi, 'se reporta un caso sospechoso de $1')
+      .replace(/presencia confirmada de (Moko|Fusarium)/gi, 'caso sospechoso de $1')
+      .replace(/(Moko|Fusarium) confirmado/gi, 'caso sospechoso de $1')
+      .replace(/el cumplimiento del protocolo (Moko|FOC[- ]?R4T?) es No\b/gi, 'no se cumple el protocolo $1')
+      .replace(/el cumplimiento del protocolo (Moko|FOC[- ]?R4T?) es S[ií]\b/gi, 'se cumple el protocolo $1');
+    const limpio = sinConfirmar.replace(/^["“]|["”]$/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '').trim();
     return { observacion: limpio.slice(0, 5000) };
   },
 
