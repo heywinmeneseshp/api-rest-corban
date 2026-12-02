@@ -60,6 +60,14 @@ export const env = {
     reportesApiKey: process.env.REPORTES_API_KEY || '',
   },
 
+  // IA (Nemotron de NVIDIA, API compatible con OpenAI): boton "Mejorar con IA" de la app movil para
+  // mejorar la redaccion de las observaciones. Sin NEMOTRON_API_KEY el servicio queda deshabilitado.
+  ia: {
+    nemotronApiKey: process.env.NEMOTRON_API_KEY || '',
+    nemotronBaseUrl: process.env.NEMOTRON_BASE_URL || 'https://integrate.api.nvidia.com/v1',
+    nemotronModel: process.env.NEMOTRON_MODEL || 'nvidia/nemotron-3.5-lightning-30b-a3b',
+  },
+
   rateLimit: {
     windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 900000),
     // 300 era muy bajo para uso normal de la app (varias pantallas disparan

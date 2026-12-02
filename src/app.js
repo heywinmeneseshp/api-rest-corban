@@ -80,6 +80,7 @@ import backupRoutes from './routes/sistema/backup.routes.js';
 import cronRoutes from './routes/sistema/cron.routes.js';
 import pushRoutes from './routes/sistema/push.routes.js';
 import comunicadoRoutes from './routes/sistema/comunicado.routes.js';
+import iaRedaccionRoutes from './routes/ia/redaccion.routes.js';
 import inventarioRoutes from './routes/inventario/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -198,6 +199,7 @@ router.use('/frac-limites', fracLimiteRoutes);
 router.use('/configuraciones', configuracionRoutes);
 router.use('/push', pushRoutes);
 router.use('/comunicados', comunicadoRoutes);
+router.use('/ia', iaRedaccionRoutes);
 router.use('/sistema', resetDatosRoutes);
 router.use('/sistema', setupRoutes);
 router.use('/sistema', backupRoutes);
