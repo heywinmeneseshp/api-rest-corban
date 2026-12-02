@@ -5,9 +5,10 @@ import { permission } from '../../middlewares/permission.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { proyeccionService } from '../../services/agricola/proyeccion.service.js';
+import { pronosticoService } from '../../services/agricola/pronostico.service.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
 
 const router = Router();
 
@@ -54,6 +55,54 @@ router.delete('/productos', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asy
 }));
 router.put('/cajas-proyectada', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarCajasAdicionalesSchema), pronosticoController.guardarCajasProyectada);
 router.put('/cajas-adicionales', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarCajasAdicionalesSchema), pronosticoController.guardarCajasAdicionales);
+/**
+ * @openapi
+ * /pronostico/enviar:
+ *   post:
+ *     tags: [Pronóstico]
+ *     summary: Envía por correo el Excel de la proyección semanal y guarda las Cajas Proyectadas enviadas
+ *     description: |
+ *       La query lleva los mismos filtros de `/pronostico/exportar`. Body `{ destinatarios: [correo], mensaje? }`. La lista de
+ *       destinatarios queda guardada para el próximo envío. La proyección (`GET /pronostico`) devuelve en cada fila
+ *       `cajasEnviada` (lo del último envío) y en `meta.ultimoEnvio` cuándo y quién lo envió.
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: Enviado }
+ * /pronostico/envio/destinatarios:
+ *   get:
+ *     tags: [Pronóstico]
+ *     summary: Correos guardados que reciben la proyección semanal
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ *   put:
+ *     tags: [Pronóstico]
+ *     summary: Guarda los correos que reciben la proyección semanal
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ * /pronostico/envios:
+ *   get:
+ *     tags: [Pronóstico]
+ *     summary: Últimos 20 envíos de la proyección semanal
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ */
+router.post('/enviar', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(enviarPronosticoSchema), asyncHandler(async (req, res) => {
+  const data = await pronosticoService.enviarPronostico(req.query, req.body, req.user);
+  ApiResponse.send(res, { message: data.fallas.length ? `Enviado a ${data.enviados} de ${data.destinatarios.length} correos` : 'Proyección enviada', data });
+}));
+router.get('/envio/destinatarios', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Destinatarios', data: await pronosticoService.getDestinatariosEnvio() });
+}));
+router.put('/envio/destinatarios', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(destinatariosEnvioSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Destinatarios guardados', data: await pronosticoService.guardarDestinatariosEnvio(req.body.destinatarios, req.user?.id) });
+}));
+router.get('/envios', auth, permission(PERMISSIONS.PRONOSTICO_VER), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Envíos', data: await pronosticoService.listarEnvios() });
+}));
+
 // Patrón de corte para estimar (fila editable de la tarjeta Patrón de corte), se guarda para todos.
 router.put('/patron-manual', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarPatronManualSchema), pronosticoController.guardarPatronManual);
 router.put('/ratio-manual', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarRatioManualSchema), pronosticoController.guardarRatioManual);

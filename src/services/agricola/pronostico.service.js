@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Op, fn, col, QueryTypes } from 'sequelize';
@@ -10,6 +11,7 @@ import { hectareasPorFincaYSemana } from './dashboard.service.js';
 import { crearEstimadorEmbolsePorHa } from './embolsePorHectarea.js';
 import { cargarClimaSemanal, crearVistaClima, ajustarRatioClima, crearAjusteTermico } from './pronosticoClima.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { mailService } from '../sistema/mail.service.js';
 import { getFincaIdsPermitidas } from '../../utils/fincaScope.js';
 import { logger } from '../../utils/logger.js';
 import { configuracionRepository } from '../../repositories/sistema/configuracion.repository.js';
@@ -25,6 +27,25 @@ const CLAVE_CAJAS_PROYECTADAS = 'pronostico_cajas_proyectadas';
 // Patrón de corte fijado a mano para estimar (fila «Para estimar» de la tarjeta): { [fincaUuid | 'GLOBAL']: { 8: %, 9: %, ... } }.
 // Reemplaza el promedio de las últimas 5 cintas liquidadas en el reparto por edad de las semanas estimadas.
 const CLAVE_PATRON_MANUAL = 'pronostico_patron_manual';
+// Correos que reciben la proyección semanal (lista guardada para todos; se ajusta al enviar): ["a@b.com", ...].
+const CLAVE_DESTINATARIOS_ENVIO = 'pronostico_envio_destinatarios';
+const parsearJson = (v, porDefecto) => {
+  if (v === null || v === undefined) return porDefecto;
+  if (typeof v !== 'string') return v;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return porDefecto;
+  }
+};
+// Último envío de la proyección (pronostico_envios) o null.
+async function ultimoEnvio() {
+  const [fila] = await sequelize.query(
+    'SELECT uuid, enviado_por_nombre AS enviadoPorNombre, destinatarios, filas, created_at AS enviadoEn FROM pronostico_envios ORDER BY id DESC LIMIT 1',
+    { type: QueryTypes.SELECT },
+  );
+  return fila ? { ...fila, destinatarios: parsearJson(fila.destinatarios, []), filas: parsearJson(fila.filas, []) } : null;
+}
 async function leerMapa(clave) {
   const c = await configuracionRepository.findByClave(clave);
   try {
@@ -1610,6 +1631,19 @@ async function computeForecast(query, user, asOfDate = new Date()) {
 
   // Patrón de corte (como en Estimaciones): una fila por cada una de las últimas 5 SEMANAS LIQUIDADAS (las cintas se calcularon antes del
   // loop de grupos). Por cinta, el % de lo procesado que se cortó en cada edad y el aprovechamiento ((procesado + recusado) ÷ embolsado).
+  // Comparación con el último envío por correo: Cajas Proyectadas enviadas de la misma finca (o «Todas») y semana.
+  let envioAnterior = null;
+  if (!simulacion) {
+    envioAnterior = await ultimoEnvio().catch(() => null);
+    if (envioAnterior) {
+      const enviadas = new Map(envioAnterior.filas.map((f) => [`${f.fincaUuid ?? 'GLOBAL'}|${f.semanaCodigo}`, f.cajas]));
+      for (const row of rows) {
+        const v = enviadas.get(`${row.fincaUuid ?? 'GLOBAL'}|${row.semanaCodigo}`);
+        row.cajasEnviada = v === undefined ? null : v;
+      }
+    }
+  }
+
   const patronCorte = {};
   for (const g of grupos) patronCorte[g.uuid ?? 'GLOBAL'] = patronPorGrupo.get(g);
 
@@ -1622,6 +1656,9 @@ async function computeForecast(query, user, asOfDate = new Date()) {
     estimacionPorFinca,
     participacionFincas,
     meta: {
+      ultimoEnvio: envioAnterior
+        ? { uuid: envioAnterior.uuid, enviadoEn: envioAnterior.enviadoEn, enviadoPorNombre: envioAnterior.enviadoPorNombre, destinatarios: envioAnterior.destinatarios }
+        : null,
       simulacion: simulacion ? { fecha: query.simularDesde, semana: semanaInicio.codigo } : null,
       fincas: fincas.map((f) => ({ uuid: f.uuid, codigo: f.codigo, nombre: f.nombre })),
       semanaInicio: {
@@ -1691,6 +1728,75 @@ export const pronosticoService = {
     if (Object.keys(manuales[clave]).length === 0) delete manuales[clave];
     await configuracionRepository.upsert(CLAVE_RATIO_MANUAL, JSON.stringify(manuales), actorId);
     return { fincaUuid: fincaUuid || null, semanaCodigo, ratio: ratio == null ? null : manuales[clave]?.[semanaCodigo] ?? null };
+  },
+
+  async getDestinatariosEnvio() {
+    const c = await configuracionRepository.findByClave(CLAVE_DESTINATARIOS_ENVIO);
+    const lista = parsearJson(c?.valor, []);
+    return Array.isArray(lista) ? lista : [];
+  },
+
+  async guardarDestinatariosEnvio(correos, actorId) {
+    const lista = [...new Set((correos || []).map((c) => String(c).trim().toLowerCase()).filter(Boolean))];
+    await configuracionRepository.upsert(CLAVE_DESTINATARIOS_ENVIO, JSON.stringify(lista), actorId);
+    return lista;
+  },
+
+  // Envía por correo el Excel de la proyección (mismos filtros que /exportar) y guarda las Cajas Proyectadas enviadas, para
+  // comparar después lo que se ve contra este envío. La lista de destinatarios queda guardada para el próximo envío.
+  async enviarPronostico(query, { destinatarios, mensaje }, user) {
+    const correos = [...new Set((destinatarios || []).map((c) => String(c).trim().toLowerCase()).filter(Boolean))];
+    if (!correos.length) throw ApiError.badRequest('Agrega al menos un correo');
+    const { rows, meta } = await computeForecast(query, user);
+    const buffer = await this.exportPronosticoToExcel(query, user);
+    const semana = meta?.semanaInicio?.codigo || '';
+    const nombreArchivo = `proyeccion-semanal-${semana || Date.now()}.xlsx`;
+    const enviadoPorNombre = user?.nombre ? `${user.nombre} ${user.apellido || ''}`.trim() : user?.usuario || null;
+    const texto = (mensaje && String(mensaje).trim()) || `Adjunto la proyección semanal de cajas${semana ? ` desde la semana ${semana}` : ''}.`;
+    const fallas = [];
+    for (const email of correos) {
+      try {
+        await mailService.sendComunicado({ email }, { asunto: `Proyección semanal${semana ? ` ${semana}` : ''}`, mensaje: texto, attachments: [{ filename: nombreArchivo, content: buffer }] });
+      } catch (e) {
+        fallas.push({ email, mensaje: e.message });
+      }
+    }
+    if (fallas.length === correos.length) throw ApiError.badRequest(`No se pudo enviar el correo: ${fallas[0].mensaje}`);
+    const filas = rows.map((r) => ({
+      fincaUuid: r.fincaUuid ?? null,
+      fincaNombre: r.fincaNombre || null,
+      semanaCodigo: r.semanaCodigo,
+      cajas: Math.round(Number(r.cajasProyectada ?? r.cajasTotal ?? r.cajas20kg ?? 0) * 100) / 100,
+    }));
+    const ahora = new Date();
+    const uuid = crypto.randomUUID();
+    await sequelize.query(
+      `INSERT INTO pronostico_envios (uuid, enviado_por, enviado_por_nombre, destinatarios, mensaje, filtros, filas, created_at, updated_at)
+       VALUES (:uuid, :enviadoPor, :enviadoPorNombre, :destinatarios, :mensaje, :filtros, :filas, :ahora, :ahora)`,
+      {
+        replacements: {
+          uuid,
+          enviadoPor: user?.id ?? null,
+          enviadoPorNombre,
+          destinatarios: JSON.stringify(correos),
+          mensaje: mensaje || null,
+          filtros: JSON.stringify({ fincaUuids: query.fincaUuids || null, semanaInicioUuid: query.semanaInicioUuid || null, semanas: query.semanas || null }),
+          filas: JSON.stringify(filas),
+          ahora,
+        },
+        type: QueryTypes.INSERT,
+      },
+    );
+    await this.guardarDestinatariosEnvio(correos, user?.id);
+    return { uuid, enviadoEn: ahora, enviadoPorNombre, destinatarios: correos, enviados: correos.length - fallas.length, fallas };
+  },
+
+  async listarEnvios() {
+    const filas = await sequelize.query(
+      'SELECT uuid, enviado_por_nombre AS enviadoPorNombre, destinatarios, mensaje, created_at AS enviadoEn FROM pronostico_envios ORDER BY id DESC LIMIT 20',
+      { type: QueryTypes.SELECT },
+    );
+    return filas.map((f) => ({ ...f, destinatarios: parsearJson(f.destinatarios, []) }));
   },
 
   // Fija (o quita, con porcentajes null) el patrón de corte para estimar de una finca (o de "Todas"): % por edad que suman 100.

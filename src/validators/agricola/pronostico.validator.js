@@ -45,6 +45,19 @@ export const guardarPatronManualSchema = Joi.object({
   query: Joi.object({}),
 });
 
+// Envío por correo de la proyección: los filtros van en la query (los mismos de /exportar).
+const correos = Joi.array().items(Joi.string().trim().email()).min(1).max(50);
+export const enviarPronosticoSchema = Joi.object({
+  body: Joi.object({ destinatarios: correos.required(), mensaje: Joi.string().trim().max(2000).allow('', null) }),
+  params: Joi.object({}),
+  query: querySchema,
+});
+export const destinatariosEnvioSchema = Joi.object({
+  body: Joi.object({ destinatarios: Joi.array().items(Joi.string().trim().email()).max(50).required() }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
+
 // Cajas adicionales a mano: con cajas null (o 0) se quitan.
 export const guardarCajasAdicionalesSchema = Joi.object({
   body: Joi.object({
