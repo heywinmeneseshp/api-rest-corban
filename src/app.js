@@ -48,6 +48,7 @@ import produccionSemanalRoutes from './routes/agricola/produccionSemanal.routes.
 import pronosticoRoutes from './routes/agricola/pronostico.routes.js';
 import proyeccionRoutes from './routes/agricola/proyeccion.routes.js';
 import estimacionFincaRoutes from './routes/agricola/estimacionFinca.routes.js';
+import reporteSemanalRoutes from './routes/agricola/reporteSemanal.routes.js';
 import dashboardRoutes from './routes/agricola/dashboard.routes.js';
 import laborCulturalRoutes from './routes/agricola/laborCultural.routes.js';
 import climaRoutes from './routes/agricola/clima.routes.js';
@@ -164,6 +165,7 @@ router.use('/produccion-semanal', produccionSemanalRoutes);
 router.use('/pronostico', pronosticoRoutes);
 router.use('/proyeccion', proyeccionRoutes);
 router.use('/estimaciones', estimacionFincaRoutes);
+router.use('/reportes', reporteSemanalRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/labores-culturales', laborCulturalRoutes);
 router.use('/clima', climaRoutes);
