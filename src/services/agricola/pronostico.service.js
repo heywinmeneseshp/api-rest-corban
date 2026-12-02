@@ -1190,6 +1190,11 @@ async function computeForecast(query, user, asOfDate = new Date()) {
     const total = EDADES.reduce((a, e) => a + (Number(m[e]) || 0), 0);
     return total > 0 ? Object.fromEntries(EDADES.map((e) => [e, (Number(m[e]) || 0) / total])) : null;
   }
+  // Aprovechamiento fijado a mano para estimar (fracción 0-1), o null.
+  function aprovechamientoManualDe(g) {
+    const v = Number(patronesManuales[g.uuid ?? 'GLOBAL']?.aprovechamiento);
+    return v > 0 ? v / 100 : null;
+  }
 
   const rows = [];
   for (const grupo of grupos) {
@@ -1365,8 +1370,11 @@ async function computeForecast(query, user, asOfDate = new Date()) {
     // para que la proyección reaccione a lo reciente sin saltar por una sola semana.
     const aprovechamientoHistoricoGrupo = 1 - pctNoCosechadoHistorico;
     const aprovechamientoReciente = aprovechamientoRecienteDe(grupo);
+    const aprovechamientoManual = aprovechamientoManualDe(grupo);
     const aprovechamientoMezcla =
-      aprovechamientoReciente != null
+      aprovechamientoManual != null
+        ? aprovechamientoManual
+        : aprovechamientoReciente != null
         ? PESO_APROVECHAMIENTO_RECIENTE * aprovechamientoReciente + (1 - PESO_APROVECHAMIENTO_RECIENTE) * aprovechamientoHistoricoGrupo
         : aprovechamientoHistoricoGrupo;
     const scaleFactor =
@@ -1472,7 +1480,8 @@ async function computeForecast(query, user, asOfDate = new Date()) {
             : `Ratio: nivel de las últimas ${semanasRealesGrupo.length} semana(s) real(es) limpias (más peso a las recientes)`) +
           (usaFallbackGlobal ? ` · edades ${EDADES[0]}-${EDAD_MAX} sin historial propio suficiente, usando promedio global` : '') +
           (usoEstacionalTasa && !usaFallbackGlobal ? ' · aprovechamiento combinado con la misma temporada de años anteriores' : '') +
-          (!real && pctNoCosechadoOverride == null && aprovechamientoReciente != null ? ` · aprovechamiento: mitad histórico (${(aprovechamientoHistoricoGrupo * 100).toFixed(1)}%) y mitad últimas cintas liquidadas (${(aprovechamientoReciente * 100).toFixed(1)}%)` : '') +
+          (!real && pctNoCosechadoOverride == null && aprovechamientoManual != null ? ` · aprovechamiento fijado a mano: ${(aprovechamientoManual * 100).toFixed(1)}%` : '') +
+          (!real && pctNoCosechadoOverride == null && aprovechamientoManual == null && aprovechamientoReciente != null ? ` · aprovechamiento: mitad histórico (${(aprovechamientoHistoricoGrupo * 100).toFixed(1)}%) y mitad últimas cintas liquidadas (${(aprovechamientoReciente * 100).toFixed(1)}%)` : '') +
           (real ? '' : detalleOrigen(aportes)) +
           (cajasCiLow != null ? ` · IC 90%: ${Math.round(cajasCiLow).toLocaleString('es')}–${Math.round(cajasCiHigh).toLocaleString('es')} cajas` : '');
 
@@ -1903,17 +1912,20 @@ export const pronosticoService = {
   },
 
   // Fija (o quita, con porcentajes null) el patrón de corte para estimar de una finca (o de "Todas"): % por edad que suman 100.
-  async guardarPatronManual({ fincaUuid, porcentajes }, actorId) {
+  // `aprovechamiento` (% 1-100, opcional): reemplaza el aprovechamiento de las semanas estimadas; null = el calculado.
+  async guardarPatronManual({ fincaUuid, porcentajes, aprovechamiento }, actorId) {
     const mapa = await leerMapa(CLAVE_PATRON_MANUAL);
     const clave = fincaUuid || 'GLOBAL';
-    if (porcentajes === null || porcentajes === undefined) {
-      delete mapa[clave];
-    } else {
+    let nuevo = {};
+    if (porcentajes !== null && porcentajes !== undefined) {
       const valores = Object.fromEntries(EDADES.map((e) => [e, Math.round((Number(porcentajes[e]) || 0) * 100) / 100]));
       const suma = EDADES.reduce((a, e) => a + valores[e], 0);
       if (Math.abs(suma - 100) > 0.5) throw ApiError.badRequest(`Los porcentajes deben sumar 100 % (suman ${suma.toFixed(1)} %)`);
-      mapa[clave] = valores;
+      nuevo = valores;
     }
+    if (aprovechamiento !== null && aprovechamiento !== undefined && aprovechamiento !== '') nuevo.aprovechamiento = Math.round(Number(aprovechamiento) * 100) / 100;
+    if (Object.keys(nuevo).length) mapa[clave] = nuevo;
+    else delete mapa[clave];
     await configuracionRepository.upsert(CLAVE_PATRON_MANUAL, JSON.stringify(mapa), actorId);
     return { fincaUuid: fincaUuid || null, porcentajes: mapa[clave] || null };
   },

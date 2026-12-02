@@ -40,6 +40,7 @@ export const guardarPatronManualSchema = Joi.object({
   body: Joi.object({
     fincaUuid: Joi.string().guid({ version: 'uuidv4' }).allow(null, ''),
     porcentajes: Joi.object({ 8: pct, 9: pct, 10: pct, 11: pct, 12: pct }).allow(null).required(),
+    aprovechamiento: Joi.number().min(1).max(100).allow(null, ''),
   }),
   params: Joi.object({}),
   query: Joi.object({}),
