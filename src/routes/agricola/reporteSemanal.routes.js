@@ -32,8 +32,9 @@ const schema = Joi.object({
  *       Una fila por finca y semana con:
  *       - **SB_H3 / SB_H5**: indicador de Suma Bruta de la hoja 3 y 5 (misma fórmula del gráfico de Sigatoka).
  *       - **YLI / YLS**: promedio de las evaluaciones de Infección de la semana.
- *       - **Precipitacion**: suma de los mm del analista (tabla Clima, ingreso manual en la app móvil) entre el inicio y el
- *         fin de la semana; no cuenta lo que la estación meteorológica cargó por su cuenta.
+ *       - **Precipitacion**: suma de los mm de la semana. El dato de cada día sale, en este orden, de: 1) la estación
+ *         meteorológica conectada a la finca (WeatherLink; Open-Meteo no cuenta), 2) el analista (Clima, ingreso manual en
+ *         la app móvil), 3) la finca (Precipitación diaria).
  *       - **InsumoPrincipal / InsumoSecundario**: insumos de la mezcla (receta activa) de las aspersiones EJECUTADAS
  *         en la semana; si hubo varios se separan con « / ».
  *
