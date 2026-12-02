@@ -2,6 +2,7 @@ import { ApiError } from '../../utils/ApiError.js';
 import { chatNemotron, validarRitmo } from './nemotron.client.js';
 import { RESOLUCION_MOKO } from './conocimientoMoko.js';
 import { RESOLUCION_FUSARIUM } from './conocimientoFusarium.js';
+import { REFERENCIA_LABORES } from './conocimientoLabores.js';
 
 // IA sobre la evaluación de labores culturales (app móvil), con los datos que el evaluador cargó en la visita:
 // - resumen: borrador de la observación general (situación, hallazgos, recomendaciones y conclusión) solo con esos datos;
@@ -69,9 +70,10 @@ Reglas:
 - FUSARIUM (FOC R4T): si hay Fusarium presente o una observación menciona síntomas de marchitez, apóyate en la Resolución
   ICA 2081 de 2024 de abajo: primero NO intervenir la planta, señalarla, cercarla y notificar de inmediato al ICA (num. 2.7.1);
   luego bioseguridad (pediluvio, herramientas exclusivas, «entre y salga limpio»), citando el numeral.
-- LABORES ATRASADAS: cuando una labor esté pendiente o en ejecución puedes explicar en una frase por qué importa, solo con lo
-  que dicen las normas de abajo (por ejemplo, el mantenimiento de drenajes y canales, la buena nutrición del cultivo y la salud
-  del suelo son prácticas de prevención de la Res. ICA 2081 de 2024, num. 2.2.6). No inventes frecuencias, dosis ni umbrales.
+- LABORES ATRASADAS: cuando una labor esté pendiente o en ejecución explica en una frase por qué importa y qué debe quedar
+  bien hecho, solo con lo que dicen las fuentes de abajo: la referencia técnica de labores (cítala como «referencia técnica»,
+  no como norma) y la Res. ICA 2081 de 2024, num. 2.2.6 (drenajes, nutrición y salud del suelo como prevención). No inventes
+  frecuencias, dosis ni umbrales que no estén ahí.
 - Incluye una recomendación por CADA labor en Pendiente o En ejecución de cada lote (no omitas ninguna).
 - Un hallazgo de Moko o Fusarium marcado en campo es un CASO SOSPECHOSO: no digas que está «confirmado»; solo el ICA lo confirma.
 - No mezcles las normas: las medidas de Moko citan la Res. ICA 092770 de 2021 y las de Fusarium la Res. ICA 2081 de 2024.
@@ -85,7 +87,9 @@ Resumen de la norma vigente sobre Moko:
 ${RESOLUCION_MOKO}
 
 Resumen de la norma vigente sobre Fusarium R4T y bioseguridad:
-${RESOLUCION_FUSARIUM}`;
+${RESOLUCION_FUSARIUM}
+
+${REFERENCIA_LABORES}`;
 
 const INSTRUCCIONES_REVISION = `Eres un revisor de calidad de evaluaciones de labores culturales en fincas bananeras. Vas a recibir los datos de una visita.
 Busca CONTRADICCIONES entre el estado marcado de una labor y lo que dice la observación del mismo lote. Ejemplos:
