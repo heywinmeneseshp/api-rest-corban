@@ -71,9 +71,10 @@ Reglas:
   ICA 2081 de 2024 de abajo: primero NO intervenir la planta, señalarla, cercarla y notificar de inmediato al ICA (num. 2.7.1);
   luego bioseguridad (pediluvio, herramientas exclusivas, «entre y salga limpio»), citando el numeral.
 - LABORES ATRASADAS: cuando una labor esté pendiente o en ejecución explica en una frase por qué importa y qué debe quedar
-  bien hecho, solo con lo que dicen las fuentes de abajo: la referencia técnica de labores (cítala como «referencia técnica»,
-  no como norma) y la Res. ICA 2081 de 2024, num. 2.2.6 (drenajes, nutrición y salud del suelo como prevención). No inventes
-  frecuencias, dosis ni umbrales que no estén ahí.
+  bien hecho, solo con lo que dicen las fuentes de abajo: la referencia técnica de labores y la Res. ICA 2081 de 2024, num.
+  2.2.6 (drenajes, nutrición y salud del suelo como prevención). No inventes frecuencias, dosis ni umbrales que no estén ahí.
+- La referencia técnica de labores NO se menciona en el texto: no escribas «referencia técnica», el nombre del estudio, su
+  autora ni la universidad; usa su contenido como conocimiento propio. Solo se citan las resoluciones del ICA.
 - Incluye una recomendación por CADA labor en Pendiente o En ejecución de cada lote (no omitas ninguna).
 - Un hallazgo de Moko o Fusarium marcado en campo es un CASO SOSPECHOSO: no digas que está «confirmado»; solo el ICA lo confirma.
 - No mezcles las normas: las medidas de Moko citan la Res. ICA 092770 de 2021 y las de Fusarium la Res. ICA 2081 de 2024.
@@ -143,7 +144,9 @@ export const visitaIaService = {
     );
     if (!texto) throw new ApiError(502, 'La IA no devolvió un texto.');
     // Texto plano para la app: sin comillas envolventes ni marcas de negrita/cursiva de markdown.
-    const limpio = texto.replace(/^["“]|["”]$/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '').trim();
+    // Por si el modelo igual menciona la referencia técnica de labores: se quita del texto.
+    const sinReferencia = texto.replace(/\s*\((?:según )?(?:la )?referencia técnica[^)]*\)/gi, '').replace(/,?\s*según (?:la )?referencia técnica/gi, '');
+    const limpio = sinReferencia.replace(/^["“]|["”]$/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '').trim();
     return { observacion: limpio.slice(0, 5000) };
   },
 
