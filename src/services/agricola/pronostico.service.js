@@ -29,6 +29,8 @@ const CLAVE_CAJAS_PROYECTADAS = 'pronostico_cajas_proyectadas';
 const CLAVE_PATRON_MANUAL = 'pronostico_patron_manual';
 // Correos que reciben la proyección semanal (lista guardada para todos; se ajusta al enviar): ["a@b.com", ...].
 const CLAVE_DESTINATARIOS_ENVIO = 'pronostico_envio_destinatarios';
+// Ajustes a mano de Cajas por producto: { [semanaCodigo]: { [productoUuid]: cajas } } (reemplazan el reparto de esa celda).
+const CLAVE_AJUSTES_PRODUCTOS = 'pronostico_productos_ajustes';
 const parsearJson = (v, porDefecto) => {
   if (v === null || v === undefined) return porDefecto;
   if (typeof v !== 'string') return v;
@@ -40,7 +42,7 @@ const parsearJson = (v, porDefecto) => {
 };
 // Guarda una versión de la proyección (pronostico_envios): las Cajas Proyectadas de cada finca y semana. `correos` vacío = versión
 // guardada sin enviar.
-async function guardarVersionFilas(query, rows, user, enviadoPorNombre, correos, mensaje) {
+async function guardarVersionFilas(query, rows, user, enviadoPorNombre, correos, mensaje, { nombre = null, productos = null } = {}) {
   const filas = rows.map((r) => ({
     fincaUuid: r.fincaUuid ?? null,
     fincaNombre: r.fincaNombre || null,
@@ -49,12 +51,17 @@ async function guardarVersionFilas(query, rows, user, enviadoPorNombre, correos,
   }));
   const ahora = new Date();
   const uuid = crypto.randomUUID();
+  const dd = (n) => String(n).padStart(2, '0');
+  const fechaTxt = `${dd(ahora.getDate())}/${dd(ahora.getMonth() + 1)} ${dd(ahora.getHours())}:${dd(ahora.getMinutes())}`;
+  const nombreFinal = (nombre && String(nombre).trim()) || `${correos.length ? 'Enviada' : 'Versión'} ${fechaTxt}`;
   await sequelize.query(
-    `INSERT INTO pronostico_envios (uuid, enviado_por, enviado_por_nombre, destinatarios, mensaje, filtros, filas, created_at, updated_at)
-     VALUES (:uuid, :enviadoPor, :enviadoPorNombre, :destinatarios, :mensaje, :filtros, :filas, :ahora, :ahora)`,
+    `INSERT INTO pronostico_envios (uuid, nombre, enviado_por, enviado_por_nombre, destinatarios, mensaje, filtros, filas, productos, created_at, updated_at)
+     VALUES (:uuid, :nombre, :enviadoPor, :enviadoPorNombre, :destinatarios, :mensaje, :filtros, :filas, :productos, :ahora, :ahora)`,
     {
       replacements: {
         uuid,
+        nombre: nombreFinal.slice(0, 120),
+        productos: productos ? JSON.stringify(productos) : null,
         enviadoPor: user?.id ?? null,
         enviadoPorNombre,
         destinatarios: JSON.stringify(correos),
@@ -66,16 +73,18 @@ async function guardarVersionFilas(query, rows, user, enviadoPorNombre, correos,
       type: QueryTypes.INSERT,
     },
   );
-  return { uuid, ahora };
+  return { uuid, ahora, nombre: nombreFinal };
 }
 
 // Última versión de la proyección (enviada o solo guardada, tabla pronostico_envios) o null.
 async function ultimoEnvio() {
   const [fila] = await sequelize.query(
-    'SELECT uuid, enviado_por_nombre AS enviadoPorNombre, destinatarios, filas, created_at AS enviadoEn FROM pronostico_envios ORDER BY id DESC LIMIT 1',
+    'SELECT uuid, nombre, enviado_por_nombre AS enviadoPorNombre, destinatarios, filas, productos, created_at AS enviadoEn FROM pronostico_envios ORDER BY id DESC LIMIT 1',
     { type: QueryTypes.SELECT },
   );
-  return fila ? { ...fila, destinatarios: parsearJson(fila.destinatarios, []), filas: parsearJson(fila.filas, []) } : null;
+  return fila
+    ? { ...fila, destinatarios: parsearJson(fila.destinatarios, []), filas: parsearJson(fila.filas, []), productos: parsearJson(fila.productos, null) }
+    : null;
 }
 async function leerMapa(clave) {
   const c = await configuracionRepository.findByClave(clave);
@@ -1688,7 +1697,14 @@ async function computeForecast(query, user, asOfDate = new Date()) {
     participacionFincas,
     meta: {
       ultimoEnvio: envioAnterior
-        ? { uuid: envioAnterior.uuid, enviadoEn: envioAnterior.enviadoEn, enviadoPorNombre: envioAnterior.enviadoPorNombre, destinatarios: envioAnterior.destinatarios }
+        ? {
+            uuid: envioAnterior.uuid,
+            nombre: envioAnterior.nombre,
+            enviadoEn: envioAnterior.enviadoEn,
+            enviadoPorNombre: envioAnterior.enviadoPorNombre,
+            destinatarios: envioAnterior.destinatarios,
+            productos: envioAnterior.productos,
+          }
         : null,
       simulacion: simulacion ? { fecha: query.simularDesde, semana: semanaInicio.codigo } : null,
       fincas: fincas.map((f) => ({ uuid: f.uuid, codigo: f.codigo, nombre: f.nombre })),
@@ -1775,7 +1791,7 @@ export const pronosticoService = {
 
   // Envía por correo el Excel de la proyección (mismos filtros que /exportar) y guarda las Cajas Proyectadas enviadas, para
   // comparar después lo que se ve contra este envío. La lista de destinatarios queda guardada para el próximo envío.
-  async enviarPronostico(query, { destinatarios, mensaje, adjunto }, user) {
+  async enviarPronostico(query, { destinatarios, mensaje, adjunto, nombre, productos }, user) {
     const correos = [...new Set((destinatarios || []).map((c) => String(c).trim().toLowerCase()).filter(Boolean))];
     if (!correos.length) throw ApiError.badRequest('Agrega al menos un correo');
     const { rows, meta } = await computeForecast(query, user);
@@ -1794,17 +1810,32 @@ export const pronosticoService = {
       }
     }
     if (fallas.length === correos.length) throw ApiError.badRequest(`No se pudo enviar el correo: ${fallas[0].mensaje}`);
-    const { uuid, ahora } = await guardarVersionFilas(query, rows, user, enviadoPorNombre, correos, mensaje);
+    const { uuid, ahora, nombre: nombreVersion } = await guardarVersionFilas(query, rows, user, enviadoPorNombre, correos, mensaje, { nombre, productos });
     await this.guardarDestinatariosEnvio(correos, user?.id);
-    return { uuid, enviadoEn: ahora, enviadoPorNombre, destinatarios: correos, enviados: correos.length - fallas.length, fallas };
+    return { uuid, nombre: nombreVersion, enviadoEn: ahora, enviadoPorNombre, destinatarios: correos, enviados: correos.length - fallas.length, fallas };
   },
 
   // Guarda la versión actual (Cajas Proyectadas por finca y semana) sin enviar correo; la tabla compara contra la última versión.
-  async guardarVersion(query, user) {
+  async guardarVersion(query, { nombre, productos } = {}, user) {
     const { rows } = await computeForecast(query, user);
     const enviadoPorNombre = user?.nombre ? `${user.nombre} ${user.apellido || ''}`.trim() : user?.usuario || null;
-    const { uuid, ahora } = await guardarVersionFilas(query, rows, user, enviadoPorNombre, [], null);
-    return { uuid, enviadoEn: ahora, enviadoPorNombre, destinatarios: [] };
+    const r = await guardarVersionFilas(query, rows, user, enviadoPorNombre, [], null, { nombre, productos });
+    return { uuid: r.uuid, nombre: r.nombre, enviadoEn: r.ahora, enviadoPorNombre, destinatarios: [] };
+  },
+
+  // Ajustes a mano de Cajas por producto (celda semana × producto), para todos: { [semanaCodigo]: { [productoUuid]: cajas } }.
+  async getAjustesProductos() {
+    return leerMapa(CLAVE_AJUSTES_PRODUCTOS);
+  },
+
+  async guardarAjusteProducto({ semanaCodigo, productoUuid, cajas }, actorId) {
+    const mapa = await leerMapa(CLAVE_AJUSTES_PRODUCTOS);
+    mapa[semanaCodigo] = mapa[semanaCodigo] || {};
+    if (cajas === null || cajas === undefined) delete mapa[semanaCodigo][productoUuid];
+    else mapa[semanaCodigo][productoUuid] = Math.round(Number(cajas) * 100) / 100;
+    if (!Object.keys(mapa[semanaCodigo]).length) delete mapa[semanaCodigo];
+    await configuracionRepository.upsert(CLAVE_AJUSTES_PRODUCTOS, JSON.stringify(mapa), actorId);
+    return mapa;
   },
 
   async listarEnvios() {

@@ -8,7 +8,7 @@ import { proyeccionService } from '../../services/agricola/proyeccion.service.js
 import { pronosticoService } from '../../services/agricola/pronostico.service.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
 
 const router = Router();
 
@@ -72,10 +72,23 @@ router.put('/cajas-adicionales', auth, permission(PERMISSIONS.PROYECCION_EDITAR)
  *   post:
  *     tags: [Pronóstico]
  *     summary: Guarda la versión actual de la proyección (Cajas Proyectadas) sin enviar correo
- *     description: Mismos filtros de `/pronostico/exportar` en la query. La proyección compara contra la última versión (enviada o guardada).
+ *     description: Mismos filtros de `/pronostico/exportar` en la query; body `{ nombre?, productos? }` (resumen de Cajas por producto). La proyección compara contra la última versión (enviada o guardada).
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200: { description: Versión guardada }
+ * /pronostico/productos/ajustes:
+ *   get:
+ *     tags: [Pronóstico]
+ *     summary: Ajustes a mano de Cajas por producto ({ semanaCodigo { productoUuid cajas } })
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ *   put:
+ *     tags: [Pronóstico]
+ *     summary: Fija (o quita, con cajas null) las cajas de un producto en una semana; el resto del reparto se ajusta
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
  * /pronostico/envio/destinatarios:
  *   get:
  *     tags: [Pronóstico]
@@ -101,8 +114,14 @@ router.post('/enviar', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate
   const data = await pronosticoService.enviarPronostico(req.query, req.body, req.user);
   ApiResponse.send(res, { message: data.fallas.length ? `Enviado a ${data.enviados} de ${data.destinatarios.length} correos` : 'Proyección enviada', data });
 }));
-router.post('/version', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(exportarPronosticoSchema), asyncHandler(async (req, res) => {
-  ApiResponse.send(res, { message: 'Versión guardada', data: await pronosticoService.guardarVersion(req.query, req.user) });
+router.post('/version', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarVersionSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Versión guardada', data: await pronosticoService.guardarVersion(req.query, req.body, req.user) });
+}));
+router.get('/productos/ajustes', auth, permission(PERMISSIONS.PRONOSTICO_VER), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Ajustes por producto', data: await pronosticoService.getAjustesProductos() });
+}));
+router.put('/productos/ajustes', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(ajusteProductoSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: req.body.cajas === null ? 'Ajuste quitado' : 'Ajuste guardado', data: await pronosticoService.guardarAjusteProducto(req.body, req.user?.id) });
 }));
 router.get('/envio/destinatarios', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Destinatarios', data: await pronosticoService.getDestinatariosEnvio() });

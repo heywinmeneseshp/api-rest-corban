@@ -46,12 +46,35 @@ export const guardarPatronManualSchema = Joi.object({
 });
 
 // Envío por correo de la proyección: los filtros van en la query (los mismos de /exportar).
+// Resumen de Cajas por producto que se guarda con la versión: { [semanaCodigo]: { total, porProducto: { [uuid]: cajas } } }.
+const resumenProductos = Joi.object()
+  .pattern(
+    Joi.string().pattern(/^S\d{1,2}-\d{4}$/),
+    Joi.object({ total: Joi.number().min(0).required(), porProducto: Joi.object().pattern(Joi.string().guid(), Joi.number().allow(null)).required() }),
+  )
+  .allow(null);
+export const guardarVersionSchema = Joi.object({
+  body: Joi.object({ nombre: Joi.string().trim().max(120).allow('', null), productos: resumenProductos }),
+  params: Joi.object({}),
+  query: querySchema,
+});
+export const ajusteProductoSchema = Joi.object({
+  body: Joi.object({
+    semanaCodigo: Joi.string().pattern(/^S\d{1,2}-\d{4}$/).required(),
+    productoUuid: Joi.string().guid().required(),
+    cajas: Joi.number().min(0).max(1000000).allow(null).required(),
+  }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
 const correos = Joi.array().items(Joi.string().trim().email()).min(1).max(50);
 export const enviarPronosticoSchema = Joi.object({
   body: Joi.object({
     destinatarios: correos.required(),
     mensaje: Joi.string().trim().max(2000).allow('', null),
     // Excel armado en la web (p. ej. cajas por producto) para enviar en vez del general.
+    nombre: Joi.string().trim().max(120).allow('', null),
+    productos: resumenProductos,
     adjunto: Joi.object({ nombre: Joi.string().trim().pattern(/\.xlsx$/).max(200).required(), base64: Joi.string().base64().max(6000000).required() }).allow(null),
   }),
   params: Joi.object({}),
