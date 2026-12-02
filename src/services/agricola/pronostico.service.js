@@ -1828,14 +1828,55 @@ export const pronosticoService = {
     return leerMapa(CLAVE_AJUSTES_PRODUCTOS);
   },
 
-  async guardarAjusteProducto({ semanaCodigo, productoUuid, cajas }, actorId) {
+  async guardarAjusteProducto({ semanaCodigo, productoUuid, cajas, cajasAntes, origen }, user) {
     const mapa = await leerMapa(CLAVE_AJUSTES_PRODUCTOS);
     mapa[semanaCodigo] = mapa[semanaCodigo] || {};
-    if (cajas === null || cajas === undefined) delete mapa[semanaCodigo][productoUuid];
-    else mapa[semanaCodigo][productoUuid] = Math.round(Number(cajas) * 100) / 100;
+    const ajusteAnterior = mapa[semanaCodigo][productoUuid];
+    const nuevo = cajas === null || cajas === undefined ? null : Math.round(Number(cajas) * 100) / 100;
+    if (nuevo === null) delete mapa[semanaCodigo][productoUuid];
+    else mapa[semanaCodigo][productoUuid] = nuevo;
     if (!Object.keys(mapa[semanaCodigo]).length) delete mapa[semanaCodigo];
-    await configuracionRepository.upsert(CLAVE_AJUSTES_PRODUCTOS, JSON.stringify(mapa), actorId);
+    await configuracionRepository.upsert(CLAVE_AJUSTES_PRODUCTOS, JSON.stringify(mapa), user?.id ?? null);
+    // Histórico de la celda: valor que se veía antes (lo manda la web) y el nuevo (null = se quitó el ajuste).
+    const antes = cajasAntes ?? ajusteAnterior ?? null;
+    const usuarioNombre = user?.nombre ? `${user.nombre} ${user.apellido || ''}`.trim() : user?.usuario || null;
+    await sequelize.query(
+      `INSERT INTO pronostico_productos_ajustes_historial (semana_codigo, producto_uuid, cajas_antes, cajas_nuevas, origen, usuario_id, usuario_nombre, created_at)
+       VALUES (:semanaCodigo, :productoUuid, :antes, :nuevo, :origen, :usuarioId, :usuarioNombre, :ahora)`,
+      {
+        replacements: {
+          semanaCodigo,
+          productoUuid,
+          antes: antes === null ? null : Math.round(Number(antes) * 100) / 100,
+          nuevo,
+          origen: origen || 'MANUAL',
+          usuarioId: user?.id ?? null,
+          usuarioNombre,
+          ahora: new Date(),
+        },
+      },
+    );
     return mapa;
+  },
+
+  // Histórico de una celda (semana × producto): cambios a mano y las cajas que tenía en cada versión guardada/enviada.
+  async historialAjusteProducto({ semanaCodigo, productoUuid }) {
+    const cambios = await sequelize.query(
+      `SELECT cajas_antes AS cajasAntes, cajas_nuevas AS cajasNuevas, origen, usuario_nombre AS usuarioNombre, created_at AS fecha
+       FROM pronostico_productos_ajustes_historial WHERE semana_codigo = :semanaCodigo AND producto_uuid = :productoUuid ORDER BY id DESC LIMIT 100`,
+      { replacements: { semanaCodigo, productoUuid }, type: QueryTypes.SELECT },
+    );
+    const envios = await sequelize.query(
+      'SELECT nombre, enviado_por_nombre AS enviadoPorNombre, destinatarios, productos, created_at AS fecha FROM pronostico_envios WHERE productos IS NOT NULL ORDER BY id DESC LIMIT 50',
+      { type: QueryTypes.SELECT },
+    );
+    const versiones = [];
+    for (const e of envios) {
+      const cajas = parsearJson(e.productos, null)?.[semanaCodigo]?.porProducto?.[productoUuid];
+      if (cajas === undefined || cajas === null) continue;
+      versiones.push({ nombre: e.nombre, enviada: parsearJson(e.destinatarios, []).length > 0, enviadoPorNombre: e.enviadoPorNombre, fecha: e.fecha, cajas: Number(cajas) });
+    }
+    return { cambios: cambios.map((c) => ({ ...c, cajasAntes: c.cajasAntes === null ? null : Number(c.cajasAntes), cajasNuevas: c.cajasNuevas === null ? null : Number(c.cajasNuevas) })), versiones };
   },
 
   async listarEnvios() {

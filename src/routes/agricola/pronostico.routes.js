@@ -8,7 +8,7 @@ import { proyeccionService } from '../../services/agricola/proyeccion.service.js
 import { pronosticoService } from '../../services/agricola/pronostico.service.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
 
 const router = Router();
 
@@ -89,6 +89,16 @@ router.put('/cajas-adicionales', auth, permission(PERMISSIONS.PROYECCION_EDITAR)
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       200: { description: OK }
+ * /pronostico/productos/ajustes/historial:
+ *   get:
+ *     tags: [Pronóstico]
+ *     summary: Histórico de una celda de Cajas por producto (cambios a mano y cajas en cada versión)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: semanaCodigo, required: true, schema: { type: string, example: S49-2026 } }
+ *       - { in: query, name: productoUuid, required: true, schema: { type: string, format: uuid } }
+ *     responses:
+ *       200: { description: OK }
  * /pronostico/envio/destinatarios:
  *   get:
  *     tags: [Pronóstico]
@@ -121,7 +131,10 @@ router.get('/productos/ajustes', auth, permission(PERMISSIONS.PRONOSTICO_VER), a
   ApiResponse.send(res, { message: 'Ajustes por producto', data: await pronosticoService.getAjustesProductos() });
 }));
 router.put('/productos/ajustes', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(ajusteProductoSchema), asyncHandler(async (req, res) => {
-  ApiResponse.send(res, { message: req.body.cajas === null ? 'Ajuste quitado' : 'Ajuste guardado', data: await pronosticoService.guardarAjusteProducto(req.body, req.user?.id) });
+  ApiResponse.send(res, { message: req.body.cajas === null ? 'Ajuste quitado' : 'Ajuste guardado', data: await pronosticoService.guardarAjusteProducto(req.body, req.user) });
+}));
+router.get('/productos/ajustes/historial', auth, permission(PERMISSIONS.PRONOSTICO_VER), validate(historialAjusteSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Histórico de la celda', data: await pronosticoService.historialAjusteProducto(req.query) });
 }));
 router.get('/envio/destinatarios', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Destinatarios', data: await pronosticoService.getDestinatariosEnvio() });

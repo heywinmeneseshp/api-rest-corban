@@ -63,9 +63,16 @@ export const ajusteProductoSchema = Joi.object({
     semanaCodigo: Joi.string().pattern(/^S\d{1,2}-\d{4}$/).required(),
     productoUuid: Joi.string().guid().required(),
     cajas: Joi.number().min(0).max(1000000).allow(null).required(),
+    cajasAntes: Joi.number().min(0).max(1000000).allow(null),
+    origen: Joi.string().valid('MANUAL', 'VERSION'),
   }),
   params: Joi.object({}),
   query: Joi.object({}),
+});
+export const historialAjusteSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({}),
+  query: Joi.object({ semanaCodigo: Joi.string().pattern(/^S\d{1,2}-\d{4}$/).required(), productoUuid: Joi.string().guid().required() }),
 });
 const correos = Joi.array().items(Joi.string().trim().email()).min(1).max(50);
 export const enviarPronosticoSchema = Joi.object({
