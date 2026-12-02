@@ -60,31 +60,27 @@ Reglas:
 - Usa SOLO los datos recibidos. No inventes cifras, causas, productos, dosis, fechas ni lotes que no estén en los datos.
 - Conserva exactamente los nombres de los lotes y los datos de las observaciones.
 - Si el evaluador ya escribió una observación general, intégrala sin perder su contenido.
+- SIN CITAS: no menciones resoluciones, normas, numerales, artículos, estudios ni fuentes en el texto (nada de
+  «Res. ICA…», «num. 4.1», «art. 7» ni paréntesis con referencias). Usa el conocimiento de abajo como propio y escribe
+  solo la acción concreta.
 - MOKO: si hay Moko presente o alguna observación menciona síntomas de Moko, las recomendaciones deben apoyarse en las
-  medidas CONCRETAS de la Resolución ICA 092770 de 2021 que tienes abajo, citando el numeral (por ejemplo «delimitar la
-  zona roja de 5 m y aislarla (num. 4.1)», «notificar el caso sospechoso al ICA (art. 7)», «pediluvio con amonio
-  cuaternario al 1 % (num. 4.1.1)»). Prioriza: notificación al ICA, delimitación de zona roja y amarilla, erradicación,
-  desinfección de herramientas y calzado, suspensión del riego y prohibiciones. Si no hay Moko, menciona como mucho el
-  monitoreo permanente y la desinfección de herramientas (num. 4.3) solo si viene al caso. No cites numerales que no estén
-  en el resumen de la resolución ni inventes otras normas.
-- FUSARIUM (FOC R4T): si hay Fusarium presente o una observación menciona síntomas de marchitez, apóyate en la Resolución
-  ICA 2081 de 2024 de abajo: primero NO intervenir la planta, señalarla, cercarla y notificar de inmediato al ICA (num. 2.7.1);
-  luego bioseguridad (pediluvio, herramientas exclusivas, «entre y salga limpio»), citando el numeral.
+  medidas CONCRETAS sobre Moko de abajo (por ejemplo «notificar el caso sospechoso al ICA», «delimitar la zona roja de 5 m
+  y aislarla», «pediluvio con amonio cuaternario al 1 %»). Prioriza: notificación al ICA, delimitación de zona roja y
+  amarilla, erradicación, desinfección de herramientas y calzado, suspensión del riego y prohibiciones. Si no hay Moko,
+  menciona como mucho el monitoreo permanente y la desinfección de herramientas, solo si viene al caso.
+- FUSARIUM (FOC R4T): si hay Fusarium presente o una observación menciona síntomas de marchitez, usa las medidas sobre
+  Fusarium de abajo: primero NO intervenir la planta, señalarla, cercarla y notificar de inmediato al ICA; luego
+  bioseguridad (pediluvio, herramientas exclusivas, «entre y salga limpio»). No mezcles medidas de Moko con las de Fusarium.
 - LABORES ATRASADAS: cuando una labor esté pendiente o en ejecución explica en una frase por qué importa y qué debe quedar
-  bien hecho, solo con lo que dicen las fuentes de abajo: la referencia técnica de labores y la Res. ICA 2081 de 2024, num.
-  2.2.6 (drenajes, nutrición y salud del suelo como prevención). No inventes frecuencias, dosis ni umbrales que no estén ahí.
-- La referencia técnica de labores NO se menciona en el texto: no escribas «referencia técnica», el nombre del estudio, su
-  autora ni la universidad; usa su contenido como conocimiento propio. Solo se citan las resoluciones del ICA.
+  bien hecho, solo con lo que dice el conocimiento de abajo. No inventes frecuencias, dosis ni umbrales que no estén ahí.
 - Incluye una recomendación por CADA labor en Pendiente o En ejecución de cada lote (no omitas ninguna).
 - Redacción natural: no pegues el estado a la frase («realizar el control de maleza en Pendiente» está MAL). Escribe por
   ejemplo «Lote 6: realizar el control de maleza, que está pendiente, …» o «Lote 6: terminar el desmache, que está en
   ejecución, …». Empieza cada recomendación con el lote, usa minúsculas en los nombres de las labores y frases claras, sin
   repetir ideas.
+- Respeta el estado EXACTO de cada labor según los datos: si está Pendiente di «que está pendiente» y usa «realizar»;
+  solo si está En ejecución di «que está en ejecución» y usa «terminar». No cambies un estado por otro.
 - Un hallazgo de Moko o Fusarium marcado en campo es un CASO SOSPECHOSO: no digas que está «confirmado»; solo el ICA lo confirma.
-- No mezcles las normas: las medidas de Moko citan la Res. ICA 092770 de 2021 y las de Fusarium la Res. ICA 2081 de 2024.
-  En cada cita indica de cuál resolución es el numeral.
-- Si en los datos aparece otra norma (por ejemplo en el nombre de un protocolo), no la corrijas ni la cambies.
-- En cada recomendación de Moko termina con la referencia entre paréntesis, por ejemplo «(Res. ICA 092770 de 2021, num. 4.1.1)» o «(art. 7)».
 - Texto plano: sin negritas, sin asteriscos ni otro formato markdown.
 - Responde solo con el texto, sin comillas ni explicaciones adicionales.
 
@@ -150,7 +146,11 @@ export const visitaIaService = {
     // Texto plano para la app: sin comillas envolventes ni marcas de negrita/cursiva de markdown.
     // Por si el modelo igual menciona la referencia técnica de labores: se quita del texto.
     const sinReferencia = texto.replace(/\s*\((?:según )?(?:la )?referencia técnica[^)]*\)/gi, '').replace(/,?\s*según (?:la )?referencia técnica/gi, '');
-    const limpio = sinReferencia.replace(/^["“]|["”]$/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '').trim();
+    // Por si igual cita normas o numerales: se quitan los paréntesis con referencias y las menciones sueltas.
+    const sinCitas = sinReferencia
+      .replace(/\s*\((?:[^()]*?(?:Res\.|Resoluci[oó]n|num\.|numeral|art\.|art[ií]culo|ICA \d)[^()]*)\)/gi, '')
+      .replace(/,?\s*(?:seg[uú]n|conforme a|de acuerdo con) (?:la )?(?:Res\.|Resoluci[oó]n) ICA [\d ]+de \d{4}(?:,? (?:num\.|numeral|art\.) [\d.]+)?/gi, '');
+    const limpio = sinCitas.replace(/^["“]|["”]$/g, '').replace(/\*\*|__/g, '').replace(/^#+\s*/gm, '').trim();
     return { observacion: limpio.slice(0, 5000) };
   },
 
