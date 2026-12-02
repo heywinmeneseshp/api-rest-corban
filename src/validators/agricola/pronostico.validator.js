@@ -34,6 +34,17 @@ export const guardarRatioManualSchema = Joi.object({
   query: Joi.object({}),
 });
 
+// Patrón de corte para estimar: % por edad (8 a 12) que suman 100; con porcentajes null se vuelve al promedio de las liquidadas.
+const pct = Joi.number().min(0).max(100).required();
+export const guardarPatronManualSchema = Joi.object({
+  body: Joi.object({
+    fincaUuid: Joi.string().guid({ version: 'uuidv4' }).allow(null, ''),
+    porcentajes: Joi.object({ 8: pct, 9: pct, 10: pct, 11: pct, 12: pct }).allow(null).required(),
+  }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
+
 // Cajas adicionales a mano: con cajas null (o 0) se quitan.
 export const guardarCajasAdicionalesSchema = Joi.object({
   body: Joi.object({

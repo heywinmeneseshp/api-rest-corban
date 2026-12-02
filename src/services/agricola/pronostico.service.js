@@ -22,6 +22,9 @@ const CLAVE_RATIO_MANUAL = 'pronostico_ratio_manual';
 const CLAVE_CAJAS_ADICIONALES = 'pronostico_cajas_adicionales';
 // Cajas "Proyectada" fijadas a mano por semana (por defecto es la Estimación = cajas 20k + adicionales): { [fincaUuid | 'GLOBAL']: { [semanaCodigo]: cajas } }.
 const CLAVE_CAJAS_PROYECTADAS = 'pronostico_cajas_proyectadas';
+// Patrón de corte fijado a mano para estimar (fila «Para estimar» de la tarjeta): { [fincaUuid | 'GLOBAL']: { 8: %, 9: %, ... } }.
+// Reemplaza el promedio de las últimas 5 cintas liquidadas en el reparto por edad de las semanas estimadas.
+const CLAVE_PATRON_MANUAL = 'pronostico_patron_manual';
 async function leerMapa(clave) {
   const c = await configuracionRepository.findByClave(clave);
   try {
@@ -1064,11 +1067,80 @@ async function computeForecast(query, user, asOfDate = new Date()) {
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
   }
 
+  // Movimientos de las cintas liquidadas (patrón de corte): se usan en la proyección de las semanas estimadas y en la tarjeta.
+  const movsPatron = cintasIdxTodas.size
+    ? await RacimoMovimiento.findAll({
+        where: {
+          fincaId: { [Op.in]: [...new Set(grupos.flatMap((g) => g.idList))] },
+          semanaEmbolseId: { [Op.in]: [...cintasIdxTodas].map((i) => semanas[i].id) },
+          tipo: { [Op.in]: ['EMBOLSE', 'PROCESADO', 'RECUSE'] },
+        },
+        attributes: ['fincaId', 'semanaEmbolseId', 'semanaRegistroId', 'tipo', [fn('SUM', col('cantidad')), 'total']],
+        group: ['fincaId', 'semanaEmbolseId', 'semanaRegistroId', 'tipo'],
+        raw: true,
+      })
+    : [];
+  // Filas del patrón de corte de un grupo: por cinta liquidada, % de lo procesado cortado en cada edad y aprovechamiento.
+  function filasPatronDe(g) {
+    const ids = new Set(g.idList);
+    return (filasPorGrupo.get(g) || []).map(({ liquidadaIdx, cintaIdx: i }) => {
+      const porEdad = Object.fromEntries(EDADES.map((e) => [e, 0]));
+      let procesado = 0;
+      let recusado = 0;
+      let embolsado = 0;
+      for (const m of movsPatron) {
+        if (!ids.has(m.fincaId) || m.semanaEmbolseId !== semanas[i].id) continue;
+        const t = Number(m.total) || 0;
+        if (m.tipo === 'EMBOLSE') embolsado += t;
+        if (m.tipo === 'RECUSE') recusado += t;
+        if (m.tipo !== 'PROCESADO') continue;
+        procesado += t;
+        const r = idxById.get(m.semanaRegistroId);
+        if (r !== undefined && r - i + 1 in porEdad) porEdad[r - i + 1] += t;
+      }
+      return {
+        cinta: { codigo: semanas[i].codigo, anio: semanas[i].anio, numeroSemana: semanas[i].numeroSemana },
+        semanaLiquidada: semanas[liquidadaIdx].codigo,
+        edadHoy: hoyIdx - i + 1,
+        porEdad: EDADES.map((e) => ({ edad: e, porcentaje: procesado > 0 ? Math.round((porEdad[e] / procesado) * 10000) / 100 : null })),
+        // (procesado + recusado) ÷ embolsado — misma medida que el panel inicial y que el aprovechamiento de la proyección.
+        aprovechamiento: embolsado > 0 ? Math.round(((procesado + recusado) / embolsado) * 10000) / 10000 : null,
+      };
+    });
+  }
+  // Promedio del patrón de corte por edad (la fila «Promedio» de la tarjeta): { edad: fracción }. null sin semanas liquidadas.
+  function promedioPatronDe(filas) {
+    const prom = {};
+    for (const e of EDADES) {
+      const v = filas.map((f) => f.porEdad.find((p) => p.edad === e)?.porcentaje).filter((x) => x !== null && x !== undefined);
+      prom[e] = v.length ? v.reduce((a, b) => a + b, 0) / v.length / 100 : 0;
+    }
+    const total = EDADES.reduce((a, e) => a + prom[e], 0);
+    return total > 0 ? prom : null;
+  }
+  const patronPorGrupo = new Map(grupos.map((g) => [g, filasPatronDe(g)]));
+  // Patrón fijado a mano (en simulación no se usa, igual que los ratios manuales): { edad: fracción } normalizado, o null.
+  const patronesManuales = simulacion ? {} : await leerMapa(CLAVE_PATRON_MANUAL);
+  function patronManualDe(g) {
+    const m = patronesManuales[g.uuid ?? 'GLOBAL'];
+    if (!m) return null;
+    const total = EDADES.reduce((a, e) => a + (Number(m[e]) || 0), 0);
+    return total > 0 ? Object.fromEntries(EDADES.map((e) => [e, (Number(m[e]) || 0) / total])) : null;
+  }
+
   const rows = [];
   for (const grupo of grupos) {
     const { rawRate: rateGrupo, pctNoCosechado: pctGrupoHist, cohortesCerradas, usoEstacional: usoEstacionalTasa } = tasasBlend(grupo.idList);
     const usaFallbackGlobal = cohortesCerradas < MIN_COHORTES_FINCA;
-    const rate = usaFallbackGlobal ? global.rawRate : rateGrupo;
+    const rateHistorico = usaFallbackGlobal ? global.rawRate : rateGrupo;
+    // Semanas estimadas: el % que se corta en cada edad es el PROMEDIO DEL PATRÓN DE CORTE (últimas 5 cintas liquidadas del grupo),
+    // igual que en Estimaciones. Se conserva el total que la tasa histórica cosecha de la cinta (Σ tasas); solo cambia el reparto
+    // entre edades. Sin semanas liquidadas se usa la tasa histórica. Las semanas reales siguen con la tasa histórica.
+    const promPatron = patronManualDe(grupo) || promedioPatronDe(patronPorGrupo.get(grupo));
+    const totalTasaHist = EDADES.reduce((acc, k) => acc + rateHistorico[k], 0);
+    const rate = promPatron
+      ? { ...rateHistorico, ...Object.fromEntries(EDADES.map((e) => [e, totalTasaHist * promPatron[e]])) }
+      : rateHistorico;
     const pctNoCosechadoHistorico = usaFallbackGlobal ? global.pctNoCosechado ?? 0 : pctGrupoHist ?? global.pctNoCosechado ?? 0;
 
     // Ratio: nivel reciente (promedio con peso exponencial de las últimas semanas reales limpias). Con pocas semanas propias se mezcla
@@ -1123,7 +1195,7 @@ async function computeForecast(query, user, asOfDate = new Date()) {
     function racimosDeEdad(idx, edad) {
       const srcIdx = idx - edad + 1;
       if (srcIdx < 0 || srcIdx >= semanas.length) return { racimos: 0, origen: null };
-      if (esReal(idx)) return { racimos: embolseGrupo(grupo.idList, srcIdx) * rate[edad], origen: 'real' };
+      if (esReal(idx)) return { racimos: embolseGrupo(grupo.idList, srcIdx) * rateHistorico[edad], origen: 'real' };
       let racimos = 0;
       const origenes = new Set();
       for (const fid of grupo.idList) {
@@ -1539,49 +1611,14 @@ async function computeForecast(query, user, asOfDate = new Date()) {
   // Patrón de corte (como en Estimaciones): una fila por cada una de las últimas 5 SEMANAS LIQUIDADAS (las cintas se calcularon antes del
   // loop de grupos). Por cinta, el % de lo procesado que se cortó en cada edad y el aprovechamiento ((procesado + recusado) ÷ embolsado).
   const patronCorte = {};
-  {
-    const todasIds = [...new Set(grupos.flatMap((g) => g.idList))];
-    const movs = cintasIdxTodas.size
-      ? await RacimoMovimiento.findAll({
-          where: { fincaId: { [Op.in]: todasIds }, semanaEmbolseId: { [Op.in]: [...cintasIdxTodas].map((i) => semanas[i].id) }, tipo: { [Op.in]: ['EMBOLSE', 'PROCESADO', 'RECUSE'] } },
-          attributes: ['fincaId', 'semanaEmbolseId', 'semanaRegistroId', 'tipo', [fn('SUM', col('cantidad')), 'total']],
-          group: ['fincaId', 'semanaEmbolseId', 'semanaRegistroId', 'tipo'],
-          raw: true,
-        })
-      : [];
-    for (const g of grupos) {
-      const ids = new Set(g.idList);
-      patronCorte[g.uuid ?? 'GLOBAL'] = filasPorGrupo.get(g).map(({ liquidadaIdx, cintaIdx: i }) => {
-        const porEdad = Object.fromEntries(EDADES.map((e) => [e, 0]));
-        let procesado = 0;
-        let recusado = 0;
-        let embolsado = 0;
-        for (const m of movs) {
-          if (!ids.has(m.fincaId) || m.semanaEmbolseId !== semanas[i].id) continue;
-          const t = Number(m.total) || 0;
-          if (m.tipo === 'EMBOLSE') embolsado += t;
-          if (m.tipo === 'RECUSE') recusado += t;
-          if (m.tipo !== 'PROCESADO') continue;
-          procesado += t;
-          const r = idxById.get(m.semanaRegistroId);
-          if (r !== undefined && r - i + 1 in porEdad) porEdad[r - i + 1] += t;
-        }
-        return {
-          cinta: { codigo: semanas[i].codigo, anio: semanas[i].anio, numeroSemana: semanas[i].numeroSemana },
-          semanaLiquidada: semanas[liquidadaIdx].codigo,
-          edadHoy: hoyIdx - i + 1,
-          porEdad: EDADES.map((e) => ({ edad: e, porcentaje: procesado > 0 ? Math.round((porEdad[e] / procesado) * 10000) / 100 : null })),
-          // (procesado + recusado) ÷ embolsado — misma medida que el panel inicial y que el aprovechamiento de la proyección.
-          aprovechamiento: embolsado > 0 ? Math.round(((procesado + recusado) / embolsado) * 10000) / 10000 : null,
-        };
-      });
-    }
-  }
+  for (const g of grupos) patronCorte[g.uuid ?? 'GLOBAL'] = patronPorGrupo.get(g);
 
   return {
     ratioSerie,
     seriesAnuales,
     patronCorte,
+    // % fijados a mano para estimar, por grupo (los que se editan en la fila «Para estimar»).
+    patronManual: Object.fromEntries(grupos.map((g) => [g.uuid ?? 'GLOBAL', patronesManuales[g.uuid ?? 'GLOBAL'] || null])),
     estimacionPorFinca,
     participacionFincas,
     meta: {
@@ -1654,6 +1691,22 @@ export const pronosticoService = {
     if (Object.keys(manuales[clave]).length === 0) delete manuales[clave];
     await configuracionRepository.upsert(CLAVE_RATIO_MANUAL, JSON.stringify(manuales), actorId);
     return { fincaUuid: fincaUuid || null, semanaCodigo, ratio: ratio == null ? null : manuales[clave]?.[semanaCodigo] ?? null };
+  },
+
+  // Fija (o quita, con porcentajes null) el patrón de corte para estimar de una finca (o de "Todas"): % por edad que suman 100.
+  async guardarPatronManual({ fincaUuid, porcentajes }, actorId) {
+    const mapa = await leerMapa(CLAVE_PATRON_MANUAL);
+    const clave = fincaUuid || 'GLOBAL';
+    if (porcentajes === null || porcentajes === undefined) {
+      delete mapa[clave];
+    } else {
+      const valores = Object.fromEntries(EDADES.map((e) => [e, Math.round((Number(porcentajes[e]) || 0) * 100) / 100]));
+      const suma = EDADES.reduce((a, e) => a + valores[e], 0);
+      if (Math.abs(suma - 100) > 0.5) throw ApiError.badRequest(`Los porcentajes deben sumar 100 % (suman ${suma.toFixed(1)} %)`);
+      mapa[clave] = valores;
+    }
+    await configuracionRepository.upsert(CLAVE_PATRON_MANUAL, JSON.stringify(mapa), actorId);
+    return { fincaUuid: fincaUuid || null, porcentajes: mapa[clave] || null };
   },
 
   // Guarda (o quita, con cajas null o 0) las cajas adicionales de una finca (o de "Todas") en una semana.

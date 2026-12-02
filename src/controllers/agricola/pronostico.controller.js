@@ -13,6 +13,11 @@ export const pronosticoController = {
     ApiResponse.send(res, { message: data.ratio == null ? 'Ratio restablecido' : 'Ratio guardado', data });
   }),
 
+  guardarPatronManual: asyncHandler(async (req, res) => {
+    const data = await pronosticoService.guardarPatronManual(req.body, req.user?.id);
+    ApiResponse.send(res, { message: data.porcentajes ? 'Patrón para estimar guardado' : 'Se usa el promedio del patrón de corte', data });
+  }),
+
   guardarCajasProyectada: asyncHandler(async (req, res) => {
     const data = await pronosticoService.guardarCajasProyectada(req.body, req.user?.id);
     ApiResponse.send(res, { message: data.cajas == null ? 'Cajas proyectadas restablecidas' : 'Cajas proyectadas guardadas', data });

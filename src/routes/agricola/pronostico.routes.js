@@ -7,7 +7,7 @@ import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { proyeccionService } from '../../services/agricola/proyeccion.service.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
 
 const router = Router();
 
@@ -54,6 +54,8 @@ router.delete('/productos', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asy
 }));
 router.put('/cajas-proyectada', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarCajasAdicionalesSchema), pronosticoController.guardarCajasProyectada);
 router.put('/cajas-adicionales', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarCajasAdicionalesSchema), pronosticoController.guardarCajasAdicionales);
+// Patrón de corte para estimar (fila editable de la tarjeta Patrón de corte), se guarda para todos.
+router.put('/patron-manual', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarPatronManualSchema), pronosticoController.guardarPatronManual);
 router.put('/ratio-manual', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(guardarRatioManualSchema), pronosticoController.guardarRatioManual);
 
 export default router;
