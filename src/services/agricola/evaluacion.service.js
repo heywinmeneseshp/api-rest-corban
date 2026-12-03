@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
 import { Planta, User, TipoEvaluacion, Semana, Finca, Lote } from '../../database/associations.js';
 import { evaluacionRepository } from '../../repositories/agricola/evaluacion.repository.js';
@@ -68,6 +68,47 @@ const findLoteByUuidOrFail = async (uuid) => {
 };
 
 export const evaluacionService = {
+  // Fincas evaluadas por semana (Indicadores): cuántas fincas distintas tuvieron al menos una evaluación en cada semana del año
+  // (por tipo de evaluación también), respetando las fincas que puede ver el usuario.
+  async fincasEvaluadasPorSemana(query, user) {
+    const anio = Number(query.anio) || new Date().getFullYear();
+    const permitidas = getFincaIdsPermitidas(user);
+    const filtro = permitidas === null ? '' : permitidas.length ? 'AND l.finca_id IN (:permitidas)' : 'AND 1 = 0';
+    const filas = await sequelize.query(
+      `SELECT s.codigo, s.numero_semana AS numeroSemana, s.fecha_inicio AS fechaInicio, l.finca_id AS fincaId, f.nombre AS finca,
+              te.nombre AS tipo, COUNT(*) AS n
+         FROM evaluaciones e
+         JOIN semanas s ON s.id = e.semana_id
+         JOIN plantas p ON p.id = e.planta_id
+         JOIN lotes l ON l.id = p.lote_id
+         JOIN fincas f ON f.id = l.finca_id
+         LEFT JOIN tipos_evaluacion te ON te.id = e.tipo_evaluacion_id
+        WHERE e.estado = 1 AND s.anio = :anio ${filtro}
+        GROUP BY s.id, l.finca_id, te.id
+        ORDER BY s.fecha_inicio`,
+      { replacements: { anio, permitidas }, type: QueryTypes.SELECT },
+    );
+    const porSemana = new Map();
+    for (const r of filas) {
+      const w = porSemana.get(r.codigo) || { semanaCodigo: r.codigo, numeroSemana: r.numeroSemana, fincas: new Set(), nombres: new Set(), porTipo: {}, evaluaciones: 0 };
+      w.fincas.add(r.fincaId);
+      w.nombres.add(r.finca);
+      const tipo = r.tipo || 'Otro';
+      w.porTipo[tipo] = w.porTipo[tipo] || new Set();
+      w.porTipo[tipo].add(r.fincaId);
+      w.evaluaciones += Number(r.n);
+      porSemana.set(r.codigo, w);
+    }
+    return [...porSemana.values()].map((w) => ({
+      semanaCodigo: w.semanaCodigo,
+      numeroSemana: w.numeroSemana,
+      fincas: w.fincas.size,
+      nombres: [...w.nombres].sort((a, b) => a.localeCompare(b, 'es')),
+      porTipo: Object.fromEntries(Object.entries(w.porTipo).map(([k, v]) => [k, v.size])),
+      evaluaciones: w.evaluaciones,
+    }));
+  },
+
   async listEvaluaciones(query, user) {
     const { page, limit, offset } = getPagination(query);
 

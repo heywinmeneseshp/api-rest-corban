@@ -1,3 +1,5 @@
+import { ApiResponse } from '../../utils/ApiResponse.js';
+import { evaluacionService } from '../../services/agricola/evaluacion.service.js';
 import { Router } from 'express';
 import { evaluacionController } from '../../controllers/agricola/evaluacion.controller.js';
 import { auth } from '../../middlewares/auth.middleware.js';
@@ -58,6 +60,25 @@ router.get(
   validate(listEvaluacionesSchema),
   evaluacionController.list,
 );
+/**
+ * @openapi
+ * /evaluaciones/fincas-evaluadas-por-semana:
+ *   get:
+ *     tags: [Evaluaciones]
+ *     summary: Número de fincas evaluadas en cada semana del año (total y por tipo de evaluación)
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: anio, schema: { type: integer } }
+ *     responses:
+ *       200: { description: OK }
+ */
+router.get('/fincas-evaluadas-por-semana', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
+  try {
+    ApiResponse.send(res, { message: 'Fincas evaluadas por semana', data: await evaluacionService.fincasEvaluadasPorSemana(req.query, req.user) });
+  } catch (err) {
+    next(err);
+  }
+});
 router.post(
   '/',
   auth,
