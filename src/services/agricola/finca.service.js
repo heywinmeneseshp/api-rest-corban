@@ -80,22 +80,33 @@ export const fincaService = {
       (a, f) => ({ bruta: a.bruta + f.areaTotal, fumigacion: a.fumigacion + f.areaFumigacion, produccion: a.produccion + f.areaProduccion }),
       { bruta: 0, fumigacion: 0, produccion: 0 },
     );
+    // Todos los usuarios activos; los que no tienen fincas asignadas ven todas (`todasLasFincas`).
     const filas = await sequelize.query(
-      `SELECT u.uuid, u.nombre, u.apellido, uf.finca_id AS fincaId
-         FROM usuario_fincas uf JOIN users u ON u.id = uf.user_id
+      `SELECT u.uuid, u.nombre, u.apellido, u.usuario, u.email, uf.finca_id AS fincaId
+         FROM users u LEFT JOIN usuario_fincas uf ON uf.user_id = u.id
         WHERE u.deleted_at IS NULL AND u.estado = 1`,
       { type: QueryTypes.SELECT },
     );
     const usuarios = new Map();
     for (const r of filas) {
-      const f = porId.get(r.fincaId);
+      const u =
+        usuarios.get(r.uuid) ||
+        { uuid: r.uuid, nombre: `${r.nombre || ''} ${r.apellido || ''}`.trim() || r.usuario, usuario: r.usuario, email: r.email, fincas: [], bruta: 0, fumigacion: 0, produccion: 0, todasLasFincas: false };
+      usuarios.set(r.uuid, u);
+      const f = r.fincaId ? porId.get(r.fincaId) : null;
       if (!f) continue;
-      const u = usuarios.get(r.uuid) || { uuid: r.uuid, nombre: `${r.nombre || ''} ${r.apellido || ''}`.trim(), fincas: [], bruta: 0, fumigacion: 0, produccion: 0 };
       u.fincas.push(f.nombre);
       u.bruta += f.areaTotal;
       u.fumigacion += f.areaFumigacion;
       u.produccion += f.areaProduccion;
-      usuarios.set(r.uuid, u);
+    }
+    for (const u of usuarios.values()) {
+      if (u.fincas.length) continue;
+      u.todasLasFincas = true;
+      u.fincas = conAreas.map((f) => f.nombre);
+      u.bruta = total.bruta;
+      u.fumigacion = total.fumigacion;
+      u.produccion = total.produccion;
     }
     const r2 = (n) => Math.round(n * 100) / 100;
     const pct = (v, t) => (t > 0 ? Math.round((v / t) * 10000) / 100 : null);
