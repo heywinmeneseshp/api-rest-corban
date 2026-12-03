@@ -91,11 +91,12 @@ export const fincaService = {
     for (const r of filas) {
       const u =
         usuarios.get(r.uuid) ||
-        { uuid: r.uuid, nombre: `${r.nombre || ''} ${r.apellido || ''}`.trim() || r.usuario, usuario: r.usuario, email: r.email, fincas: [], bruta: 0, fumigacion: 0, produccion: 0, todasLasFincas: false };
+        { uuid: r.uuid, nombre: `${r.nombre || ''} ${r.apellido || ''}`.trim() || r.usuario, usuario: r.usuario, email: r.email, fincas: [], fincaUuids: [], bruta: 0, fumigacion: 0, produccion: 0, todasLasFincas: false };
       usuarios.set(r.uuid, u);
       const f = r.fincaId ? porId.get(r.fincaId) : null;
       if (!f) continue;
       u.fincas.push(f.nombre);
+      u.fincaUuids.push(f.uuid);
       u.bruta += f.areaTotal;
       u.fumigacion += f.areaFumigacion;
       u.produccion += f.areaProduccion;
@@ -104,6 +105,7 @@ export const fincaService = {
       if (u.fincas.length) continue;
       u.todasLasFincas = true;
       u.fincas = conAreas.map((f) => f.nombre);
+      u.fincaUuids = conAreas.map((f) => f.uuid);
       u.bruta = total.bruta;
       u.fumigacion = total.fumigacion;
       u.produccion = total.produccion;
@@ -122,7 +124,9 @@ export const fincaService = {
         pctProduccion: pct(u.produccion, total.produccion),
       }))
       .sort((a, b) => b.bruta - a.bruta || a.nombre.localeCompare(b.nombre, 'es'));
-    return { items, total: { bruta: r2(total.bruta), fumigacion: r2(total.fumigacion), produccion: r2(total.produccion), fincas: conAreas.length } };
+    // Áreas de cada finca, para sumar sin repetir las fincas compartidas entre usuarios.
+    const areasFinca = Object.fromEntries(conAreas.map((f) => [f.uuid, { bruta: f.areaTotal, fumigacion: f.areaFumigacion, produccion: f.areaProduccion }]));
+    return { items, areasFinca, total: { bruta: r2(total.bruta), fumigacion: r2(total.fumigacion), produccion: r2(total.produccion), fincas: conAreas.length } };
   },
 
   async listFincas(query, user) {
