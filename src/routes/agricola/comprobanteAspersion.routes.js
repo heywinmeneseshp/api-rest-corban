@@ -1,3 +1,7 @@
+import Joi from 'joi';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { ApiResponse } from '../../utils/ApiResponse.js';
+import { proformaPslService } from '../../services/agricola/proformaPsl.service.js';
 import { Router } from 'express';
 import { comprobanteAspersionController } from '../../controllers/agricola/comprobanteAspersion.controller.js';
 import { auth } from '../../middlewares/auth.middleware.js';
@@ -16,6 +20,47 @@ import {
 } from '../../validators/agricola/comprobanteAspersion.validator.js';
 
 const router = Router();
+
+// Proformas (pedido de consumo PSL de cada comprobante): códigos fijos y centro de costos destino por finca.
+const txt = (max) => Joi.string().trim().max(max).allow('');
+const proformaConfigSchema = Joi.object({
+  body: Joi.object({
+    control: txt(15),
+    compania: txt(2),
+    tipoDocumento: txt(5),
+    tipoConsecutivo: txt(5),
+    bodega: txt(5),
+    centroCosto: txt(10),
+    cliente: txt(15),
+    establecimiento: txt(6),
+    moneda: txt(5),
+    centrosPorFinca: Joi.object().pattern(Joi.string().guid(), Joi.string().trim().max(10).allow('')),
+  }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
+/**
+ * @openapi
+ * /comprobantes-aspersion/proformas/config:
+ *   get:
+ *     tags: [Comprobantes de aspersión]
+ *     summary: Códigos PSL de las proformas (pedido de consumo) y centro de costos destino por finca
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ *   put:
+ *     tags: [Comprobantes de aspersión]
+ *     summary: Guarda los códigos PSL de las proformas
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ */
+router.get('/proformas/config', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Configuración de proformas', data: await proformaPslService.getConfig() });
+}));
+router.put('/proformas/config', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_EDITAR), validate(proformaConfigSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Configuración guardada', data: await proformaPslService.guardarConfig(req.body, req.user?.id) });
+}));
 
 router.get('/', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER), validate(listComprobanteAspersionSchema), comprobanteAspersionController.list);
 // Pilotos de dron (cargo «Piloto de Dron») y asistentes para elegir al ejecutar o editar el comprobante.
