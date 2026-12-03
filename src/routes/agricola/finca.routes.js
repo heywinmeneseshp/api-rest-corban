@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { ApiResponse } from '../../utils/ApiResponse.js';
+import { fincaService } from '../../services/agricola/finca.service.js';
 import { fincaController } from '../../controllers/agricola/finca.controller.js';
 import { auth } from '../../middlewares/auth.middleware.js';
 import { permission } from '../../middlewares/permission.middleware.js';
@@ -39,6 +41,23 @@ const router = Router();
 // pantallas enteras con Promise.all cuando el rol tenía el permiso de SU
 // módulo pero no este.
 router.get('/', auth, validate(listFincasSchema), fincaController.list);
+/**
+ * @openapi
+ * /fincas/areas-por-usuario:
+ *   get:
+ *     tags: [Fincas]
+ *     summary: Áreas (bruta, fumigación, producción) de las fincas asignadas a cada usuario y su % sobre el total
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: OK }
+ */
+router.get('/areas-por-usuario', auth, async (req, res, next) => {
+  try {
+    ApiResponse.send(res, { message: 'Áreas por usuario', data: await fincaService.areasPorUsuario() });
+  } catch (err) {
+    next(err);
+  }
+});
 router.post(
   '/',
   auth,

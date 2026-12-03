@@ -66,6 +66,54 @@ async function agregarAreas(fincas) {
 }
 
 export const fincaService = {
+  // Áreas asignadas por usuario (Inicio): suma de las áreas bruta, de fumigación y de producción de las fincas asignadas a
+  // cada usuario activo, y su % sobre el total de las fincas propias activas. Solo usuarios con fincas asignadas
+  // (sin fincas asignadas ven todo y no se cuentan).
+  async areasPorUsuario() {
+    const fincas = await sequelize.query(
+      'SELECT id, uuid, nombre, codigo FROM fincas WHERE deleted_at IS NULL AND estado = 1 AND es_externa = 0 ORDER BY nombre',
+      { type: QueryTypes.SELECT },
+    );
+    const conAreas = await agregarAreas(fincas);
+    const porId = new Map(conAreas.map((f) => [f.id, f]));
+    const total = conAreas.reduce(
+      (a, f) => ({ bruta: a.bruta + f.areaTotal, fumigacion: a.fumigacion + f.areaFumigacion, produccion: a.produccion + f.areaProduccion }),
+      { bruta: 0, fumigacion: 0, produccion: 0 },
+    );
+    const filas = await sequelize.query(
+      `SELECT u.uuid, u.nombre, u.apellido, uf.finca_id AS fincaId
+         FROM usuario_fincas uf JOIN users u ON u.id = uf.user_id
+        WHERE u.deleted_at IS NULL AND u.estado = 1`,
+      { type: QueryTypes.SELECT },
+    );
+    const usuarios = new Map();
+    for (const r of filas) {
+      const f = porId.get(r.fincaId);
+      if (!f) continue;
+      const u = usuarios.get(r.uuid) || { uuid: r.uuid, nombre: `${r.nombre || ''} ${r.apellido || ''}`.trim(), fincas: [], bruta: 0, fumigacion: 0, produccion: 0 };
+      u.fincas.push(f.nombre);
+      u.bruta += f.areaTotal;
+      u.fumigacion += f.areaFumigacion;
+      u.produccion += f.areaProduccion;
+      usuarios.set(r.uuid, u);
+    }
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const pct = (v, t) => (t > 0 ? Math.round((v / t) * 10000) / 100 : null);
+    const items = [...usuarios.values()]
+      .map((u) => ({
+        ...u,
+        fincas: u.fincas.sort((a, b) => a.localeCompare(b, 'es')),
+        bruta: r2(u.bruta),
+        fumigacion: r2(u.fumigacion),
+        produccion: r2(u.produccion),
+        pctBruta: pct(u.bruta, total.bruta),
+        pctFumigacion: pct(u.fumigacion, total.fumigacion),
+        pctProduccion: pct(u.produccion, total.produccion),
+      }))
+      .sort((a, b) => b.bruta - a.bruta || a.nombre.localeCompare(b.nombre, 'es'));
+    return { items, total: { bruta: r2(total.bruta), fumigacion: r2(total.fumigacion), produccion: r2(total.produccion), fincas: conAreas.length } };
+  },
+
   async listFincas(query, user) {
     const { page, limit, offset } = getPagination(query);
     const { rows, count } = await fincaRepository.findAndCountAll({
