@@ -70,6 +70,43 @@ const findLoteByUuidOrFail = async (uuid) => {
 export const evaluacionService = {
   // Fincas evaluadas por semana (Indicadores): cuántas fincas distintas tuvieron al menos una evaluación en cada semana del año
   // (por tipo de evaluación también), respetando las fincas que puede ver el usuario.
+  // Hectáreas asperjadas por semana (Indicadores): de los comprobantes de aspersión no anulados. Con partes (ejecuciones
+  // parciales) cuenta cada parte en la semana de su fecha; sin partes, las hectáreas aplicadas en la fecha de ejecución.
+  async areasAsperjadasPorSemana(query, user) {
+    const anio = Number(query.anio) || new Date().getFullYear();
+    const permitidas = getFincaIdsPermitidas(user);
+    const filtro = permitidas === null ? '' : permitidas.length ? 'AND a.finca_id IN (:permitidas)' : 'AND 1 = 0';
+    const filas = await sequelize.query(
+      `SELECT s.codigo, s.numero_semana AS numeroSemana, f.nombre AS finca, SUM(x.ha) AS ha
+         FROM (
+           SELECT p.fecha, p.hectareas AS ha, c.aspersion_programacion_id AS aspId
+             FROM comprobante_aspersion_partes p JOIN comprobantes_aspersion c ON c.id = p.comprobante_id
+            WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
+           UNION ALL
+           SELECT COALESCE(a2.fecha_ejecucion, a2.fecha), COALESCE(c.hectareas_aplicadas, c.hectareas_programadas), c.aspersion_programacion_id
+             FROM comprobantes_aspersion c JOIN aspersion_programaciones a2 ON a2.id = c.aspersion_programacion_id
+            WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
+              AND NOT EXISTS (SELECT 1 FROM comprobante_aspersion_partes p2 WHERE p2.comprobante_id = c.id)
+         ) x
+         JOIN aspersion_programaciones a ON a.id = x.aspId
+         JOIN fincas f ON f.id = a.finca_id
+         JOIN semanas s ON s.deleted_at IS NULL AND DATE(x.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin
+        WHERE s.anio = :anio ${filtro}
+        GROUP BY s.id, f.id
+        ORDER BY s.fecha_inicio, f.nombre`,
+      { replacements: { anio, permitidas }, type: QueryTypes.SELECT },
+    );
+    const porSemana = new Map();
+    for (const r of filas) {
+      const w = porSemana.get(r.codigo) || { semanaCodigo: r.codigo, numeroSemana: r.numeroSemana, hectareas: 0, porFinca: [] };
+      const ha = Math.round(Number(r.ha) * 100) / 100;
+      w.hectareas = Math.round((w.hectareas + ha) * 100) / 100;
+      w.porFinca.push({ finca: r.finca, hectareas: ha });
+      porSemana.set(r.codigo, w);
+    }
+    return [...porSemana.values()];
+  },
+
   async fincasEvaluadasPorSemana(query, user) {
     const anio = Number(query.anio) || new Date().getFullYear();
     const permitidas = getFincaIdsPermitidas(user);

@@ -72,6 +72,13 @@ router.get(
  *     responses:
  *       200: { description: OK }
  */
+router.get('/areas-asperjadas-por-semana', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
+  try {
+    ApiResponse.send(res, { message: 'Hectáreas asperjadas por semana', data: await evaluacionService.areasAsperjadasPorSemana(req.query, req.user) });
+  } catch (err) {
+    next(err);
+  }
+});
 router.get('/fincas-evaluadas-por-semana', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
   try {
     ApiResponse.send(res, { message: 'Fincas evaluadas por semana', data: await evaluacionService.fincasEvaluadasPorSemana(req.query, req.user) });
