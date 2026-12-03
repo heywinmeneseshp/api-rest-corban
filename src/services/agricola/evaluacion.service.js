@@ -88,6 +88,11 @@ export const evaluacionService = {
         ORDER BY s.fecha_inicio`,
       { replacements: { anio, permitidas }, type: QueryTypes.SELECT },
     );
+    // Fincas propias activas que puede ver el usuario: las que no aparecen en una semana quedan «sin evaluar».
+    const todas = await sequelize.query(
+      `SELECT f.nombre FROM fincas f WHERE f.deleted_at IS NULL AND f.estado = 1 AND f.es_externa = 0 ${permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0'}`,
+      { replacements: { permitidas }, type: QueryTypes.SELECT },
+    );
     const porSemana = new Map();
     for (const r of filas) {
       const w = porSemana.get(r.codigo) || { semanaCodigo: r.codigo, numeroSemana: r.numeroSemana, fincas: new Set(), nombres: new Set(), porTipo: {}, evaluaciones: 0 };
@@ -104,6 +109,10 @@ export const evaluacionService = {
       numeroSemana: w.numeroSemana,
       fincas: w.fincas.size,
       nombres: [...w.nombres].sort((a, b) => a.localeCompare(b, 'es')),
+      sinEvaluar: todas
+        .map((f) => f.nombre)
+        .filter((n) => !w.nombres.has(n))
+        .sort((a, b) => a.localeCompare(b, 'es')),
       porTipo: Object.fromEntries(Object.entries(w.porTipo).map(([k, v]) => [k, v.size])),
       evaluaciones: w.evaluaciones,
     }));
