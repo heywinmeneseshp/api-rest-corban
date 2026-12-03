@@ -70,8 +70,9 @@ const findLoteByUuidOrFail = async (uuid) => {
 export const evaluacionService = {
   // Fincas evaluadas por semana (Indicadores): cuántas fincas distintas tuvieron al menos una evaluación en cada semana del año
   // (por tipo de evaluación también), respetando las fincas que puede ver el usuario.
-  // Hectáreas asperjadas por semana (Indicadores): de los comprobantes de aspersión no anulados. Con partes (ejecuciones
-  // parciales) cuenta cada parte en la semana de su fecha; sin partes, las hectáreas aplicadas en la fecha de ejecución.
+  // Hectáreas asperjadas por semana (Indicadores): de los comprobantes de aspersión no anulados, en la semana de la FECHA
+  // PROGRAMADA de la aspersión (no la de registro de la ejecución, que a veces se hace días después). Con partes (ejecuciones
+  // parciales), cada parte cuenta con la fecha programada de su aspersión.
   async areasAsperjadasPorSemana(query, user) {
     const anio = Number(query.anio) || new Date().getFullYear();
     const permitidas = getFincaIdsPermitidas(user);
@@ -79,11 +80,12 @@ export const evaluacionService = {
     const filas = await sequelize.query(
       `SELECT s.codigo, s.numero_semana AS numeroSemana, f.nombre AS finca, SUM(x.ha) AS ha
          FROM (
-           SELECT p.fecha, p.hectareas AS ha, c.aspersion_programacion_id AS aspId
+           SELECT ap.fecha, p.hectareas AS ha, c.aspersion_programacion_id AS aspId
              FROM comprobante_aspersion_partes p JOIN comprobantes_aspersion c ON c.id = p.comprobante_id
+             JOIN aspersion_programaciones ap ON ap.id = COALESCE(p.aspersion_programacion_id, c.aspersion_programacion_id)
             WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
            UNION ALL
-           SELECT COALESCE(a2.fecha_ejecucion, a2.fecha), COALESCE(c.hectareas_aplicadas, c.hectareas_programadas), c.aspersion_programacion_id
+           SELECT a2.fecha, COALESCE(c.hectareas_aplicadas, c.hectareas_programadas), c.aspersion_programacion_id
              FROM comprobantes_aspersion c JOIN aspersion_programaciones a2 ON a2.id = c.aspersion_programacion_id
             WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
               AND NOT EXISTS (SELECT 1 FROM comprobante_aspersion_partes p2 WHERE p2.comprobante_id = c.id)
