@@ -125,9 +125,15 @@ export const evaluacionService = {
         ORDER BY s.fecha_inicio`,
       { replacements: { anio, permitidas }, type: QueryTypes.SELECT },
     );
-    // Fincas propias activas que puede ver el usuario: las que no aparecen en una semana quedan «sin evaluar».
+    // Fincas con objetivos de evaluación activos (por finca o por alguno de sus lotes) que puede ver el usuario:
+    // las que no aparecen en una semana quedan «sin evaluar».
     const todas = await sequelize.query(
-      `SELECT f.nombre FROM fincas f WHERE f.deleted_at IS NULL AND f.estado = 1 AND f.es_externa = 0 ${permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0'}`,
+      `SELECT DISTINCT f.nombre
+         FROM objetivos_evaluacion o
+         LEFT JOIN lotes lo ON lo.id = o.lote_id
+         JOIN fincas f ON f.id = COALESCE(o.finca_id, lo.finca_id)
+        WHERE o.deleted_at IS NULL AND o.estado = 1 AND f.deleted_at IS NULL AND f.estado = 1
+          ${permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0'}`,
       { replacements: { permitidas }, type: QueryTypes.SELECT },
     );
     const porSemana = new Map();
