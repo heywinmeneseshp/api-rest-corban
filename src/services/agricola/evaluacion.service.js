@@ -102,7 +102,26 @@ export const evaluacionService = {
       if (!actual || (coincide && !actual.coincide)) porEstacion.set(r.id, { ...r, coincide });
     }
     const num = (v) => Number(v);
+    // Celdas de la malla de Open-Meteo: la última celda de la que salió el dato de cada finca.
+    const celdasFinca = await sequelize.query(
+      `SELECT f.uuid AS fincaUuid, o.celda_latitud AS lat, o.celda_longitud AS lng
+         FROM open_meteo_clima_diaria o
+         JOIN fincas f ON f.id = o.finca_id
+        WHERE o.celda_latitud IS NOT NULL
+          AND o.fecha = (SELECT MAX(o2.fecha) FROM open_meteo_clima_diaria o2 WHERE o2.finca_id = o.finca_id AND o2.celda_latitud IS NOT NULL)`,
+      { type: QueryTypes.SELECT },
+    );
+    const permitidasUuid = new Set(fincas.map((f) => f.uuid));
+    const celdas = new Map();
+    for (const c of celdasFinca) {
+      if (!permitidasUuid.has(c.fincaUuid)) continue;
+      const clave = `${num(c.lat)},${num(c.lng)}`;
+      const celda = celdas.get(clave) || { uuid: clave, lat: num(c.lat), lng: num(c.lng), fincaUuids: [] };
+      if (!celda.fincaUuids.includes(c.fincaUuid)) celda.fincaUuids.push(c.fincaUuid);
+      celdas.set(clave, celda);
+    }
     return {
+      celdas: [...celdas.values()].sort((a, b) => b.lat - a.lat).map((c, i) => ({ ...c, nombre: `Celda ${i + 1}` })),
       fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre, lat: num(f.lat), lng: num(f.lng) })),
       estaciones: [...porEstacion.values()].map((e) => ({ uuid: e.uuid, nombre: e.nombre, finca: e.finca, lat: num(e.lat), lng: num(e.lng) })),
     };
