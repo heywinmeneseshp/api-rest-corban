@@ -134,7 +134,7 @@ export const productividadSanidadService = {
         m.haConHoras += ha;
       }
       porMedio.set(medio, m);
-      if (c.medio === 'TERRESTRE') continue;
+      if (c.medio !== 'DRON') continue;
       const nombre = nombrePropio(c.pilotoColaborador || c.piloto) || 'Sin piloto';
       const p = porPiloto.get(nombre) || { piloto: nombre, medio, comprobantes: 0, hectareas: 0, horas: 0, haConHoras: 0, semanas: new Set() };
       p.comprobantes++;
