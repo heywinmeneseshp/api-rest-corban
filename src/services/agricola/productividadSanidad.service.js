@@ -377,6 +377,7 @@ export const productividadSanidadService = {
     const vigente = (await sequelize.query('SELECT codigo FROM semanas WHERE deleted_at IS NULL AND CURDATE() BETWEEN fecha_inicio AND fecha_fin LIMIT 1', { type: QueryTypes.SELECT }))[0]?.codigo || null;
     const historico = {
       semanas: semanas.map((s) => s.codigo),
+      meses: semanas.map((s) => s.mes), // 'YYYY-MM' de cada semana (para agrupar por mes)
       semanaVigente: vigente,
       cumplimiento: { total: cumplimientoTodas.map((c) => c.pct), fincas: cumpleFinca, analistas: cumplimientoAnalista },
       evaluador: Object.fromEntries(
