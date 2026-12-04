@@ -75,6 +75,20 @@ async function filtrosIndicadores(query) {
   return { fincaId, usuarioId, hasta };
 }
 
+// Semanas del periodo de una gráfica de Indicadores (también las que no tienen datos): las del año hasta la semana elegida
+// (o hasta hoy), o con `ultimas52` las 52 semanas que terminan en la semana elegida (o en la actual). `mes` por el calendario
+// de semanas: el de su jueves (en 2027 la semana que empieza en junio va en junio).
+async function semanasDelPeriodo(query, anio, hasta) {
+  const finSemana = hasta ? (await sequelize.query('SELECT fecha_fin AS fin FROM semanas WHERE deleted_at IS NULL AND anio = :anio AND numero_semana = :hasta LIMIT 1', { replacements: { anio, hasta }, type: QueryTypes.SELECT }))[0]?.fin : null;
+  const fin = finSemana ? ':finSemana' : 'CURDATE()';
+  return sequelize.query(
+    `SELECT s.id, s.codigo, s.numero_semana AS numeroSemana, IF(YEAR(s.fecha_inicio) = 2027 AND MONTH(s.fecha_inicio) = 6, '2027-06', DATE_FORMAT(DATE_ADD(s.fecha_inicio, INTERVAL 3 DAY), '%Y-%m')) AS mes FROM semanas s
+      WHERE s.deleted_at IS NULL AND ${query.ultimas52 ? `s.fecha_inicio <= ${fin} AND s.fecha_fin > DATE_SUB(${fin}, INTERVAL 52 WEEK)` : `s.anio = :anio AND s.fecha_inicio <= ${fin}`}
+      ORDER BY s.fecha_inicio`,
+    { replacements: { anio, finSemana }, type: QueryTypes.SELECT },
+  );
+}
+
 export const evaluacionService = {
   // Fincas evaluadas por semana (Indicadores): cuántas fincas distintas tuvieron al menos una evaluación en cada semana del año
   // (por tipo de evaluación también), respetando las fincas que puede ver el usuario.
@@ -171,7 +185,20 @@ export const evaluacionService = {
         ORDER BY ciclos DESC, f.nombre`,
       { replacements: { permitidas, anio, hasta, fincaId, finSemana }, type: QueryTypes.SELECT },
     );
-    return filas.map((r) => ({ uuid: r.uuid, finca: r.nombre, ciclos: Number(r.ciclos), ultimo: r.ultimo }));
+    // También las fincas sin ciclos en el periodo (en 0), para ver cuáles no se asperjaron.
+    const todas = await sequelize.query(
+      `SELECT f.uuid, f.nombre FROM fincas f
+        WHERE f.deleted_at IS NULL AND f.estado = 1 AND f.es_externa = 0 ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''}`,
+      { replacements: { permitidas, fincaId }, type: QueryTypes.SELECT },
+    );
+    const conCiclos = new Set(filas.map((r) => r.uuid));
+    return [
+      ...filas.map((r) => ({ uuid: r.uuid, finca: r.nombre, ciclos: Number(r.ciclos), ultimo: r.ultimo })),
+      ...todas
+        .filter((f) => !conCiclos.has(f.uuid))
+        .sort((x, y) => x.nombre.localeCompare(y.nombre, 'es'))
+        .map((f) => ({ uuid: f.uuid, finca: f.nombre, ciclos: 0, ultimo: null })),
+    ];
   },
 
   async areasAsperjadasPorSemana(query, user) {
@@ -179,6 +206,9 @@ export const evaluacionService = {
     const { fincaId, hasta } = await filtrosIndicadores(query);
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND a.finca_id IN (:permitidas)' : 'AND 1 = 0';
+    const semanasPeriodo = await semanasDelPeriodo(query, anio, hasta);
+    if (!semanasPeriodo.length) return [];
+    const semanaIds = semanasPeriodo.map((x) => x.id);
     const filas = await sequelize.query(
       `SELECT s.codigo, s.numero_semana AS numeroSemana, IF(YEAR(s.fecha_inicio) = 2027 AND MONTH(s.fecha_inicio) = 6, '2027-06', DATE_FORMAT(DATE_ADD(s.fecha_inicio, INTERVAL 3 DAY), '%Y-%m')) AS mes, f.nombre AS finca, SUM(x.ha) AS ha
          FROM (
@@ -195,12 +225,12 @@ export const evaluacionService = {
          JOIN aspersion_programaciones a ON a.id = x.aspId
          JOIN fincas f ON f.id = a.finca_id
          JOIN semanas s ON s.deleted_at IS NULL AND DATE(x.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin
-        WHERE s.anio = :anio ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''} ${hasta ? 'AND s.numero_semana <= :hasta' : ''}
+        WHERE s.id IN (:semanaIds) ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''}
         GROUP BY s.id, f.id
         ORDER BY s.fecha_inicio, f.nombre`,
-      { replacements: { anio, permitidas, fincaId, hasta }, type: QueryTypes.SELECT },
+      { replacements: { semanaIds, permitidas, fincaId }, type: QueryTypes.SELECT },
     );
-    const porSemana = new Map();
+    const porSemana = new Map(semanasPeriodo.map((x) => [x.codigo, { semanaCodigo: x.codigo, numeroSemana: x.numeroSemana, mes: x.mes, hectareas: 0, porFinca: [] }]));
     for (const r of filas) {
       const w = porSemana.get(r.codigo) || { semanaCodigo: r.codigo, numeroSemana: r.numeroSemana, mes: r.mes, hectareas: 0, porFinca: [] };
       const ha = Math.round(Number(r.ha) * 100) / 100;
@@ -216,6 +246,9 @@ export const evaluacionService = {
     const { fincaId, usuarioId, hasta } = await filtrosIndicadores(query);
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND l.finca_id IN (:permitidas)' : 'AND 1 = 0';
+    const semanasPeriodo = await semanasDelPeriodo(query, anio, hasta);
+    if (!semanasPeriodo.length) return [];
+    const semanaIds = semanasPeriodo.map((x) => x.id);
     const filas = await sequelize.query(
       `SELECT s.codigo, s.numero_semana AS numeroSemana, s.fecha_inicio AS fechaInicio, l.finca_id AS fincaId, f.nombre AS finca,
               te.nombre AS tipo, COUNT(*) AS n
@@ -225,10 +258,10 @@ export const evaluacionService = {
          JOIN lotes l ON l.id = p.lote_id
          JOIN fincas f ON f.id = l.finca_id
          LEFT JOIN tipos_evaluacion te ON te.id = e.tipo_evaluacion_id
-        WHERE e.estado = 1 AND s.anio = :anio ${filtro} ${fincaId ? 'AND l.finca_id = :fincaId' : ''} ${usuarioId ? 'AND e.usuario_id = :usuarioId' : ''} ${hasta ? 'AND s.numero_semana <= :hasta' : ''}
+        WHERE e.estado = 1 AND s.id IN (:semanaIds) ${filtro} ${fincaId ? 'AND l.finca_id = :fincaId' : ''} ${usuarioId ? 'AND e.usuario_id = :usuarioId' : ''}
         GROUP BY s.id, l.finca_id, te.id
         ORDER BY s.fecha_inicio`,
-      { replacements: { anio, permitidas, fincaId, usuarioId, hasta }, type: QueryTypes.SELECT },
+      { replacements: { semanaIds, permitidas, fincaId, usuarioId }, type: QueryTypes.SELECT },
     );
     // Fincas con objetivos de evaluación activos (por finca o por alguno de sus lotes) que puede ver el usuario:
     // las que no aparecen en una semana quedan «sin evaluar».
@@ -241,7 +274,9 @@ export const evaluacionService = {
           ${permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0'} ${fincaId ? 'AND f.id = :fincaId' : ''}`,
       { replacements: { permitidas, fincaId }, type: QueryTypes.SELECT },
     );
-    const porSemana = new Map();
+    const porSemana = new Map(
+      semanasPeriodo.map((x) => [x.codigo, { semanaCodigo: x.codigo, numeroSemana: x.numeroSemana, fincas: new Set(), nombres: new Set(), porTipo: {}, evaluaciones: 0 }]),
+    );
     for (const r of filas) {
       const w = porSemana.get(r.codigo) || { semanaCodigo: r.codigo, numeroSemana: r.numeroSemana, fincas: new Set(), nombres: new Set(), porTipo: {}, evaluaciones: 0 };
       w.fincas.add(r.fincaId);
