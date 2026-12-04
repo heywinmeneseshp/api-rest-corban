@@ -158,11 +158,47 @@ export const productividadSanidadService = {
     const semanaDe = new Map(comprobantes.map((c) => [c.id, c.semanaId]));
     const kmlConDias = kmlFilas.filter((k) => k.kmlEn && programada.get(k.id)).map((k) => ({ semanaId: semanaDe.get(k.id), d: Math.max(0, (new Date(k.kmlEn) - new Date(`${programada.get(k.id)}T00:00:00-05:00`)) / 86400000) }));
     const diasKml = kmlConDias.map((k) => k.d);
+    // Horas de vuelo del dron: suma del «Flight Time» (ms) de cada vuelo de sus KML. Las horas que se escriben a mano en el
+    // comprobante no son confiables (suelen ir hasta el cierre del registro). Si el mismo vuelo está en varios comprobantes
+    // (se subió el mismo KML), su tiempo se reparte según las hectáreas de cada uno.
+    const horasKml = new Map(); // comprobanteId -> horas
+    const idsDron = comprobantes.filter((c) => c.medio === 'DRON').map((c) => c.id);
+    if (idsDron.length) {
+      const kmls = await q(
+        `SELECT k.comprobante_id AS id, k.kml FROM comprobante_aspersion_kmls k WHERE k.comprobante_id IN (:ids)`,
+        { ids: idsDron },
+      );
+      const vuelos = new Map(); // nombre del vuelo -> { ms, ids: Set }
+      for (const k of kmls) {
+        for (const m of String(k.kml).matchAll(/<Placemark[ >][\s\S]*?<\/Placemark>/g)) {
+          const ft = m[0].match(/name="Flight Time">\s*<value>(\d+)/);
+          if (!ft) continue;
+          const nombre = m[0].match(/<name>([^<]*)<\/name>/)?.[1] || `${k.id}-${m.index}`;
+          const v = vuelos.get(nombre) || { ms: Number(ft[1]), ids: new Set() };
+          v.ids.add(k.id);
+          vuelos.set(nombre, v);
+        }
+      }
+      const haDe = new Map(comprobantes.map((c) => [c.id, Number(c.ha) || 0]));
+      for (const v of vuelos.values()) {
+        const haTotal = [...v.ids].reduce((t, id) => t + haDe.get(id), 0);
+        for (const id of v.ids) {
+          const parte = haTotal > 0 ? haDe.get(id) / haTotal : 1 / v.ids.size;
+          horasKml.set(id, (horasKml.get(id) || 0) + (v.ms / 3600000) * parte);
+        }
+      }
+    }
+    // Dron con KML: horas de vuelo. Lo demás: hora inicio a final del comprobante, descartando jornadas de más de 12 horas.
+    const horasDe = (c) => {
+      if (c.medio === 'DRON' && horasKml.get(c.id) > 0) return horasKml.get(c.id);
+      const h = horasEntre(c.horaInicio, c.horaFinal);
+      return h && h <= 12 ? h : 0;
+    };
     const MEDIOS = { AVION: 'Avión', DRON: 'Dron', TERRESTRE: 'Terrestre' };
     const porMedio = new Map();
     const porPiloto = new Map();
     for (const c of comprobantes) {
-      const horas = horasEntre(c.horaInicio, c.horaFinal);
+      const horas = horasDe(c);
       const ha = Number(c.ha) || 0;
       const medio = MEDIOS[c.medio] || 'Sin medio';
       const m = porMedio.get(medio) || { medio, comprobantes: 0, hectareas: 0, horas: 0, haConHoras: 0 };
@@ -274,14 +310,14 @@ export const productividadSanidadService = {
         }
         return { hectareas: r2(haT), haPorHora: h > 0 ? r1(haH / h) : null };
       });
-    const haComprobante = (c) => ({ ha: Number(c.ha) || 0, horas: horasEntre(c.horaInicio, c.horaFinal) });
+    const haComprobante = (c) => ({ ha: Number(c.ha) || 0, horas: horasDe(c) });
     const haPiloto = (nombre) => (c) => {
       const pilotos = pilotosReales.get(c.id) || [{ nombre: 'Sin piloto registrado', ha: null }];
       const pr = pilotos.find((x) => (x.nombre === 'Sin piloto registrado' ? x.nombre : nombrePropio(x.nombre)) === nombre);
       if (!pr) return null;
       const ha = Number(c.ha) || 0;
       const haP = pr.ha != null ? Number(pr.ha) : ha / pilotos.length;
-      const horas = horasEntre(c.horaInicio, c.horaFinal);
+      const horas = horasDe(c);
       return { ha: haP, horas: horas && ha ? horas * (haP / ha) : 0 };
     };
     const historico = {
