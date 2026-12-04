@@ -107,8 +107,7 @@ export const evaluacionService = {
       `SELECT f.uuid AS fincaUuid, o.celda_latitud AS lat, o.celda_longitud AS lng
          FROM open_meteo_clima_diaria o
          JOIN fincas f ON f.id = o.finca_id
-        WHERE o.celda_latitud IS NOT NULL
-          AND o.fecha = (SELECT MAX(o2.fecha) FROM open_meteo_clima_diaria o2 WHERE o2.finca_id = o.finca_id AND o2.celda_latitud IS NOT NULL)`,
+        JOIN (SELECT finca_id, MAX(id) AS id FROM open_meteo_clima_diaria WHERE celda_latitud IS NOT NULL GROUP BY finca_id) u ON u.id = o.id`,
       { type: QueryTypes.SELECT },
     );
     const permitidasUuid = new Set(fincas.map((f) => f.uuid));
