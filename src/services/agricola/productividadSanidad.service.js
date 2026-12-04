@@ -132,6 +132,25 @@ export const productividadSanidadService = {
       );
       for (const f of filas) pilotosReales.set(f.id, [...(pilotosReales.get(f.id) || []), f]);
     }
+    // Días para ejecutar: de la fecha programada de cada aspersión a su fecha de ejecución (solo las ejecutadas, sin anuladas).
+    const [ejec] = await q(
+      `SELECT AVG(DATEDIFF(a.fecha_ejecucion, a.fecha)) AS prom, COUNT(*) AS n, SUM(DATEDIFF(a.fecha_ejecucion, a.fecha) > 0) AS tarde
+         FROM aspersion_programaciones a
+        WHERE a.deleted_at IS NULL AND a.fecha_ejecucion IS NOT NULL
+          AND EXISTS (SELECT 1 FROM semanas s WHERE s.id IN (:semanaIds) AND a.fecha BETWEEN s.fecha_inicio AND s.fecha_fin)
+          ${conFinca('a.finca_id')}`,
+      base,
+    );
+    // Días de la ejecución a la subida del KML (dron y avión; terrestre no lleva KML): del ejecutado_en del comprobante al primer KML.
+    const kmlFilas = comprobantes.length
+      ? await q(
+          `SELECT c.id, c.ejecutado_en AS ejecutadoEn, COALESCE((SELECT MIN(k.subido_en) FROM comprobante_aspersion_kmls k WHERE k.comprobante_id = c.id), c.kml_subido_en) AS kmlEn
+             FROM comprobantes_aspersion c
+            WHERE c.id IN (:ids) AND c.medio IN ('DRON', 'AVION') AND c.ejecutado_en IS NOT NULL`,
+          { ids: comprobantes.map((c) => c.id) },
+        )
+      : [];
+    const diasKml = kmlFilas.filter((k) => k.kmlEn).map((k) => Math.max(0, (new Date(k.kmlEn) - new Date(k.ejecutadoEn)) / 86400000));
     const MEDIOS = { AVION: 'Avión', DRON: 'Dron', TERRESTRE: 'Terrestre' };
     const porMedio = new Map();
     const porPiloto = new Map();
@@ -275,6 +294,12 @@ export const productividadSanidadService = {
         comprobantes: comprobantes.length,
         emitidos: emitidos.length,
         diasCierrePromedio: prom(cierre),
+        diasKmlPromedio: diasKml.length ? r1(diasKml.reduce((a, n) => a + n, 0) / diasKml.length) : null,
+        conKml: diasKml.length,
+        sinKml: kmlFilas.length - diasKml.length,
+        diasEjecucionPromedio: ejec?.prom == null ? null : r1(Number(ejec.prom)),
+        aspersionesEjecutadas: Number(ejec?.n || 0),
+        aspersionesTarde: Number(ejec?.tarde || 0),
         borradores: borradores.length,
         borradorMasAntiguoDias: borradores.length ? r1(Math.max(...borradores.map((c) => dias(c.ejecutadoEn, ahora) || 0))) : null,
         enviadosCorreo: emitidos.filter((c) => c.correoEn).length,

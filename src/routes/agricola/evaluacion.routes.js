@@ -87,7 +87,7 @@ const VISTAS_PRODUCTIVIDAD = {
   labores: { permisos: [PERMISSIONS.MENU_SANIDAD_VEGETAL_LABORES], campos: ['gestion'] },
 };
 const GESTION_POR_VISTA = {
-  aspersion: ['comprobantes', 'emitidos', 'diasCierrePromedio', 'borradores', 'borradorMasAntiguoDias', 'enviadosCorreo', 'pctEnviados'],
+  aspersion: ['comprobantes', 'emitidos', 'diasEjecucionPromedio', 'aspersionesEjecutadas', 'aspersionesTarde', 'diasKmlPromedio', 'conKml', 'sinKml', 'diasCierrePromedio', 'borradores', 'borradorMasAntiguoDias', 'enviadosCorreo', 'pctEnviados'],
   labores: ['visitas', 'visitasRevisadas', 'visitasPendientes', 'diasRevisionPromedio', 'porRevisor'],
 };
 for (const [vista, { permisos, campos }] of Object.entries(VISTAS_PRODUCTIVIDAD)) {
