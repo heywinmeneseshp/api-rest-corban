@@ -107,6 +107,7 @@ export const productividadSanidadService = {
     const comprobantes = await q(
       `SELECT c.id, c.medio, c.piloto, c.hora_inicio AS horaInicio, c.hora_final AS horaFinal, c.hectareas_aplicadas AS ha,
               c.volumen_aplicacion_ha AS volumen, c.estado, c.ejecutado_en AS ejecutadoEn, c.emitido_en AS emitidoEn, c.correo_enviado_en AS correoEn,
+              DATE_FORMAT(GREATEST(a.fecha, COALESCE((SELECT MAX(ap.fecha) FROM comprobante_aspersion_partes cp JOIN aspersion_programaciones ap ON ap.id = cp.aspersion_programacion_id WHERE cp.comprobante_id = c.id), a.fecha)), '%Y-%m-%d') AS ultimaProgramada,
               a.semana_id AS semanaId, f.nombre AS finca, m.dosis_por_hectarea AS dosis, COALESCE(m.dosis_por_hectarea_unidad_id, m.unidad_rendimiento_id) AS dosisUnidadId,
               TRIM(CONCAT(COALESCE(col.nombre, ''), ' ', COALESCE(col.apellido, ''))) AS pilotoColaborador
          FROM comprobantes_aspersion c
@@ -191,7 +192,8 @@ export const productividadSanidadService = {
     const emitidos = comprobantes.filter((c) => c.estado === 'EMITIDO');
     const borradores = comprobantes.filter((c) => c.estado === 'BORRADOR');
     const prom = (lista) => (lista.length ? r1(lista.reduce((a, n) => a + n, 0) / lista.length) : null);
-    const cierre = emitidos.map((c) => dias(c.ejecutadoEn, c.emitidoEn)).filter((n) => n !== null && n >= 0);
+    // Desde la fecha programada de la última aspersión del comprobante (inicio del día, hora de Bogotá) hasta su emisión.
+    const cierre = emitidos.map((c) => dias(c.ultimaProgramada && `${c.ultimaProgramada}T00:00:00-05:00`, c.emitidoEn)).filter((n) => n !== null && n >= 0);
     const visitas = await q(
       `SELECT visita_uuid AS uuid, MIN(created_at) AS creada, MAX(revisado_en) AS revisada, MAX(revisado_por_uuid) AS revisorUuid, MAX(revisado_por_nombre) AS revisor
          FROM labores_culturales lc
