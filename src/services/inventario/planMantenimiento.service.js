@@ -4,7 +4,7 @@ import { Equipo, ChecklistPlantilla, ProgramacionMantenimiento } from '../../dat
 import { configuracionService } from '../sistema/configuracion.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getPagination, buildPaginationMeta } from '../../utils/pagination.js';
-import { campoDeUnidad, planConEstado } from './lecturaEquipo.service.js';
+import { campoDeUnidad, fijarAnticipacion, planConEstado } from './lecturaEquipo.service.js';
 
 async function resolveEquipo(uuid) {
   const e = await Equipo.findOne({ where: { uuid } });
@@ -28,9 +28,11 @@ const diasEntre = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`$
 // fecha del último mantenimiento (último + periodicidad); sin ninguna de las dos no se puede calcular (SIN_BASE).
 async function conProximaFecha(planes) {
   const lista = Array.isArray(planes) ? planes : [planes];
+  const config = await configuracionService.getMantenimientoDestinatarios();
+  fijarAnticipacion(config); // para el estado de los planes por km / horas (planConEstado)
+  const { diasAnticipacion } = config;
   const porFecha = lista.filter((p) => ['DIAS', 'MESES'].includes(p.periodicidadUnidad));
   if (porFecha.length === 0) return planes;
-  const { diasAnticipacion } = await configuracionService.getMantenimientoDestinatarios();
   const abiertas = await ProgramacionMantenimiento.findAll({
     where: { planId: { [Op.in]: porFecha.map((p) => p.id) }, estado: { [Op.in]: ['PENDIENTE', 'PROGRAMADA'] } },
     attributes: ['planId', 'fechaProgramada'],

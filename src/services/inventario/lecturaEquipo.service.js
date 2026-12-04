@@ -13,6 +13,12 @@ const CAMPO_POR_UNIDAD = { KILOMETROS: 'kilometraje', HORAS: 'horometro', HOROME
 const UNIDAD_TEXTO = { kilometraje: 'km', horometro: 'h' };
 export const PCT_AVISO = 0.1; // «próximo» cuando faltan 10 % o menos del intervalo
 const ORDEN_AVISO = { PROXIMO: 1, VENCIDO: 2 };
+// Anticipación configurada en «Alertas de mantenimiento» (km y horas); null = el 10 % del intervalo. Se refresca al leer la configuración.
+let anticipacion = { kilometraje: null, horometro: null };
+export const fijarAnticipacion = (cfg) => {
+  anticipacion = { kilometraje: cfg?.kmAnticipacion ?? null, horometro: cfg?.horasAnticipacion ?? null };
+};
+export const cargarAnticipacion = async () => fijarAnticipacion(await configuracionService.getMantenimientoDestinatarios());
 
 export const esPlanPorLectura = (unidad) => Object.hasOwn(CAMPO_POR_UNIDAD, unidad);
 export const campoDeUnidad = (unidad) => CAMPO_POR_UNIDAD[unidad] || null;
@@ -30,7 +36,8 @@ export function estadoLectura(plan, equipo) {
   if (base === null) return { campo, unidad: UNIDAD_TEXTO[campo], lecturaActual: actual, lecturaBase: null, proximaLectura: null, faltan: null, estadoLectura: 'SIN_BASE' };
   const proxima = r2(base + intervalo);
   const faltan = r2(proxima - actual);
-  const estado = faltan <= 0 ? 'VENCIDO' : faltan <= intervalo * PCT_AVISO ? 'PROXIMO' : 'AL_DIA';
+  const umbral = anticipacion[campo] ?? intervalo * PCT_AVISO;
+  const estado = faltan <= 0 ? 'VENCIDO' : faltan <= umbral ? 'PROXIMO' : 'AL_DIA';
   return { campo, unidad: UNIDAD_TEXTO[campo], lecturaActual: actual, lecturaBase: base, proximaLectura: proxima, faltan, estadoLectura: estado };
 }
 
@@ -59,6 +66,7 @@ export async function reiniciarCicloLectura(plan, equipoId, transaction) {
 // Reevalúa los planes por lectura del equipo: sin base se toma la lectura actual; si pasan a PROXIMO / VENCIDO se agenda una programación (si no hay una
 // abierta) y se devuelve lo que hay que avisar por correo (solo si el estado empeoró respecto al último aviso).
 async function reevaluarPlanes(equipo, transaction) {
+  await cargarAnticipacion();
   const planes = await PlanMantenimiento.findAll({ where: { equipoId: equipo.id, estado: true, periodicidadUnidad: { [Op.in]: Object.keys(CAMPO_POR_UNIDAD) } }, transaction });
   const avisos = [];
   const resumen = [];

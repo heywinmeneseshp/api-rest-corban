@@ -74,7 +74,15 @@ const normalizarDestinatarios = (cfg) => ({
 
 const normalizarMantenimientoAlertas = (cfg) => {
   const dias = Number.parseInt(cfg?.diasAnticipacion, 10);
-  return { ...normalizarDestinatarios(cfg), diasAnticipacion: Number.isFinite(dias) ? Math.min(60, Math.max(0, dias)) : 7, avisarResponsable: cfg?.avisarResponsable !== false };
+  // Anticipación de los planes por km / horas: vacío = el 10 % del intervalo del plan.
+  const lectura = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
+  return {
+    ...normalizarDestinatarios(cfg),
+    diasAnticipacion: Number.isFinite(dias) ? Math.min(60, Math.max(0, dias)) : 7,
+    kmAnticipacion: lectura(cfg?.kmAnticipacion),
+    horasAnticipacion: lectura(cfg?.horasAnticipacion),
+    avisarResponsable: cfg?.avisarResponsable !== false,
+  };
 };
 
 // Sin valor guardado todavía = nada en copia.
