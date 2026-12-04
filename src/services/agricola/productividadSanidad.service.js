@@ -120,6 +120,18 @@ export const productividadSanidadService = {
           ${conFinca('a.finca_id')}`,
       base,
     );
+    // Pilotos que volaron realmente: los participantes con rol PILOTO del comprobante (no el piloto escrito en el comprobante).
+    const pilotosReales = new Map(); // comprobanteId -> [{ nombre, ha }]
+    if (comprobantes.length) {
+      const filas = await q(
+        `SELECT pa.comprobante_id AS id, TRIM(CONCAT(col.nombre, ' ', COALESCE(col.apellido, ''))) AS nombre, pa.hectareas AS ha
+           FROM comprobante_aspersion_participantes pa
+           JOIN colaboradores col ON col.id = pa.colaborador_id
+          WHERE pa.rol = 'PILOTO' AND pa.comprobante_id IN (:ids)`,
+        { ids: comprobantes.map((c) => c.id) },
+      );
+      for (const f of filas) pilotosReales.set(f.id, [...(pilotosReales.get(f.id) || []), f]);
+    }
     const MEDIOS = { AVION: 'Avión', DRON: 'Dron', TERRESTRE: 'Terrestre' };
     const porMedio = new Map();
     const porPiloto = new Map();
@@ -136,16 +148,21 @@ export const productividadSanidadService = {
       }
       porMedio.set(medio, m);
       if (c.medio !== 'DRON') continue;
-      const nombre = nombrePropio(c.pilotoColaborador || c.piloto) || 'Sin piloto';
-      const p = porPiloto.get(nombre) || { piloto: nombre, medio, comprobantes: 0, hectareas: 0, horas: 0, haConHoras: 0, semanas: new Set() };
-      p.comprobantes++;
-      p.hectareas += ha;
-      p.semanas.add(c.semanaId);
-      if (horas) {
-        p.horas += horas;
-        p.haConHoras += ha;
+      // Varios pilotos en un comprobante: cada uno con sus hectáreas (o partes iguales) y las horas en proporción.
+      const pilotos = pilotosReales.get(c.id) || [{ nombre: 'Sin piloto registrado', ha: null }];
+      for (const pr of pilotos) {
+        const haP = pr.ha != null ? Number(pr.ha) : ha / pilotos.length;
+        const nombre = pr.nombre === 'Sin piloto registrado' ? pr.nombre : nombrePropio(pr.nombre);
+        const p = porPiloto.get(nombre) || { piloto: nombre, medio, comprobantes: 0, hectareas: 0, horas: 0, haConHoras: 0, semanas: new Set() };
+        p.comprobantes++;
+        p.hectareas += haP;
+        p.semanas.add(c.semanaId);
+        if (horas && ha) {
+          p.horas += horas * (haP / ha);
+          p.haConHoras += haP;
+        }
+        porPiloto.set(nombre, p);
       }
-      porPiloto.set(nombre, p);
     }
     const haHora = (x) => (x.horas > 0 ? r1(x.haConHoras / x.horas) : null);
 
