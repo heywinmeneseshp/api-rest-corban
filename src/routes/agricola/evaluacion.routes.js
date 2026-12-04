@@ -79,6 +79,14 @@ router.get('/mapa-estaciones', auth, permission(...VER_EVALUACIONES), async (req
     next(err);
   }
 });
+router.get('/ciclos-por-finca', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
+  try {
+    ApiResponse.send(res, { message: 'Ciclos de aspersión por finca (52 semanas)', data: await evaluacionService.ciclosPorFinca(req.query, req.user) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/areas-asperjadas-por-semana', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
   try {
     ApiResponse.send(res, { message: 'Hectáreas asperjadas por semana', data: await evaluacionService.areasAsperjadasPorSemana(req.query, req.user) });

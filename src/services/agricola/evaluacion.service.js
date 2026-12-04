@@ -126,6 +126,33 @@ export const evaluacionService = {
     };
   },
 
+  // Ciclos de aspersión por finca en las últimas 52 semanas: cada comprobante (no anulado) es un ciclo,
+  // por la fecha programada de su aspersión. Un comprobante con partes de varias fincas cuenta en cada una.
+  async ciclosPorFinca(query, user) {
+    const permitidas = getFincaIdsPermitidas(user);
+    const filtro = permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0';
+    const filas = await sequelize.query(
+      `SELECT f.uuid, f.nombre, COUNT(DISTINCT x.comprobanteId) AS ciclos, MIN(x.fecha) AS desde, MAX(x.fecha) AS ultimo
+         FROM (
+           SELECT c.id AS comprobanteId, ap.fecha, ap.finca_id
+             FROM comprobante_aspersion_partes p JOIN comprobantes_aspersion c ON c.id = p.comprobante_id
+             JOIN aspersion_programaciones ap ON ap.id = COALESCE(p.aspersion_programacion_id, c.aspersion_programacion_id)
+            WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
+           UNION ALL
+           SELECT c.id, a2.fecha, a2.finca_id
+             FROM comprobantes_aspersion c JOIN aspersion_programaciones a2 ON a2.id = c.aspersion_programacion_id
+            WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
+              AND NOT EXISTS (SELECT 1 FROM comprobante_aspersion_partes p2 WHERE p2.comprobante_id = c.id)
+         ) x
+         JOIN fincas f ON f.id = x.finca_id
+        WHERE DATE(x.fecha) > DATE_SUB(CURDATE(), INTERVAL 52 WEEK) AND DATE(x.fecha) <= CURDATE() ${filtro}
+        GROUP BY f.id
+        ORDER BY ciclos DESC, f.nombre`,
+      { replacements: { permitidas }, type: QueryTypes.SELECT },
+    );
+    return filas.map((r) => ({ uuid: r.uuid, finca: r.nombre, ciclos: Number(r.ciclos), ultimo: r.ultimo }));
+  },
+
   async areasAsperjadasPorSemana(query, user) {
     const anio = Number(query.anio) || new Date().getFullYear();
     const permitidas = getFincaIdsPermitidas(user);
