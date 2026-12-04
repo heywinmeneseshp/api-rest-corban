@@ -167,7 +167,7 @@ export const evaluacionService = {
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND a.finca_id IN (:permitidas)' : 'AND 1 = 0';
     const filas = await sequelize.query(
-      `SELECT s.codigo, s.numero_semana AS numeroSemana, f.nombre AS finca, SUM(x.ha) AS ha
+      `SELECT s.codigo, s.numero_semana AS numeroSemana, DATE_FORMAT(DATE_ADD(s.fecha_inicio, INTERVAL 3 DAY), "%Y-%m") AS mes, f.nombre AS finca, SUM(x.ha) AS ha
          FROM (
            SELECT ap.fecha, p.hectareas AS ha, c.aspersion_programacion_id AS aspId
              FROM comprobante_aspersion_partes p JOIN comprobantes_aspersion c ON c.id = p.comprobante_id
@@ -189,7 +189,7 @@ export const evaluacionService = {
     );
     const porSemana = new Map();
     for (const r of filas) {
-      const w = porSemana.get(r.codigo) || { semanaCodigo: r.codigo, numeroSemana: r.numeroSemana, hectareas: 0, porFinca: [] };
+      const w = porSemana.get(r.codigo) || { semanaCodigo: r.codigo, numeroSemana: r.numeroSemana, mes: r.mes, hectareas: 0, porFinca: [] };
       const ha = Math.round(Number(r.ha) * 100) / 100;
       w.hectareas = Math.round((w.hectareas + ha) * 100) / 100;
       w.porFinca.push({ finca: r.finca, hectareas: ha });
