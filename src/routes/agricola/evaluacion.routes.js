@@ -82,7 +82,7 @@ router.get('/mapa-estaciones', auth, permission(PERMISSIONS.ESTACION_METEOROLOGI
 });
 // Productividad de Sanidad Vegetal: cada vista con el permiso de su módulo y solo sus secciones.
 const VISTAS_PRODUCTIVIDAD = {
-  evaluaciones: { permisos: VER_EVALUACIONES, campos: ['evaluadores', 'cumplimiento', 'sinEvaluarSeguidas'] },
+  evaluaciones: { permisos: VER_EVALUACIONES, campos: ['evaluadores', 'cumplimiento', 'sinEvaluarSeguidas', 'historico'] },
   aspersion: { permisos: [PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER], campos: ['aspersion', 'gestion', 'historico'] },
   labores: { permisos: [PERMISSIONS.MENU_SANIDAD_VEGETAL_LABORES], campos: ['gestion'] },
 };
@@ -95,6 +95,12 @@ for (const [vista, { permisos, campos }] of Object.entries(VISTAS_PRODUCTIVIDAD)
     try {
       const r = await productividadSanidadService.resumen(req.query, req.user);
       const data = r && { periodo: r.periodo, ...Object.fromEntries(campos.map((c) => [c, r[c]])) };
+      // Evaluaciones: del histórico solo las semanas y lo de cada analista (lo de aspersión es de la otra vista).
+      if (vista === 'evaluaciones' && data?.historico) data.historico = { semanas: r.historico.semanas, semanaVigente: r.historico.semanaVigente, evaluador: r.historico.evaluador, cumplimiento: r.historico.cumplimiento };
+      if (vista !== 'evaluaciones' && data?.historico) {
+        delete data.historico.evaluador;
+        delete data.historico.cumplimiento;
+      }
       if (data?.gestion) data.gestion = Object.fromEntries(GESTION_POR_VISTA[vista].map((c) => [c, r.gestion[c]]));
       ApiResponse.send(res, { message: 'Productividad de Sanidad Vegetal', data });
     } catch (err) {

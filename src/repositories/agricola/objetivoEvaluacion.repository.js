@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
 import { ObjetivoEvaluacion, TipoEvaluacion, Finca, Lote } from '../../database/associations.js';
 import { sequelize } from '../../database/connection.js';
 
@@ -80,6 +80,30 @@ export const objetivoEvaluacionRepository = {
   },
 
   // Todos los objetivos activos con tipo, finca y lote (para el aviso semanal de incumplimiento).
+  // Objetivos vigentes en un momento (`hasta`, 'YYYY-MM-DD HH:mm:ss'): la última foto del histórico de cada objetivo hasta esa fecha, si
+  // estaba activo, con su cantidad y rango de edad de entonces (aunque hoy el objetivo esté cambiado, inactivo o eliminado).
+  async findVigentesEnConDetalle(hasta) {
+    const fotos = await sequelize.query(
+      `SELECT h.objetivo_id AS id, h.cantidad, h.edad_minima AS edadMinima, h.edad_maxima AS edadMaxima, h.activo
+         FROM objetivos_evaluacion_historial h
+         JOIN (SELECT objetivo_id, MAX(id) AS id FROM objetivos_evaluacion_historial h2
+                WHERE h2.desde = (SELECT MAX(desde) FROM objetivos_evaluacion_historial h3 WHERE h3.objetivo_id = h2.objetivo_id AND h3.desde <= :hasta)
+                GROUP BY objetivo_id) u ON u.id = h.id`,
+      { replacements: { hasta }, type: QueryTypes.SELECT },
+    );
+    const vigentes = fotos.filter((f) => Number(f.activo));
+    if (!vigentes.length) return [];
+    const objetivos = await ObjetivoEvaluacion.findAll({ where: { id: vigentes.map((f) => f.id) }, include: includeDefault, paranoid: false, order: [['id', 'ASC']] });
+    const porId = new Map(vigentes.map((f) => [Number(f.id), f]));
+    return objetivos.map((o) => {
+      const f = porId.get(o.id);
+      o.cantidad = Number(f.cantidad);
+      o.edadMinima = f.edadMinima === null ? null : Number(f.edadMinima);
+      o.edadMaxima = f.edadMaxima === null ? null : Number(f.edadMaxima);
+      return o;
+    });
+  },
+
   findActivosConDetalle() {
     return ObjetivoEvaluacion.findAll({ where: { estado: true }, include: includeDefault, order: [['id', 'ASC']] });
   },

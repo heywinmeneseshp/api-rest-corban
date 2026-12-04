@@ -1,6 +1,7 @@
 import { Op } from 'sequelize';
 import { User, Role, Finca, Almacen, AsistenciaLugar } from '../../database/associations.js';
 import { UsuarioRol, UsuarioFinca, UsuarioLugar, UsuarioAlmacen } from '../../database/models/pivotModels.js';
+import { sequelize } from '../../database/connection.js';
 
 export const userRepository = {
   async findAndCountAll({ limit, offset, search, fincaId }) {
@@ -123,15 +124,19 @@ export const userRepository = {
   },
 
   async assignFinca(userId, fincaId, createdBy, { transaction } = {}) {
-    return UsuarioFinca.findOrCreate({
+    const r = await UsuarioFinca.findOrCreate({
       where: { userId, fincaId },
       defaults: { userId, fincaId, createdBy },
       transaction,
     });
+    if (r[1]) await historialFinca(userId, fincaId, true, createdBy, transaction);
+    return r;
   },
 
-  removeFinca(userId, fincaId, { transaction } = {}) {
-    return UsuarioFinca.destroy({ where: { userId, fincaId }, transaction });
+  async removeFinca(userId, fincaId, { transaction } = {}) {
+    const n = await UsuarioFinca.destroy({ where: { userId, fincaId }, transaction });
+    if (n) await historialFinca(userId, fincaId, false, null, transaction);
+    return n;
   },
 
   async assignLugar(userId, lugarId, createdBy, { transaction } = {}) {
@@ -168,11 +173,22 @@ export const userRepository = {
 
   // Igual que setRoles, para el conjunto de fincas asignadas.
   async setFincas(userId, fincaIds, createdBy, { transaction } = {}) {
+    const quitadas = await UsuarioFinca.findAll({ where: { userId, fincaId: { [Op.notIn]: fincaIds.length ? fincaIds : [0] } }, attributes: ['fincaId'], raw: true, transaction });
     await UsuarioFinca.destroy({ where: { userId, fincaId: { [Op.notIn]: fincaIds.length ? fincaIds : [0] } }, transaction });
+    for (const q of quitadas) await historialFinca(userId, q.fincaId, false, createdBy, transaction);
     for (const fincaId of fincaIds) {
-      await UsuarioFinca.findOrCreate({ where: { userId, fincaId }, defaults: { userId, fincaId, createdBy }, transaction });
+      const [, creada] = await UsuarioFinca.findOrCreate({ where: { userId, fincaId }, defaults: { userId, fincaId, createdBy }, transaction });
+      if (creada) await historialFinca(userId, fincaId, true, createdBy, transaction);
     }
   },
 };
+
+// Histórico de fincas asignadas (tabla usuario_fincas_historial): cada asignar / quitar con la fecha desde la que rige.
+async function historialFinca(userId, fincaId, asignada, actorId, transaction) {
+  await sequelize.query(
+    'INSERT INTO usuario_fincas_historial (user_id, finca_id, asignada, desde, usuario_id, created_at) VALUES (:userId, :fincaId, :asignada, NOW(), :actorId, NOW())',
+    { replacements: { userId, fincaId, asignada, actorId: actorId ?? null }, transaction, logging: false },
+  );
+}
 
 export default userRepository;

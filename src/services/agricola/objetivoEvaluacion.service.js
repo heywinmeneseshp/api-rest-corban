@@ -302,8 +302,12 @@ export const objetivoEvaluacionService = {
 
   // Cumplimiento de la semana: por cada finca con objetivos, los que no se cumplieron. Un objetivo de finca se cuenta con todas las
   // evaluaciones de la finca; uno de lote, solo con las de ese lote.
+  // Se mide contra los objetivos vigentes al cierre de esa semana (histórico), no contra los de hoy.
   async cumplimientoSemana(semana) {
-    const objetivos = await objetivoEvaluacionRepository.findActivosConDetalle();
+    const sem = semana.fechaFin ? semana : await Semana.findByPk(semana.id, { attributes: ['id', 'fechaFin'] });
+    const objetivos = sem?.fechaFin
+      ? await objetivoEvaluacionRepository.findVigentesEnConDetalle(`${sem.fechaFin instanceof Date ? sem.fechaFin.toISOString().slice(0, 10) : String(sem.fechaFin).slice(0, 10)} 23:59:59`)
+      : await objetivoEvaluacionRepository.findActivosConDetalle();
     const porFinca = new Map();
     for (const o of objetivos) {
       const finca = o.fincaId ? o.finca : o.lote?.finca;

@@ -59,15 +59,36 @@ export const productividadSanidadService = {
       base,
     );
 
+    // Histórico semanal de cada analista (evaluaciones por semana del periodo), para el gráfico al hacer clic en su fila.
+    const evalSemana = await q(
+      `SELECT u.uuid, e.semana_id AS semanaId, COUNT(*) AS n
+         FROM evaluaciones e
+         JOIN plantas p ON p.id = e.planta_id
+         JOIN lotes l ON l.id = p.lote_id
+         JOIN users u ON u.id = e.usuario_id
+        WHERE e.estado = 1 AND e.semana_id IN (:semanaIds) ${conFinca('l.finca_id')} ${usuarioId ? 'AND e.usuario_id = :usuarioId' : ''}
+        GROUP BY u.id, e.semana_id`,
+      base,
+    );
+
     // ── 2. Cumplimiento de objetivos (últimas 8 semanas del periodo) ──
     const fincasVisibles = (id) => (permitidas === null || permitidas.includes(id)) && (!fincaId || id === fincaId);
-    const cumplimiento = [];
-    for (const s of semanas.slice(-8)) {
-      const { todas } = await objetivoEvaluacionService.cumplimientoSemana({ id: s.id, codigo: s.codigo });
+    // Se calcula para todas las semanas del periodo (histórico del gráfico); la tabla muestra las últimas 8.
+    const cumplimientoTodas = [];
+    const cumpleFinca = {}; // { finca: [% por semana] }
+    const fincaSemana = []; // [semana] → Map(fincaId → { objetivos, cumplidos })
+    for (const [j, s] of semanas.entries()) {
+      const { todas } = await objetivoEvaluacionService.cumplimientoSemana({ id: s.id, codigo: s.codigo, fechaFin: s.fechaFin });
+      fincaSemana[j] = new Map(todas.filter((f) => f.objetivos).map((f) => [f.fincaId, { objetivos: f.objetivos, cumplidos: f.objetivos - f.faltantes.length }]));
       const propias = todas.filter((f) => fincasVisibles(f.fincaId));
       const objetivos = propias.reduce((a, f) => a + (f.objetivos || 0), 0);
       const faltan = propias.reduce((a, f) => a + f.faltantes.length, 0);
-      cumplimiento.push({
+      for (const f of propias) {
+        if (!f.objetivos) continue;
+        cumpleFinca[f.finca] ??= semanas.map(() => null);
+        cumpleFinca[f.finca][j] = r1(((f.objetivos - f.faltantes.length) / f.objetivos) * 100);
+      }
+      cumplimientoTodas.push({
         semanaCodigo: s.codigo,
         numeroSemana: s.numeroSemana,
         fincas: propias.length,
@@ -76,6 +97,38 @@ export const productividadSanidadService = {
         cumplidos: objetivos - faltan,
         pct: objetivos ? r1(((objetivos - faltan) / objetivos) * 100) : null,
         incumplidas: propias.filter((f) => f.faltantes.length).map((f) => f.finca),
+      });
+    }
+    const cumplimiento = cumplimientoTodas.slice(-8);
+
+    // Cumplimiento por analista: objetivos cumplidos / objetivos de las fincas que tenía asignadas al cierre de cada semana (histórico de
+    // asignaciones), con los objetivos vigentes en esa semana. Solo analistas con fincas asignadas.
+    const asignaciones = await q(
+      `SELECT u.uuid, h.finca_id AS fincaId, h.asignada, DATE_FORMAT(h.desde, '%Y-%m-%d %H:%i:%s') AS desde FROM usuario_fincas_historial h JOIN users u ON u.id = h.user_id
+        WHERE u.uuid IN (:uuids) ORDER BY h.desde, h.id`,
+      { uuids: evaluadores.length ? evaluadores.map((e) => e.uuid) : [''] },
+    );
+    const cumplimientoAnalista = {};
+    for (const e of evaluadores) {
+      const propias = asignaciones.filter((a) => a.uuid === e.uuid);
+      if (!propias.length) continue;
+      cumplimientoAnalista[e.uuid] = semanas.map((s, j) => {
+        const corte = `${s.fechaFin instanceof Date ? s.fechaFin.toISOString().slice(0, 10) : String(s.fechaFin).slice(0, 10)} 23:59:59`;
+        const fincas = new Set();
+        for (const a of propias) {
+          if (String(a.desde) > corte) break;
+          if (Number(a.asignada)) fincas.add(a.fincaId);
+          else fincas.delete(a.fincaId);
+        }
+        let obj = 0, ok = 0;
+        for (const id of fincas) {
+          const x = fincaSemana[j].get(id);
+          if (x) {
+            obj += x.objetivos;
+            ok += x.cumplidos;
+          }
+        }
+        return obj ? r1((ok / obj) * 100) : null;
       });
     }
 
@@ -325,6 +378,10 @@ export const productividadSanidadService = {
     const historico = {
       semanas: semanas.map((s) => s.codigo),
       semanaVigente: vigente,
+      cumplimiento: { total: cumplimientoTodas.map((c) => c.pct), fincas: cumpleFinca, analistas: cumplimientoAnalista },
+      evaluador: Object.fromEntries(
+        evaluadores.map((e) => [e.uuid, semanas.map((s) => Number(evalSemana.find((x) => x.uuid === e.uuid && x.semanaId === s.id)?.n || 0))]),
+      ),
       gestion: {
         diasEjecucion: semanas.map((s) => {
           const x = ejecSemana.find((y) => y.semanaId === s.id);

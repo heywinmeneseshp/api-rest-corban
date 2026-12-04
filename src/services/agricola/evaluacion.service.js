@@ -83,7 +83,7 @@ export async function semanasDelPeriodo(query, anio, hasta) {
   const finSemana = hasta ? (await sequelize.query('SELECT fecha_fin AS fin FROM semanas WHERE deleted_at IS NULL AND anio = :anio AND numero_semana = :hasta LIMIT 1', { replacements: { anio, hasta }, type: QueryTypes.SELECT }))[0]?.fin : null;
   const fin = finSemana ? ':finSemana' : 'CURDATE()';
   return sequelize.query(
-    `SELECT s.id, s.codigo, s.numero_semana AS numeroSemana, IF(YEAR(s.fecha_inicio) = 2027 AND MONTH(s.fecha_inicio) = 6, '2027-06', DATE_FORMAT(DATE_ADD(s.fecha_inicio, INTERVAL 3 DAY), '%Y-%m')) AS mes FROM semanas s
+    `SELECT s.id, s.codigo, s.numero_semana AS numeroSemana, s.fecha_fin AS fechaFin, IF(YEAR(s.fecha_inicio) = 2027 AND MONTH(s.fecha_inicio) = 6, '2027-06', DATE_FORMAT(DATE_ADD(s.fecha_inicio, INTERVAL 3 DAY), '%Y-%m')) AS mes FROM semanas s
       WHERE s.deleted_at IS NULL AND ${query.ultimas52 ? `s.fecha_inicio <= ${fin} AND s.fecha_fin > DATE_SUB(${fin}, INTERVAL 52 WEEK)` : `s.anio = :anio AND s.fecha_inicio <= ${fin}`}
       ORDER BY s.fecha_inicio`,
     { replacements: { anio, finSemana }, type: QueryTypes.SELECT },
