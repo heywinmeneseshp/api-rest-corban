@@ -133,14 +133,17 @@ export const productividadSanidadService = {
       for (const f of filas) pilotosReales.set(f.id, [...(pilotosReales.get(f.id) || []), f]);
     }
     // Días para ejecutar: de la fecha programada de cada aspersión a su fecha de ejecución (solo las ejecutadas, sin anuladas).
-    const [ejec] = await q(
-      `SELECT AVG(DATEDIFF(a.fecha_ejecucion, a.fecha)) AS prom, COUNT(*) AS n, SUM(DATEDIFF(a.fecha_ejecucion, a.fecha) > 0) AS tarde
+    const ejecSemana = await q(
+      `SELECT a.semana_id AS semanaId, SUM(DATEDIFF(a.fecha_ejecucion, a.fecha)) AS suma, COUNT(*) AS n, SUM(DATEDIFF(a.fecha_ejecucion, a.fecha) > 0) AS tarde
          FROM aspersion_programaciones a
         WHERE a.deleted_at IS NULL AND a.fecha_ejecucion IS NOT NULL
           AND EXISTS (SELECT 1 FROM semanas s WHERE s.id IN (:semanaIds) AND a.fecha BETWEEN s.fecha_inicio AND s.fecha_fin)
-          ${conFinca('a.finca_id')}`,
+          ${conFinca('a.finca_id')}
+        GROUP BY a.semana_id`,
       base,
     );
+    const ejec = ejecSemana.reduce((t, x) => ({ suma: t.suma + Number(x.suma), n: t.n + Number(x.n), tarde: t.tarde + Number(x.tarde) }), { suma: 0, n: 0, tarde: 0 });
+    ejec.prom = ejec.n ? ejec.suma / ejec.n : null;
     // Días de la programación a la subida del KML (dron y avión; terrestre no lleva KML): de la fecha programada de la última
     // aspersión del comprobante (inicio del día, hora de Bogotá) al primer KML.
     const kmlFilas = comprobantes.length
@@ -152,7 +155,9 @@ export const productividadSanidadService = {
         )
       : [];
     const programada = new Map(comprobantes.map((c) => [c.id, c.ultimaProgramada]));
-    const diasKml = kmlFilas.filter((k) => k.kmlEn && programada.get(k.id)).map((k) => Math.max(0, (new Date(k.kmlEn) - new Date(`${programada.get(k.id)}T00:00:00-05:00`)) / 86400000));
+    const semanaDe = new Map(comprobantes.map((c) => [c.id, c.semanaId]));
+    const kmlConDias = kmlFilas.filter((k) => k.kmlEn && programada.get(k.id)).map((k) => ({ semanaId: semanaDe.get(k.id), d: Math.max(0, (new Date(k.kmlEn) - new Date(`${programada.get(k.id)}T00:00:00-05:00`)) / 86400000) }));
+    const diasKml = kmlConDias.map((k) => k.d);
     const MEDIOS = { AVION: 'Avión', DRON: 'Dron', TERRESTRE: 'Terrestre' };
     const porMedio = new Map();
     const porPiloto = new Map();
@@ -252,6 +257,52 @@ export const productividadSanidadService = {
     }
     const ahora = new Date();
 
+    // Histórico semanal (alineado con `semanas`) para las gráficas de línea de cada indicador, medio y piloto.
+    const promSemana = (items) => semanas.map((s) => prom(items.filter((x) => x.semanaId === s.id).map((x) => x.d)));
+    const rendimiento = (filtro, haDe) =>
+      semanas.map((s) => {
+        let haT = 0, haH = 0, h = 0;
+        for (const c of comprobantes) {
+          if (c.semanaId !== s.id || !filtro(c)) continue;
+          const ha = haDe(c);
+          if (!ha) continue;
+          haT += ha.ha;
+          if (ha.horas) {
+            h += ha.horas;
+            haH += ha.ha;
+          }
+        }
+        return { hectareas: r2(haT), haPorHora: h > 0 ? r1(haH / h) : null };
+      });
+    const haComprobante = (c) => ({ ha: Number(c.ha) || 0, horas: horasEntre(c.horaInicio, c.horaFinal) });
+    const haPiloto = (nombre) => (c) => {
+      const pilotos = pilotosReales.get(c.id) || [{ nombre: 'Sin piloto registrado', ha: null }];
+      const pr = pilotos.find((x) => (x.nombre === 'Sin piloto registrado' ? x.nombre : nombrePropio(x.nombre)) === nombre);
+      if (!pr) return null;
+      const ha = Number(c.ha) || 0;
+      const haP = pr.ha != null ? Number(pr.ha) : ha / pilotos.length;
+      const horas = horasEntre(c.horaInicio, c.horaFinal);
+      return { ha: haP, horas: horas && ha ? horas * (haP / ha) : 0 };
+    };
+    const historico = {
+      semanas: semanas.map((s) => s.codigo),
+      gestion: {
+        diasEjecucion: semanas.map((s) => {
+          const x = ejecSemana.find((y) => y.semanaId === s.id);
+          return x && Number(x.n) ? r1(Number(x.suma) / Number(x.n)) : null;
+        }),
+        diasKml: promSemana(kmlConDias),
+        diasCierre: promSemana(emitidos.map((c) => ({ semanaId: c.semanaId, d: dias(c.ultimaProgramada && `${c.ultimaProgramada}T00:00:00-05:00`, c.emitidoEn) })).filter((x) => x.d !== null && x.d >= 0)),
+        borradores: semanas.map((s) => borradores.filter((c) => c.semanaId === s.id).length),
+        pctEnviados: semanas.map((s) => {
+          const em = emitidos.filter((c) => c.semanaId === s.id);
+          return em.length ? r1((em.filter((c) => c.correoEn).length / em.length) * 100) : null;
+        }),
+      },
+      medio: Object.fromEntries([...porMedio.keys()].map((m) => [m, rendimiento((c) => (MEDIOS[c.medio] || 'Sin medio') === m, haComprobante)])),
+      piloto: Object.fromEntries([...porPiloto.keys()].map((p) => [p, rendimiento((c) => c.medio === 'DRON', haPiloto(p))])),
+    };
+
     return {
       periodo: { desde: semanas[0].codigo, hasta: semanas.at(-1).codigo, semanas: semanas.length },
       evaluadores: evaluadores.map((e) => ({
@@ -269,6 +320,7 @@ export const productividadSanidadService = {
       })),
       cumplimiento,
       sinEvaluarSeguidas,
+      historico,
       aspersion: {
         porMedio: [...porMedio.values()].map((m) => ({ medio: m.medio, comprobantes: m.comprobantes, hectareas: r2(m.hectareas), horas: r1(m.horas), haPorHora: haHora(m) })),
         porPiloto: [...porPiloto.values()]
@@ -299,7 +351,7 @@ export const productividadSanidadService = {
         diasKmlPromedio: diasKml.length ? r1(diasKml.reduce((a, n) => a + n, 0) / diasKml.length) : null,
         conKml: diasKml.length,
         sinKml: kmlFilas.length - diasKml.length,
-        diasEjecucionPromedio: ejec?.prom == null ? null : r1(Number(ejec.prom)),
+        diasEjecucionPromedio: ejec.prom == null ? null : r1(ejec.prom),
         aspersionesEjecutadas: Number(ejec?.n || 0),
         aspersionesTarde: Number(ejec?.tarde || 0),
         borradores: borradores.length,

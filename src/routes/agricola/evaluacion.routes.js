@@ -83,7 +83,7 @@ router.get('/mapa-estaciones', auth, permission(PERMISSIONS.ESTACION_METEOROLOGI
 // Productividad de Sanidad Vegetal: cada vista con el permiso de su módulo y solo sus secciones.
 const VISTAS_PRODUCTIVIDAD = {
   evaluaciones: { permisos: VER_EVALUACIONES, campos: ['evaluadores', 'cumplimiento', 'sinEvaluarSeguidas'] },
-  aspersion: { permisos: [PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER], campos: ['aspersion', 'gestion'] },
+  aspersion: { permisos: [PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER], campos: ['aspersion', 'gestion', 'historico'] },
   labores: { permisos: [PERMISSIONS.MENU_SANIDAD_VEGETAL_LABORES], campos: ['gestion'] },
 };
 const GESTION_POR_VISTA = {
