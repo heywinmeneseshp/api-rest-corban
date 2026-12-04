@@ -639,7 +639,7 @@ export const comprobanteAspersionService = {
     const permitidas = getFincaIdsPermitidas(user);
     const filtroFinca = permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0';
     const filas = await sequelize.query(
-      `SELECT y.comprobanteId, c.uuid, c.numero, c.estado, f.uuid AS fincaUuid, f.nombre AS finca, DATE_FORMAT(y.fecha, '%Y-%m-%d') AS fecha,
+      `SELECT y.comprobanteId, c.uuid, c.numero, c.estado, c.medio, f.uuid AS fincaUuid, f.nombre AS finca, DATE_FORMAT(y.fecha, '%Y-%m-%d') AS fecha,
               y.hectareas, y.aspersiones, y.mezclaIds, s.codigo AS semana, s.numero_semana AS numeroSemana, s.anio, DATE_FORMAT(s.fecha_inicio, '%Y-%m-%d') AS semanaInicio
          FROM (
           SELECT x.comprobanteId, x.fincaId, MAX(x.fecha) AS fecha, SUM(x.ha) AS hectareas,
@@ -707,6 +707,7 @@ export const comprobanteAspersionService = {
         uuid: r.uuid,
         numero: r.numero,
         estado: r.estado,
+        medio: r.medio,
         indice,
         semana: r.semana,
         numeroSemana: r.numeroSemana,
