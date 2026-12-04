@@ -4,7 +4,7 @@ import { ROLES } from '../../constants/roles.constants.js';
 import { objetivoEvaluacionRepository } from '../../repositories/agricola/objetivoEvaluacion.repository.js';
 import { evaluacionRepository } from '../../repositories/agricola/evaluacion.repository.js';
 import { semanaRepository } from '../../repositories/agricola/semana.repository.js';
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
 import { ApiError } from '../../utils/ApiError.js';
 import { getPagination, buildPaginationMeta } from '../../utils/pagination.js';
 import { assertFincaPermitida, getFincaIdsPermitidas, expandirFincaIds } from '../../utils/fincaScope.js';
@@ -97,6 +97,28 @@ const construirProgreso = (evaluaciones, objetivo) => {
     n += 1;
   }
   return { realizadas: n, faltan: Math.max(0, objetivo.cantidad - n), detalleEdades: null };
+};
+
+// Objetivos por estación: la cantidad de un objetivo de FINCA es por estación de evaluación (1 por cada 50 ha de fumigación, redondeado
+// hacia arriba; mínimo 1), y la meta semanal de la finca es cantidad × estaciones. Rige desde la semana que termina el 2026-12-04 en
+// adelante; las semanas anteriores se miden con la cantidad tal cual (meta por finca). Los objetivos de LOTE no se multiplican.
+export const POR_ESTACION_DESDE = '2026-12-04';
+export const HA_POR_ESTACION = 50;
+export async function estacionesPorFinca() {
+  const filas = await sequelize.query(
+    'SELECT finca_id AS fincaId, SUM(area_fumigacion) AS ha FROM lotes WHERE deleted_at IS NULL AND estado = 1 GROUP BY finca_id',
+    { type: QueryTypes.SELECT },
+  );
+  return new Map(filas.map((f) => [Number(f.fincaId), { ha: Math.round((Number(f.ha) || 0) * 100) / 100, estaciones: Number(f.ha) > 0 ? Math.ceil(Number(f.ha) / HA_POR_ESTACION) : 0 }]));
+}
+const fechaTexto = (f) => (f instanceof Date ? f.toISOString().slice(0, 10) : String(f || '').slice(0, 10));
+export const semanaPorEstacion = (fechaFin) => fechaTexto(fechaFin) >= POR_ESTACION_DESDE;
+// Copia del objetivo con la meta de la semana (cantidad × estaciones si es de finca y la semana ya es por estación).
+const conMetaSemana = (o, porEstacion, estaciones) => {
+  if (!porEstacion || !o.fincaId) return o;
+  const mult = Math.max(1, estaciones.get(o.fincaId)?.estaciones || 0);
+  if (mult === 1) return o;
+  return { ...o.get({ plain: true }), tipoEvaluacion: o.tipoEvaluacion, finca: o.finca, lote: o.lote, cantidad: o.cantidad * mult, cantidadPorEstacion: o.cantidad, estaciones: mult };
 };
 
 const mismoRango = (a, b) => (a.edadMinima ?? null) === (b.edadMinima ?? null) && (a.edadMaxima ?? null) === (b.edadMaxima ?? null);
@@ -235,7 +257,7 @@ export const objetivoEvaluacionService = {
       objetivoEvaluacionRepository.findActivos({ fincaIds }),
     ]);
     const lotes = fincas.length
-      ? await Lote.findAll({ where: { fincaId: { [Op.in]: fincas.map((f) => f.id) } }, attributes: ['id', 'uuid', 'codigo', 'nombre', 'fincaId', 'area', 'estado'], order: [['nombre', 'ASC']] })
+      ? await Lote.findAll({ where: { fincaId: { [Op.in]: fincas.map((f) => f.id) } }, attributes: ['id', 'uuid', 'codigo', 'nombre', 'fincaId', 'area', 'areaFumigacion', 'estado'], order: [['nombre', 'ASC']] })
       : [];
     const celda = (lista) => {
       const celdas = {};
@@ -255,8 +277,10 @@ export const objetivoEvaluacionService = {
         nombre: f.nombre,
         // Área de la finca (suma de sus lotes activos) y estaciones de evaluación sugeridas: 1 por cada 50 ha (redondeado hacia arriba).
         ...(() => {
-          const area = lotes.filter((l) => l.fincaId === f.id && l.estado !== false).reduce((a, l) => a + (Number(l.area) || 0), 0);
-          return { area: Math.round(area * 100) / 100, estaciones: area > 0 ? Math.ceil(area / 50) : 0 };
+          const propios = lotes.filter((l) => l.fincaId === f.id && l.estado !== false);
+          const area = propios.reduce((a, l) => a + (Number(l.area) || 0), 0);
+          const fumigacion = propios.reduce((a, l) => a + (Number(l.areaFumigacion) || 0), 0);
+          return { area: Math.round(area * 100) / 100, areaFumigacion: Math.round(fumigacion * 100) / 100, estaciones: fumigacion > 0 ? Math.ceil(fumigacion / HA_POR_ESTACION) : 0 };
         })(),
         celdas: celda(objetivos.filter((o) => o.fincaId === f.id)),
         lotes: lotes
@@ -310,9 +334,12 @@ export const objetivoEvaluacionService = {
   // Se mide contra los objetivos vigentes al cierre de esa semana (histórico), no contra los de hoy.
   async cumplimientoSemana(semana) {
     const sem = semana.fechaFin ? semana : await Semana.findByPk(semana.id, { attributes: ['id', 'fechaFin'] });
-    const objetivos = sem?.fechaFin
+    const porEstacion = sem?.fechaFin ? semanaPorEstacion(sem.fechaFin) : true;
+    const estaciones = porEstacion ? await estacionesPorFinca() : new Map();
+    const objetivosBase = sem?.fechaFin
       ? await objetivoEvaluacionRepository.findVigentesEnConDetalle(`${sem.fechaFin instanceof Date ? sem.fechaFin.toISOString().slice(0, 10) : String(sem.fechaFin).slice(0, 10)} 23:59:59`)
       : await objetivoEvaluacionRepository.findActivosConDetalle();
+    const objetivos = objetivosBase.map((o) => conMetaSemana(o, porEstacion, estaciones));
     const porFinca = new Map();
     for (const o of objetivos) {
       const finca = o.fincaId ? o.finca : o.lote?.finca;
@@ -433,6 +460,11 @@ export const objetivoEvaluacionService = {
       };
     }
 
+    // Objetivos por estación: la meta de la finca es cantidad × estaciones (desde POR_ESTACION_DESDE).
+    const porEstacion = semanaPorEstacion(semana.fechaFin);
+    const estaciones = porEstacion ? await estacionesPorFinca() : new Map();
+    for (let i = 0; i < objetivos.length; i++) objetivos[i] = conMetaSemana(objetivos[i], porEstacion, estaciones);
+
     const necesitaFinca = objetivos.some((o) => o.fincaId);
     const necesitaLote = objetivos.some((o) => o.loteId);
 
@@ -451,6 +483,8 @@ export const objetivoEvaluacionService = {
         alcance: o.fincaId ? 'finca' : 'lote',
         nombreAmbito: o.fincaId ? o.finca?.nombre : o.lote?.nombre,
         cantidad: o.cantidad,
+        cantidadPorEstacion: o.cantidadPorEstacion ?? null,
+        estaciones: o.estaciones ?? null,
         edadMinima: o.edadMinima,
         edadMaxima: o.edadMaxima,
         realizadas,
