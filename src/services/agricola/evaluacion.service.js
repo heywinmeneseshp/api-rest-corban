@@ -167,7 +167,7 @@ export const evaluacionService = {
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND a.finca_id IN (:permitidas)' : 'AND 1 = 0';
     const filas = await sequelize.query(
-      `SELECT s.codigo, s.numero_semana AS numeroSemana, DATE_FORMAT(DATE_ADD(s.fecha_inicio, INTERVAL 3 DAY), "%Y-%m") AS mes, f.nombre AS finca, SUM(x.ha) AS ha
+      `SELECT s.codigo, s.numero_semana AS numeroSemana, IF(YEAR(s.fecha_inicio) = 2027 AND MONTH(s.fecha_inicio) = 6, '2027-06', DATE_FORMAT(DATE_ADD(s.fecha_inicio, INTERVAL 3 DAY), '%Y-%m')) AS mes, f.nombre AS finca, SUM(x.ha) AS ha
          FROM (
            SELECT ap.fecha, p.hectareas AS ha, c.aspersion_programacion_id AS aspId
              FROM comprobante_aspersion_partes p JOIN comprobantes_aspersion c ON c.id = p.comprobante_id

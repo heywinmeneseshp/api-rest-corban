@@ -636,7 +636,7 @@ export const comprobanteAspersionService = {
     const filtroFinca = permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0';
     const filas = await sequelize.query(
       `SELECT y.comprobanteId, c.uuid, c.numero, c.estado, f.uuid AS fincaUuid, f.nombre AS finca, DATE_FORMAT(y.fecha, '%Y-%m-%d') AS fecha,
-              y.hectareas, y.aspersiones, y.mezclaIds, s.codigo AS semana, s.numero_semana AS numeroSemana, s.anio
+              y.hectareas, y.aspersiones, y.mezclaIds, s.codigo AS semana, s.numero_semana AS numeroSemana, s.anio, DATE_FORMAT(s.fecha_inicio, '%Y-%m-%d') AS semanaInicio
          FROM (
           SELECT x.comprobanteId, x.fincaId, MAX(x.fecha) AS fecha, SUM(x.ha) AS hectareas,
                  GROUP_CONCAT(DISTINCT x.aspNumero ORDER BY x.fecha SEPARATOR ', ') AS aspersiones,
@@ -680,6 +680,13 @@ export const comprobanteAspersionService = {
     }
     const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
     const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+    // Mes según el calendario de semanas: el de su jueves; en 2027 la semana que empieza en junio (la 26) va en junio.
+    const mesDelCalendario = (inicio, mesFecha) => {
+      if (!inicio) return mesFecha - 1;
+      const lunes = new Date(`${inicio}T12:00:00Z`);
+      if (lunes.getUTCFullYear() === 2027 && lunes.getUTCMonth() === 5) return 5;
+      return new Date(lunes.getTime() + 3 * 86400000).getUTCMonth();
+    };
     const anteriorPorFinca = new Map();
     const indicePorFinca = new Map();
     const todos = filas.map((r) => {
@@ -700,7 +707,7 @@ export const comprobanteAspersionService = {
         semana: r.semana,
         numeroSemana: r.numeroSemana,
         anio: r.anio ?? a,
-        mes: MESES[m - 1],
+        mes: MESES[mesDelCalendario(r.semanaInicio, m)],
         fecha: r.fecha,
         dia: DIAS[dia.getUTCDay()],
         fincaUuid: r.fincaUuid,
