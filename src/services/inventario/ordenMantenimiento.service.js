@@ -450,31 +450,49 @@ export const ordenMantenimientoService = {
       const hoyIso = payload.fechaEjecucion || new Date().toISOString().slice(0, 10);
       // Lectura del tablero al ejecutar un plan por km / horas: queda en la orden y en el historial del equipo, y el ciclo
       // del plan vuelve a empezar desde ella.
-      if (payload.lectura !== undefined && payload.lectura !== null && payload.lectura !== '' && orden.planId) {
+      // Lecturas del tablero al terminar el mantenimiento (kilometraje y horómetro): quedan en la orden y en el historial del
+      // equipo, y el ciclo de los planes por km / horas vuelve a empezar desde ellas. `lectura` (antiguo) es la del campo del plan.
+      const vacio = (v) => v === undefined || v === null || v === '';
+      const lecturas = {};
+      if (!vacio(payload.lecturaKm)) lecturas.kilometraje = payload.lecturaKm;
+      if (!vacio(payload.lecturaHoras)) lecturas.horometro = payload.lecturaHoras;
+      if (!vacio(payload.lectura) && orden.planId) {
         const planL = await PlanMantenimiento.findByPk(orden.planId, { transaction: t });
         const campo = planL ? campoDeUnidad(planL.periodicidadUnidad) : null;
-        if (campo) {
-          const valor = Number(payload.lectura);
+        if (campo && lecturas[campo] === undefined) lecturas[campo] = payload.lectura;
+      }
+      if (Object.keys(lecturas).length) {
+        const eq = await Equipo.findByPk(orden.equipoId, { transaction: t });
+        const cambios = {};
+        for (const [campo, crudo] of Object.entries(lecturas)) {
+          const valor = Number(crudo);
           if (!Number.isFinite(valor) || valor < 0) throw ApiError.badRequest('La lectura debe ser un número mayor o igual a 0');
-          const eq = await Equipo.findByPk(orden.equipoId, { transaction: t });
           const actual = eq?.[campo] !== null && eq?.[campo] !== undefined ? Number(eq[campo]) : null;
           if (actual !== null && valor < actual) {
-            throw ApiError.badRequest(`La lectura (${valor}) es menor que la última registrada del equipo (${actual}). Revisa el tablero.`);
+            const nombre = campo === 'kilometraje' ? 'El kilometraje' : 'El horómetro';
+            throw ApiError.badRequest(`${nombre} (${valor}) es menor que el último registrado del equipo (${actual}). Revisa el tablero.`);
           }
-          await LecturaEquipo.create(
-            {
-              equipoId: orden.equipoId,
-              fechaHora: new Date(`${hoyIso}T12:00:00-05:00`),
-              [campo]: valor,
-              usuarioId: actorId,
-              origen: 'WEB',
-              nota: `Mantenimiento ${orden.numero}`,
-            },
-            { transaction: t },
-          );
-          await eq.update({ [campo]: valor }, { transaction: t });
-          await orden.update(campo === 'kilometraje' ? { lecturaKm: valor } : { lecturaHoras: valor }, { transaction: t });
+          cambios[campo] = valor;
         }
+        await LecturaEquipo.create(
+          {
+            equipoId: orden.equipoId,
+            fechaHora: new Date(`${hoyIso}T12:00:00-05:00`),
+            ...cambios,
+            usuarioId: actorId,
+            origen: 'WEB',
+            nota: `Mantenimiento ${orden.numero}`,
+          },
+          { transaction: t },
+        );
+        await eq.update(cambios, { transaction: t });
+        await orden.update(
+          {
+            ...(cambios.kilometraje !== undefined ? { lecturaKm: cambios.kilometraje } : {}),
+            ...(cambios.horometro !== undefined ? { lecturaHoras: cambios.horometro } : {}),
+          },
+          { transaction: t },
+        );
       }
       if (orden.programacionId) {
         await ProgramacionMantenimiento.update(

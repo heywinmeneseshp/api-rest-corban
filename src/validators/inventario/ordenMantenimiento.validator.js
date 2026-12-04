@@ -104,6 +104,8 @@ export const cerrarOrdenSchema = Joi.object({
     // Al ejecutar: fecha en que se hizo y lectura del tablero (km u horas, según el plan).
     fechaEjecucion: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow(null, ''),
     lectura: Joi.number().min(0).allow(null, ''),
+    lecturaKm: Joi.number().min(0).allow(null, ''),
+    lecturaHoras: Joi.number().min(0).allow(null, ''),
   }),
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
