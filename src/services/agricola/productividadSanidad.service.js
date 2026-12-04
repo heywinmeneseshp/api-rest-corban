@@ -141,16 +141,18 @@ export const productividadSanidadService = {
           ${conFinca('a.finca_id')}`,
       base,
     );
-    // Días de la ejecución a la subida del KML (dron y avión; terrestre no lleva KML): del ejecutado_en del comprobante al primer KML.
+    // Días de la programación a la subida del KML (dron y avión; terrestre no lleva KML): de la fecha programada de la última
+    // aspersión del comprobante (inicio del día, hora de Bogotá) al primer KML.
     const kmlFilas = comprobantes.length
       ? await q(
           `SELECT c.id, c.ejecutado_en AS ejecutadoEn, COALESCE((SELECT MIN(k.subido_en) FROM comprobante_aspersion_kmls k WHERE k.comprobante_id = c.id), c.kml_subido_en) AS kmlEn
              FROM comprobantes_aspersion c
-            WHERE c.id IN (:ids) AND c.medio IN ('DRON', 'AVION') AND c.ejecutado_en IS NOT NULL`,
+            WHERE c.id IN (:ids) AND c.medio IN ('DRON', 'AVION')`,
           { ids: comprobantes.map((c) => c.id) },
         )
       : [];
-    const diasKml = kmlFilas.filter((k) => k.kmlEn).map((k) => Math.max(0, (new Date(k.kmlEn) - new Date(k.ejecutadoEn)) / 86400000));
+    const programada = new Map(comprobantes.map((c) => [c.id, c.ultimaProgramada]));
+    const diasKml = kmlFilas.filter((k) => k.kmlEn && programada.get(k.id)).map((k) => Math.max(0, (new Date(k.kmlEn) - new Date(`${programada.get(k.id)}T00:00:00-05:00`)) / 86400000));
     const MEDIOS = { AVION: 'Avión', DRON: 'Dron', TERRESTRE: 'Terrestre' };
     const porMedio = new Map();
     const porPiloto = new Map();
