@@ -320,8 +320,11 @@ export const productividadSanidadService = {
       const horas = horasDe(c);
       return { ha: haP, horas: horas && ha ? horas * (haP / ha) : 0 };
     };
+    // Semana vigente (la de hoy): la "última semana" de los indicadores es la anterior a esta.
+    const vigente = (await sequelize.query('SELECT codigo FROM semanas WHERE deleted_at IS NULL AND CURDATE() BETWEEN fecha_inicio AND fecha_fin LIMIT 1', { type: QueryTypes.SELECT }))[0]?.codigo || null;
     const historico = {
       semanas: semanas.map((s) => s.codigo),
+      semanaVigente: vigente,
       gestion: {
         diasEjecucion: semanas.map((s) => {
           const x = ejecSemana.find((y) => y.semanaId === s.id);

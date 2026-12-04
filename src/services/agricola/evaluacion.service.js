@@ -164,7 +164,7 @@ export const evaluacionService = {
       ? `EXISTS (SELECT 1 FROM semanas s WHERE s.deleted_at IS NULL AND s.anio = :anio ${hasta ? 'AND s.numero_semana <= :hasta' : ''} AND DATE(y.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin)`
       : `DATE(y.fecha) > DATE_SUB(${fin}, INTERVAL 52 WEEK) AND DATE(y.fecha) <= ${fin}`;
     const filas = await sequelize.query(
-      `SELECT f.uuid, f.nombre, COUNT(*) AS ciclos, MAX(y.fecha) AS ultimo
+      `SELECT f.uuid, f.nombre, COUNT(*) AS ciclos, MAX(y.fecha) AS ultimo, MIN(y.fecha) AS primero
          FROM (
           SELECT x.comprobanteId, x.finca_id, MAX(x.fecha) AS fecha
           FROM (
@@ -196,7 +196,7 @@ export const evaluacionService = {
     );
     const conCiclos = new Set(filas.map((r) => r.uuid));
     return [
-      ...filas.map((r) => ({ uuid: r.uuid, finca: r.nombre, ciclos: Number(r.ciclos), ultimo: r.ultimo })),
+      ...filas.map((r) => ({ uuid: r.uuid, finca: r.nombre, ciclos: Number(r.ciclos), ultimo: r.ultimo, primero: r.primero })),
       ...todas
         .filter((f) => !conCiclos.has(f.uuid))
         .sort((x, y) => x.nombre.localeCompare(y.nombre, 'es'))

@@ -45,3 +45,9 @@ export const listarRecorridosSchema = Joi.object({
 });
 
 export const getPuntosRecorridoSchema = Joi.object({ body: vacio, params: Joi.object({ uuid: uuid.required() }), query: vacio });
+
+export const zonaRecorridoSchema = Joi.object({
+  body: vacio,
+  params: vacio,
+  query: Joi.object({ fincaUuid: uuid.required() }),
+});
