@@ -2,6 +2,7 @@ import Joi from 'joi';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { proformaPslService } from '../../services/agricola/proformaPsl.service.js';
+import { comprobanteAspersionService } from '../../services/agricola/comprobanteAspersion.service.js';
 import { Router } from 'express';
 import { comprobanteAspersionController } from '../../controllers/agricola/comprobanteAspersion.controller.js';
 import { auth } from '../../middlewares/auth.middleware.js';
@@ -55,6 +56,9 @@ const proformaConfigSchema = Joi.object({
  *     responses:
  *       200: { description: OK }
  */
+router.get('/ciclos', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Histórico de ciclos', data: await comprobanteAspersionService.ciclos(req.query, req.user) });
+}));
 router.get('/proformas/config', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Configuración de proformas', data: await proformaPslService.getConfig() });
 }));

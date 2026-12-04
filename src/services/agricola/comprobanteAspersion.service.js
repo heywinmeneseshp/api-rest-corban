@@ -1,7 +1,7 @@
 import { asegurarFirmaUsuario } from '../../utils/firmaDataUrl.js';
 import { sequelize } from '../../database/connection.js';
 import { comprobanteAspersionRepository } from '../../repositories/agricola/comprobanteAspersion.repository.js';
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
 import {
   Equipo,
   EquipoTipo,
@@ -29,6 +29,7 @@ import { generarCorrelativo } from '../../utils/correlativo.js';
 import { resolverFactorConversion } from '../../utils/unidadConversion.js';
 import { ordenarComponentesReceta } from '../../utils/ordenReceta.js';
 import { getAlmacenIdsPermitidas } from '../../utils/almacenScope.js';
+import { getFincaIdsPermitidas } from '../../utils/fincaScope.js';
 
 const PREFIJO = 'CMP';
 
@@ -627,6 +628,96 @@ export const comprobanteAspersionService = {
 
   // Hectáreas asperjadas por colaborador: cada participante (piloto o asistente) suma las hectáreas aplicadas del comprobante.
   // Sin anulados. Por día de ejecución (hora de Bogotá).
+  // Histórico de ciclos: cada comprobante (no anulado) es un ciclo por finca, con la fecha programada de su ÚLTIMA aspersión.
+  // Insumos principal y secundarios de la receta activa de las mezclas de sus aspersiones. Intervalo = días desde el ciclo
+  // anterior de la misma finca. Filtros: anio (semanas de ese año), fincaUuid.
+  async ciclos(query, user) {
+    const permitidas = getFincaIdsPermitidas(user);
+    const filtroFinca = permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0';
+    const filas = await sequelize.query(
+      `SELECT y.comprobanteId, c.uuid, c.numero, c.estado, f.uuid AS fincaUuid, f.nombre AS finca, DATE_FORMAT(y.fecha, '%Y-%m-%d') AS fecha,
+              y.hectareas, y.aspersiones, y.mezclaIds, s.codigo AS semana, s.numero_semana AS numeroSemana, s.anio
+         FROM (
+          SELECT x.comprobanteId, x.fincaId, MAX(x.fecha) AS fecha, SUM(x.ha) AS hectareas,
+                 GROUP_CONCAT(DISTINCT x.aspNumero ORDER BY x.fecha SEPARATOR ', ') AS aspersiones,
+                 GROUP_CONCAT(DISTINCT x.mezclaId) AS mezclaIds
+          FROM (
+           SELECT c.id AS comprobanteId, ap.finca_id AS fincaId, ap.fecha, p.hectareas AS ha, ap.numero AS aspNumero, ap.mezcla_id AS mezclaId
+             FROM comprobante_aspersion_partes p JOIN comprobantes_aspersion c ON c.id = p.comprobante_id
+             JOIN aspersion_programaciones ap ON ap.id = COALESCE(p.aspersion_programacion_id, c.aspersion_programacion_id)
+            WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
+           UNION ALL
+           SELECT c.id, a2.finca_id, a2.fecha, COALESCE(c.hectareas_aplicadas, c.hectareas_programadas), a2.numero, a2.mezcla_id
+             FROM comprobantes_aspersion c JOIN aspersion_programaciones a2 ON a2.id = c.aspersion_programacion_id
+            WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
+              AND NOT EXISTS (SELECT 1 FROM comprobante_aspersion_partes p2 WHERE p2.comprobante_id = c.id)
+          ) x
+          GROUP BY x.comprobanteId, x.fincaId
+         ) y
+         JOIN comprobantes_aspersion c ON c.id = y.comprobanteId
+         JOIN fincas f ON f.id = y.fincaId
+         LEFT JOIN semanas s ON s.deleted_at IS NULL AND DATE(y.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin
+        WHERE 1 = 1 ${filtroFinca}
+        ORDER BY f.nombre, y.fecha, c.id`,
+      { replacements: { permitidas }, type: QueryTypes.SELECT },
+    );
+    // Insumos principal / secundarios de la receta activa de cada mezcla.
+    const mezclaIds = [...new Set(filas.flatMap((r) => String(r.mezclaIds || '').split(',').filter(Boolean).map(Number)))];
+    const insumos = new Map();
+    if (mezclaIds.length) {
+      const comps = await sequelize.query(
+        `SELECT v.mezcla_id AS mezclaId, a.nombre, mc.es_principal AS principal
+           FROM mezcla_versiones v JOIN mezcla_componentes mc ON mc.mezcla_version_id = v.id JOIN articulos a ON a.id = mc.articulo_id
+          WHERE v.activa = 1 AND v.mezcla_id IN (:mezclaIds) AND (mc.es_principal = 1 OR mc.es_secundario = 1)
+          ORDER BY mc.es_principal DESC, a.nombre`,
+        { replacements: { mezclaIds }, type: QueryTypes.SELECT },
+      );
+      for (const c of comps) {
+        const m = insumos.get(c.mezclaId) || { principal: [], secundarios: [] };
+        (c.principal ? m.principal : m.secundarios).push(c.nombre);
+        insumos.set(c.mezclaId, m);
+      }
+    }
+    const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+    const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+    const anteriorPorFinca = new Map();
+    const indicePorFinca = new Map();
+    const todos = filas.map((r) => {
+      const [a, m, d] = r.fecha.split('-').map(Number);
+      const dia = new Date(Date.UTC(a, m - 1, d));
+      const previo = anteriorPorFinca.get(r.fincaUuid);
+      anteriorPorFinca.set(r.fincaUuid, dia);
+      const indice = (indicePorFinca.get(r.fincaUuid) || 0) + 1;
+      indicePorFinca.set(r.fincaUuid, indice);
+      const ids = String(r.mezclaIds || '').split(',').filter(Boolean).map(Number);
+      const principal = [...new Set(ids.flatMap((id) => insumos.get(id)?.principal || []))];
+      const secundarios = [...new Set(ids.flatMap((id) => insumos.get(id)?.secundarios || []))].filter((n) => !principal.includes(n));
+      return {
+        uuid: r.uuid,
+        numero: r.numero,
+        estado: r.estado,
+        indice,
+        semana: r.semana,
+        numeroSemana: r.numeroSemana,
+        anio: r.anio ?? a,
+        mes: MESES[m - 1],
+        fecha: r.fecha,
+        dia: DIAS[dia.getUTCDay()],
+        fincaUuid: r.fincaUuid,
+        finca: r.finca,
+        aspersiones: r.aspersiones,
+        insumoPrincipal: principal.join(', '),
+        insumosSecundarios: secundarios.join(', '),
+        hectareas: Math.round(Number(r.hectareas || 0) * 100) / 100,
+        intervalo: previo ? Math.round((dia - previo) / 86400000) : null,
+      };
+    });
+    const anio = Number(query.anio) || null;
+    return todos
+      .filter((r) => (!anio || r.anio === anio) && (!query.fincaUuid || r.fincaUuid === query.fincaUuid))
+      .sort((x, y) => y.fecha.localeCompare(x.fecha) || x.finca.localeCompare(y.finca));
+  },
+
   async reporteHectareas(query, user) {
     // Joi ya convierte desde/hasta a Date: se toma solo el día (YYYY-MM-DD) antes de armar el rango en hora de Bogotá.
     const soloDia = (v) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
