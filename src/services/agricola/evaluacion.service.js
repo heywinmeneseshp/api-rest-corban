@@ -3,6 +3,7 @@ import { sequelize } from '../../database/connection.js';
 import { Planta, User, TipoEvaluacion, Semana, Finca, Lote } from '../../database/associations.js';
 import { evaluacionRepository } from '../../repositories/agricola/evaluacion.repository.js';
 import { objetivoEvaluacionRepository } from '../../repositories/agricola/objetivoEvaluacion.repository.js';
+import { objetivoEvaluacionService } from './objetivoEvaluacion.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getPagination, buildPaginationMeta } from '../../utils/pagination.js';
 import { getFincaIdsPermitidas, assertFincaPermitida, expandirFincaIds } from '../../utils/fincaScope.js';
@@ -789,6 +790,16 @@ export const evaluacionService = {
       if (f?.uuid) fincasConObjetivos.set(f.uuid, f.id);
     }
     const idsConObjetivos = new Set(fincasConObjetivos.values());
+    // Lo que le falta a cada finca para cumplir sus objetivos de la semana, por tipo de evaluación: { fincaUuid: { tipo: faltan } }.
+    const faltantesPorFinca = {};
+    if (semana?.id) {
+      const { todas } = await objetivoEvaluacionService.cumplimientoSemana({ id: semana.id, codigo: semana.codigo });
+      for (const f of todas) {
+        const porTipo = {};
+        for (const x of f.faltantes) if (x.tipo) porTipo[x.tipo] = (porTipo[x.tipo] || 0) + x.faltan;
+        faltantesPorFinca[f.fincaUuid] = porTipo;
+      }
+    }
 
     const todasEvaluaciones = await evaluacionRepository.findAllPorSemana({
       fincaIds,
@@ -955,6 +966,7 @@ export const evaluacionService = {
         : null,
       totalEvaluaciones: filtradas.length,
       fincasConObjetivos: [...fincasConObjetivos.keys()],
+      faltantesPorFinca,
       evaluadores,
       porFinca,
       precipitacion,
