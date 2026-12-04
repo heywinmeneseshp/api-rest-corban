@@ -235,7 +235,7 @@ export const objetivoEvaluacionService = {
       objetivoEvaluacionRepository.findActivos({ fincaIds }),
     ]);
     const lotes = fincas.length
-      ? await Lote.findAll({ where: { fincaId: { [Op.in]: fincas.map((f) => f.id) } }, attributes: ['id', 'uuid', 'codigo', 'nombre', 'fincaId'], order: [['nombre', 'ASC']] })
+      ? await Lote.findAll({ where: { fincaId: { [Op.in]: fincas.map((f) => f.id) } }, attributes: ['id', 'uuid', 'codigo', 'nombre', 'fincaId', 'area', 'estado'], order: [['nombre', 'ASC']] })
       : [];
     const celda = (lista) => {
       const celdas = {};
@@ -253,6 +253,11 @@ export const objetivoEvaluacionService = {
         uuid: f.uuid,
         codigo: f.codigo,
         nombre: f.nombre,
+        // Área de la finca (suma de sus lotes activos) y estaciones de evaluación sugeridas: 1 por cada 50 ha (redondeado hacia arriba).
+        ...(() => {
+          const area = lotes.filter((l) => l.fincaId === f.id && l.estado !== false).reduce((a, l) => a + (Number(l.area) || 0), 0);
+          return { area: Math.round(area * 100) / 100, estaciones: area > 0 ? Math.ceil(area / 50) : 0 };
+        })(),
         celdas: celda(objetivos.filter((o) => o.fincaId === f.id)),
         lotes: lotes
           .filter((l) => l.fincaId === f.id)
