@@ -67,6 +67,14 @@ const findLoteByUuidOrFail = async (uuid) => {
   return lote;
 };
 
+// Filtros comunes de las gráficas de Indicadores: finca, evaluador y hasta qué semana del año.
+async function filtrosIndicadores(query) {
+  const fincaId = query.fincaUuid ? (await sequelize.query('SELECT id FROM fincas WHERE uuid = :u', { replacements: { u: query.fincaUuid }, type: QueryTypes.SELECT }))[0]?.id ?? -1 : null;
+  const usuarioId = query.usuarioUuid ? (await sequelize.query('SELECT id FROM users WHERE uuid = :u', { replacements: { u: query.usuarioUuid }, type: QueryTypes.SELECT }))[0]?.id ?? -1 : null;
+  const hasta = Number(query.hastaSemana) || null;
+  return { fincaId, usuarioId, hasta };
+}
+
 export const evaluacionService = {
   // Fincas evaluadas por semana (Indicadores): cuántas fincas distintas tuvieron al menos una evaluación en cada semana del año
   // (por tipo de evaluación también), respetando las fincas que puede ver el usuario.
@@ -132,10 +140,14 @@ export const evaluacionService = {
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0';
     // Con anio: las semanas de ese año (calendario de semanas); sin anio: las últimas 52 semanas hasta hoy.
+    // Con hastaSemana (y anio): las 52 semanas que terminan en esa semana, o las de ese año hasta esa semana.
     const anio = Number(query.anio) || null;
-    const rango = anio
-      ? 'EXISTS (SELECT 1 FROM semanas s WHERE s.deleted_at IS NULL AND s.anio = :anio AND DATE(y.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin)'
-      : 'DATE(y.fecha) > DATE_SUB(CURDATE(), INTERVAL 52 WEEK) AND DATE(y.fecha) <= CURDATE()';
+    const { fincaId, hasta } = await filtrosIndicadores(query);
+    const finSemana = hasta && anio ? (await sequelize.query('SELECT fecha_fin AS fin FROM semanas WHERE deleted_at IS NULL AND anio = :anio AND numero_semana = :hasta LIMIT 1', { replacements: { anio, hasta }, type: QueryTypes.SELECT }))[0]?.fin : null;
+    const fin = finSemana ? ':finSemana' : 'CURDATE()';
+    const rango = anio && !query.ultimas52
+      ? `EXISTS (SELECT 1 FROM semanas s WHERE s.deleted_at IS NULL AND s.anio = :anio ${hasta ? 'AND s.numero_semana <= :hasta' : ''} AND DATE(y.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin)`
+      : `DATE(y.fecha) > DATE_SUB(${fin}, INTERVAL 52 WEEK) AND DATE(y.fecha) <= ${fin}`;
     const filas = await sequelize.query(
       `SELECT f.uuid, f.nombre, COUNT(*) AS ciclos, MAX(y.fecha) AS ultimo
          FROM (
@@ -154,16 +166,17 @@ export const evaluacionService = {
           GROUP BY x.comprobanteId, x.finca_id
          ) y
          JOIN fincas f ON f.id = y.finca_id
-        WHERE ${rango} ${filtro}
+        WHERE ${rango} ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''}
         GROUP BY f.id
         ORDER BY ciclos DESC, f.nombre`,
-      { replacements: { permitidas, anio }, type: QueryTypes.SELECT },
+      { replacements: { permitidas, anio, hasta, fincaId, finSemana }, type: QueryTypes.SELECT },
     );
     return filas.map((r) => ({ uuid: r.uuid, finca: r.nombre, ciclos: Number(r.ciclos), ultimo: r.ultimo }));
   },
 
   async areasAsperjadasPorSemana(query, user) {
     const anio = Number(query.anio) || new Date().getFullYear();
+    const { fincaId, hasta } = await filtrosIndicadores(query);
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND a.finca_id IN (:permitidas)' : 'AND 1 = 0';
     const filas = await sequelize.query(
@@ -182,10 +195,10 @@ export const evaluacionService = {
          JOIN aspersion_programaciones a ON a.id = x.aspId
          JOIN fincas f ON f.id = a.finca_id
          JOIN semanas s ON s.deleted_at IS NULL AND DATE(x.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin
-        WHERE s.anio = :anio ${filtro}
+        WHERE s.anio = :anio ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''} ${hasta ? 'AND s.numero_semana <= :hasta' : ''}
         GROUP BY s.id, f.id
         ORDER BY s.fecha_inicio, f.nombre`,
-      { replacements: { anio, permitidas }, type: QueryTypes.SELECT },
+      { replacements: { anio, permitidas, fincaId, hasta }, type: QueryTypes.SELECT },
     );
     const porSemana = new Map();
     for (const r of filas) {
@@ -200,6 +213,7 @@ export const evaluacionService = {
 
   async fincasEvaluadasPorSemana(query, user) {
     const anio = Number(query.anio) || new Date().getFullYear();
+    const { fincaId, usuarioId, hasta } = await filtrosIndicadores(query);
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND l.finca_id IN (:permitidas)' : 'AND 1 = 0';
     const filas = await sequelize.query(
@@ -211,10 +225,10 @@ export const evaluacionService = {
          JOIN lotes l ON l.id = p.lote_id
          JOIN fincas f ON f.id = l.finca_id
          LEFT JOIN tipos_evaluacion te ON te.id = e.tipo_evaluacion_id
-        WHERE e.estado = 1 AND s.anio = :anio ${filtro}
+        WHERE e.estado = 1 AND s.anio = :anio ${filtro} ${fincaId ? 'AND l.finca_id = :fincaId' : ''} ${usuarioId ? 'AND e.usuario_id = :usuarioId' : ''} ${hasta ? 'AND s.numero_semana <= :hasta' : ''}
         GROUP BY s.id, l.finca_id, te.id
         ORDER BY s.fecha_inicio`,
-      { replacements: { anio, permitidas }, type: QueryTypes.SELECT },
+      { replacements: { anio, permitidas, fincaId, usuarioId, hasta }, type: QueryTypes.SELECT },
     );
     // Fincas con objetivos de evaluación activos (por finca o por alguno de sus lotes) que puede ver el usuario:
     // las que no aparecen en una semana quedan «sin evaluar».
@@ -224,8 +238,8 @@ export const evaluacionService = {
          LEFT JOIN lotes lo ON lo.id = o.lote_id
          JOIN fincas f ON f.id = COALESCE(o.finca_id, lo.finca_id)
         WHERE o.deleted_at IS NULL AND o.estado = 1 AND f.deleted_at IS NULL AND f.estado = 1
-          ${permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0'}`,
-      { replacements: { permitidas }, type: QueryTypes.SELECT },
+          ${permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0'} ${fincaId ? 'AND f.id = :fincaId' : ''}`,
+      { replacements: { permitidas, fincaId }, type: QueryTypes.SELECT },
     );
     const porSemana = new Map();
     for (const r of filas) {

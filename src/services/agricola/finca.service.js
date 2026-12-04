@@ -125,7 +125,7 @@ export const fincaService = {
       }))
       .sort((a, b) => b.bruta - a.bruta || a.nombre.localeCompare(b.nombre, 'es'));
     // Áreas de cada finca, para sumar sin repetir las fincas compartidas entre usuarios.
-    const areasFinca = Object.fromEntries(conAreas.map((f) => [f.uuid, { bruta: f.areaTotal, fumigacion: f.areaFumigacion, produccion: f.areaProduccion }]));
+    const areasFinca = Object.fromEntries(conAreas.map((f) => [f.uuid, { nombre: f.nombre, bruta: f.areaTotal, fumigacion: f.areaFumigacion, produccion: f.areaProduccion }]));
     return { items, areasFinca, total: { bruta: r2(total.bruta), fumigacion: r2(total.fumigacion), produccion: r2(total.produccion), fincas: conAreas.length } };
   },
 
