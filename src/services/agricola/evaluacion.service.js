@@ -73,6 +73,41 @@ export const evaluacionService = {
   // Hectáreas asperjadas por semana (Indicadores): de los comprobantes de aspersión no anulados, en la semana de la FECHA
   // PROGRAMADA de la aspersión (no la de registro de la ejecución, que a veces se hace días después). Con partes (ejecuciones
   // parciales), cada parte cuenta con la fecha programada de su aspersión.
+  // Mapa de cobertura (Indicadores): fincas propias activas con coordenadas y estaciones meteorológicas activas. La estación no
+  // guarda coordenadas: se ubica en la finca de su nombre («Estación Pantoja» → PANTOJA) o, si no, en su primera finca asignada.
+  async mapaEstaciones(query, user) {
+    const permitidas = getFincaIdsPermitidas(user);
+    const fincas = await sequelize.query(
+      `SELECT f.id, f.uuid, f.nombre, f.latitud AS lat, f.longitud AS lng
+         FROM fincas f
+        WHERE f.deleted_at IS NULL AND f.estado = 1 AND f.es_externa = 0 AND f.latitud IS NOT NULL AND f.longitud IS NOT NULL
+          ${permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0'}
+        ORDER BY f.nombre`,
+      { replacements: { permitidas }, type: QueryTypes.SELECT },
+    );
+    const estaciones = await sequelize.query(
+      `SELECT e.id, e.uuid, e.nombre, f.nombre AS finca, f.latitud AS lat, f.longitud AS lng
+         FROM estaciones_meteorologicas e
+         JOIN estacion_meteorologica_fincas ef ON ef.estacion_id = e.id
+         JOIN fincas f ON f.id = ef.finca_id AND f.deleted_at IS NULL AND f.latitud IS NOT NULL
+        WHERE e.deleted_at IS NULL AND e.estado = 1
+        ORDER BY e.id, ef.id`,
+      { type: QueryTypes.SELECT },
+    );
+    const sinTildes = (t) => String(t || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toUpperCase();
+    const porEstacion = new Map();
+    for (const r of estaciones) {
+      const actual = porEstacion.get(r.id);
+      const coincide = sinTildes(r.nombre).includes(sinTildes(r.finca));
+      if (!actual || (coincide && !actual.coincide)) porEstacion.set(r.id, { ...r, coincide });
+    }
+    const num = (v) => Number(v);
+    return {
+      fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre, lat: num(f.lat), lng: num(f.lng) })),
+      estaciones: [...porEstacion.values()].map((e) => ({ uuid: e.uuid, nombre: e.nombre, finca: e.finca, lat: num(e.lat), lng: num(e.lng) })),
+    };
+  },
+
   async areasAsperjadasPorSemana(query, user) {
     const anio = Number(query.anio) || new Date().getFullYear();
     const permitidas = getFincaIdsPermitidas(user);
