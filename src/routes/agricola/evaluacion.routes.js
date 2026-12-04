@@ -1,4 +1,5 @@
 import { ApiResponse } from '../../utils/ApiResponse.js';
+import { productividadSanidadService } from '../../services/agricola/productividadSanidad.service.js';
 import { evaluacionService } from '../../services/agricola/evaluacion.service.js';
 import { Router } from 'express';
 import { evaluacionController } from '../../controllers/agricola/evaluacion.controller.js';
@@ -79,6 +80,14 @@ router.get('/mapa-estaciones', auth, permission(...VER_EVALUACIONES), async (req
     next(err);
   }
 });
+router.get('/productividad', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
+  try {
+    ApiResponse.send(res, { message: 'Productividad de Sanidad Vegetal', data: await productividadSanidadService.resumen(req.query, req.user) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/ciclos-por-finca', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
   try {
     ApiResponse.send(res, { message: 'Ciclos de aspersión por finca (52 semanas)', data: await evaluacionService.ciclosPorFinca(req.query, req.user) });

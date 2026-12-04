@@ -68,7 +68,7 @@ const findLoteByUuidOrFail = async (uuid) => {
 };
 
 // Filtros comunes de las gráficas de Indicadores: finca, evaluador y hasta qué semana del año.
-async function filtrosIndicadores(query) {
+export async function filtrosIndicadores(query) {
   const fincaId = query.fincaUuid ? (await sequelize.query('SELECT id FROM fincas WHERE uuid = :u', { replacements: { u: query.fincaUuid }, type: QueryTypes.SELECT }))[0]?.id ?? -1 : null;
   const usuarioId = query.usuarioUuid ? (await sequelize.query('SELECT id FROM users WHERE uuid = :u', { replacements: { u: query.usuarioUuid }, type: QueryTypes.SELECT }))[0]?.id ?? -1 : null;
   const hasta = Number(query.hastaSemana) || null;
@@ -78,7 +78,7 @@ async function filtrosIndicadores(query) {
 // Semanas del periodo de una gráfica de Indicadores (también las que no tienen datos): las del año hasta la semana elegida
 // (o hasta hoy), o con `ultimas52` las 52 semanas que terminan en la semana elegida (o en la actual). `mes` por el calendario
 // de semanas: el de su jueves (en 2027 la semana que empieza en junio va en junio).
-async function semanasDelPeriodo(query, anio, hasta) {
+export async function semanasDelPeriodo(query, anio, hasta) {
   const finSemana = hasta ? (await sequelize.query('SELECT fecha_fin AS fin FROM semanas WHERE deleted_at IS NULL AND anio = :anio AND numero_semana = :hasta LIMIT 1', { replacements: { anio, hasta }, type: QueryTypes.SELECT }))[0]?.fin : null;
   const fin = finSemana ? ':finSemana' : 'CURDATE()';
   return sequelize.query(

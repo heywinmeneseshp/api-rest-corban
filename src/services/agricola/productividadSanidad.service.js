@@ -1,0 +1,273 @@
+// Indicadores de productividad del área de Sanidad Vegetal (Indicadores → Productividad). Todos usan el periodo del filtro: las semanas
+// del año hasta la semana elegida (o hasta hoy). Filtros: finca (todo) y evaluador (solo la sección de evaluaciones).
+import { QueryTypes } from 'sequelize';
+import { sequelize } from '../../database/connection.js';
+import { UnidadMedida } from '../../database/associations.js';
+import { getFincaIdsPermitidas } from '../../utils/fincaScope.js';
+import { resolverFactorConversion } from '../../utils/unidadConversion.js';
+import { semanasDelPeriodo, filtrosIndicadores } from './evaluacion.service.js';
+import { objetivoEvaluacionService } from './objetivoEvaluacion.service.js';
+
+const r1 = (n) => (n === null || n === undefined || Number.isNaN(Number(n)) ? null : Math.round(Number(n) * 10) / 10);
+const r2 = (n) => (n === null || n === undefined || Number.isNaN(Number(n)) ? null : Math.round(Number(n) * 100) / 100);
+const q = (sql, replacements = {}) => sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
+
+// Horas entre «HH:MM» de inicio y fin; si el fin es menor, cruzó la medianoche.
+function horasEntre(inicio, fin) {
+  const m = (h) => {
+    const x = /^(\d{1,2}):(\d{2})/.exec(String(h || ''));
+    return x ? Number(x[1]) * 60 + Number(x[2]) : null;
+  };
+  const a = m(inicio);
+  const b = m(fin);
+  if (a === null || b === null) return null;
+  const min = b >= a ? b - a : b + 1440 - a;
+  return min > 0 ? min / 60 : null;
+}
+
+const nombrePropio = (n) =>
+  String(n || '')
+    .trim()
+    .toLocaleLowerCase('es-CO')
+    .replace(/(^|\s)(\p{L})/gu, (_, esp, l) => esp + l.toLocaleUpperCase('es-CO'));
+
+export const productividadSanidadService = {
+  async resumen(query, user) {
+    const anio = Number(query.anio) || new Date().getFullYear();
+    const { fincaId, usuarioId, hasta } = await filtrosIndicadores(query);
+    const semanas = await semanasDelPeriodo({}, anio, hasta);
+    if (!semanas.length) return null;
+    const semanaIds = semanas.map((s) => s.id);
+    const permitidas = getFincaIdsPermitidas(user);
+    const conFinca = (col) => `${permitidas === null ? '' : permitidas.length ? `AND ${col} IN (:permitidas)` : 'AND 1 = 0'} ${fincaId ? `AND ${col} = :fincaId` : ''}`;
+    const base = { semanaIds, permitidas, fincaId, usuarioId };
+
+    // ── 1. Evaluaciones por evaluador y oportunidad ──
+    const evaluadores = await q(
+      `SELECT u.uuid, CONCAT(u.nombre, ' ', COALESCE(u.apellido, '')) AS nombre, COUNT(*) AS evaluaciones, COUNT(DISTINCT e.planta_id) AS plantas,
+              COUNT(DISTINCT e.semana_id) AS semanas, COUNT(DISTINCT l.finca_id) AS fincas,
+              AVG(DATEDIFF(e.fecha, s.fecha_inicio)) AS diaPromedio,
+              SUM(e.capturado_en IS NOT NULL AND DATE(e.capturado_en) > s.fecha_fin) AS tardias
+         FROM evaluaciones e
+         JOIN semanas s ON s.id = e.semana_id
+         JOIN plantas p ON p.id = e.planta_id
+         JOIN lotes l ON l.id = p.lote_id
+         JOIN users u ON u.id = e.usuario_id
+        WHERE e.estado = 1 AND e.semana_id IN (:semanaIds) ${conFinca('l.finca_id')} ${usuarioId ? 'AND e.usuario_id = :usuarioId' : ''}
+        GROUP BY u.id
+        ORDER BY evaluaciones DESC`,
+      base,
+    );
+
+    // ── 2. Cumplimiento de objetivos (últimas 8 semanas del periodo) ──
+    const fincasVisibles = (id) => (permitidas === null || permitidas.includes(id)) && (!fincaId || id === fincaId);
+    const cumplimiento = [];
+    for (const s of semanas.slice(-8)) {
+      const { todas } = await objetivoEvaluacionService.cumplimientoSemana({ id: s.id, codigo: s.codigo });
+      const propias = todas.filter((f) => fincasVisibles(f.fincaId));
+      const objetivos = propias.reduce((a, f) => a + (f.objetivos || 0), 0);
+      const faltan = propias.reduce((a, f) => a + f.faltantes.length, 0);
+      cumplimiento.push({
+        semanaCodigo: s.codigo,
+        numeroSemana: s.numeroSemana,
+        fincas: propias.length,
+        fincasCumplen: propias.filter((f) => !f.faltantes.length).length,
+        objetivos,
+        cumplidos: objetivos - faltan,
+        pct: objetivos ? r1(((objetivos - faltan) / objetivos) * 100) : null,
+        incumplidas: propias.filter((f) => f.faltantes.length).map((f) => f.finca),
+      });
+    }
+
+    // ── 3. Fincas con objetivos sin evaluar 2 o más semanas seguidas (hasta la última semana del periodo) ──
+    const conObjetivo = await q(
+      `SELECT DISTINCT f.id, f.nombre FROM objetivos_evaluacion o LEFT JOIN lotes lo ON lo.id = o.lote_id
+         JOIN fincas f ON f.id = COALESCE(o.finca_id, lo.finca_id)
+        WHERE o.deleted_at IS NULL AND o.estado = 1 AND f.deleted_at IS NULL AND f.estado = 1 ${conFinca('f.id')}`,
+      base,
+    );
+    const evaluadasPorSemana = await q(
+      `SELECT DISTINCT e.semana_id AS semanaId, l.finca_id AS fincaId FROM evaluaciones e
+         JOIN plantas p ON p.id = e.planta_id JOIN lotes l ON l.id = p.lote_id
+        WHERE e.estado = 1 AND e.semana_id IN (:semanaIds)`,
+      base,
+    );
+    const evaluada = new Set(evaluadasPorSemana.map((x) => `${x.semanaId}-${x.fincaId}`));
+    const sinEvaluarSeguidas = conObjetivo
+      .map((f) => {
+        let racha = 0;
+        for (let i = semanas.length - 1; i >= 0 && !evaluada.has(`${semanas[i].id}-${f.id}`); i--) racha++;
+        const ultima = [...semanas].reverse().find((s) => evaluada.has(`${s.id}-${f.id}`));
+        return { finca: f.nombre, semanas: racha, ultimaEvaluada: ultima?.codigo || null };
+      })
+      .filter((f) => f.semanas >= 2)
+      .sort((a, b) => b.semanas - a.semanas || a.finca.localeCompare(b.finca, 'es'));
+
+    // ── 4. Aspersión: hectáreas por hora (por medio y por piloto) y volumen aplicado contra el configurado ──
+    const comprobantes = await q(
+      `SELECT c.id, c.medio, c.piloto, c.hora_inicio AS horaInicio, c.hora_final AS horaFinal, c.hectareas_aplicadas AS ha,
+              c.volumen_aplicacion_ha AS volumen, c.estado, c.ejecutado_en AS ejecutadoEn, c.emitido_en AS emitidoEn, c.correo_enviado_en AS correoEn,
+              a.semana_id AS semanaId, f.nombre AS finca, m.dosis_por_hectarea AS dosis, COALESCE(m.dosis_por_hectarea_unidad_id, m.unidad_rendimiento_id) AS dosisUnidadId,
+              TRIM(CONCAT(COALESCE(col.nombre, ''), ' ', COALESCE(col.apellido, ''))) AS pilotoColaborador
+         FROM comprobantes_aspersion c
+         JOIN aspersion_programaciones a ON a.id = c.aspersion_programacion_id
+         JOIN fincas f ON f.id = a.finca_id
+         LEFT JOIN mezclas m ON m.id = a.mezcla_id
+         LEFT JOIN colaboradores col ON col.id = c.piloto_colaborador_id
+        WHERE c.deleted_at IS NULL AND c.estado <> 'ANULADO'
+          AND EXISTS (SELECT 1 FROM semanas s WHERE s.id IN (:semanaIds) AND a.fecha BETWEEN s.fecha_inicio AND s.fecha_fin)
+          ${conFinca('a.finca_id')}`,
+      base,
+    );
+    const MEDIOS = { AVION: 'Avión', DRON: 'Dron', TERRESTRE: 'Terrestre' };
+    const porMedio = new Map();
+    const porPiloto = new Map();
+    for (const c of comprobantes) {
+      const horas = horasEntre(c.horaInicio, c.horaFinal);
+      const ha = Number(c.ha) || 0;
+      const medio = MEDIOS[c.medio] || 'Sin medio';
+      const m = porMedio.get(medio) || { medio, comprobantes: 0, hectareas: 0, horas: 0, haConHoras: 0 };
+      m.comprobantes++;
+      m.hectareas += ha;
+      if (horas) {
+        m.horas += horas;
+        m.haConHoras += ha;
+      }
+      porMedio.set(medio, m);
+      if (c.medio === 'TERRESTRE') continue;
+      const nombre = nombrePropio(c.pilotoColaborador || c.piloto) || 'Sin piloto';
+      const p = porPiloto.get(nombre) || { piloto: nombre, medio, comprobantes: 0, hectareas: 0, horas: 0, haConHoras: 0, semanas: new Set() };
+      p.comprobantes++;
+      p.hectareas += ha;
+      p.semanas.add(c.semanaId);
+      if (horas) {
+        p.horas += horas;
+        p.haConHoras += ha;
+      }
+      porPiloto.set(nombre, p);
+    }
+    const haHora = (x) => (x.horas > 0 ? r1(x.haConHoras / x.horas) : null);
+
+    // Hectáreas de cada persona con dron (piloto y asistentes), de los participantes del comprobante.
+    const personasDron = comprobantes.length
+      ? await q(
+          `SELECT TRIM(CONCAT(col.nombre, ' ', COALESCE(col.apellido, ''))) AS nombre, pa.rol, SUM(COALESCE(pa.hectareas, c.hectareas_aplicadas)) AS ha,
+                  COUNT(DISTINCT pa.comprobante_id) AS comprobantes
+             FROM comprobante_aspersion_participantes pa
+             JOIN comprobantes_aspersion c ON c.id = pa.comprobante_id
+             JOIN colaboradores col ON col.id = pa.colaborador_id
+            WHERE pa.comprobante_id IN (:ids)
+            GROUP BY col.id, pa.rol
+            ORDER BY ha DESC`,
+          { ids: comprobantes.map((c) => c.id) },
+        )
+      : [];
+
+    // Volumen configurado de cada mezcla en gal/ha (la dosis llevada a galones).
+    const galon = await UnidadMedida.findOne({ where: { nombre: 'Galón' } });
+    const factores = new Map();
+    const configurado = async (c) => {
+      if (!(Number(c.dosis) > 0) || !c.dosisUnidadId || !galon) return null;
+      if (!factores.has(c.dosisUnidadId)) factores.set(c.dosisUnidadId, await resolverFactorConversion(c.dosisUnidadId, galon.id));
+      const f = factores.get(c.dosisUnidadId);
+      return f === null ? null : Number(c.dosis) * f;
+    };
+    const volPorMedio = new Map();
+    for (const c of comprobantes) {
+      const conf = await configurado(c);
+      const apl = Number(c.volumen);
+      if (!(conf > 0) || !(apl > 0)) continue;
+      const medio = MEDIOS[c.medio] || 'Sin medio';
+      const v = volPorMedio.get(medio) || { medio, comprobantes: 0, aplicado: 0, configurado: 0, fuera: 0 };
+      v.comprobantes++;
+      v.aplicado += apl;
+      v.configurado += conf;
+      if (Math.abs(apl / conf - 1) > 0.1) v.fuera++;
+      volPorMedio.set(medio, v);
+    }
+
+    // ── 5. Gestión: cierre de comprobantes y revisión de visitas de labores ──
+    const dias = (a, b) => (a && b ? (new Date(b) - new Date(a)) / 86400000 : null);
+    const emitidos = comprobantes.filter((c) => c.estado === 'EMITIDO');
+    const borradores = comprobantes.filter((c) => c.estado === 'BORRADOR');
+    const prom = (lista) => (lista.length ? r1(lista.reduce((a, n) => a + n, 0) / lista.length) : null);
+    const cierre = emitidos.map((c) => dias(c.ejecutadoEn, c.emitidoEn)).filter((n) => n !== null && n >= 0);
+    const visitas = await q(
+      `SELECT visita_uuid AS uuid, MIN(created_at) AS creada, MAX(revisado_en) AS revisada, MAX(revisado_por_uuid) AS revisorUuid, MAX(revisado_por_nombre) AS revisor
+         FROM labores_culturales lc
+        WHERE visita_uuid IS NOT NULL AND EXISTS (SELECT 1 FROM semanas s WHERE s.id IN (:semanaIds) AND lc.fecha BETWEEN s.fecha_inicio AND s.fecha_fin)
+          ${fincaId ? 'AND lc.finca_uuid = (SELECT uuid FROM fincas WHERE id = :fincaId)' : ''}
+        GROUP BY visita_uuid`,
+      base,
+    );
+    const revisadas = visitas.filter((v) => v.revisada);
+    const porRevisor = new Map();
+    for (const v of revisadas) {
+      const nombre = nombrePropio(v.revisor) || 'Sin nombre';
+      const x = porRevisor.get(nombre) || { revisor: nombre, visitas: 0, dias: [] };
+      x.visitas++;
+      const d = dias(v.creada, v.revisada);
+      if (d !== null && d >= 0) x.dias.push(d);
+      porRevisor.set(nombre, x);
+    }
+    const ahora = new Date();
+
+    return {
+      periodo: { desde: semanas[0].codigo, hasta: semanas.at(-1).codigo, semanas: semanas.length },
+      evaluadores: evaluadores.map((e) => ({
+        uuid: e.uuid,
+        nombre: nombrePropio(e.nombre),
+        evaluaciones: Number(e.evaluaciones),
+        plantas: Number(e.plantas),
+        semanasActivas: Number(e.semanas),
+        porSemana: r1(Number(e.evaluaciones) / semanas.length),
+        porSemanaActiva: r1(Number(e.evaluaciones) / Number(e.semanas)),
+        fincas: Number(e.fincas),
+        // Oportunidad: día de la semana en que evalúa en promedio (1 = lunes) y % registradas después de cerrar la semana.
+        diaPromedio: e.diaPromedio === null ? null : r1(Number(e.diaPromedio) + 1),
+        pctTardias: r1((Number(e.tardias) / Number(e.evaluaciones)) * 100),
+      })),
+      cumplimiento,
+      sinEvaluarSeguidas,
+      aspersion: {
+        porMedio: [...porMedio.values()].map((m) => ({ medio: m.medio, comprobantes: m.comprobantes, hectareas: r2(m.hectareas), horas: r1(m.horas), haPorHora: haHora(m) })),
+        porPiloto: [...porPiloto.values()]
+          .map((p) => ({
+            piloto: p.piloto,
+            medio: p.medio,
+            comprobantes: p.comprobantes,
+            hectareas: r2(p.hectareas),
+            horas: r1(p.horas),
+            haPorHora: haHora(p),
+            haPorSemanaActiva: r1(p.hectareas / p.semanas.size),
+          }))
+          .sort((a, b) => b.hectareas - a.hectareas),
+        personasDron: personasDron.map((x) => ({ nombre: nombrePropio(x.nombre), rol: x.rol === 'PILOTO' ? 'Piloto' : 'Asistente', hectareas: r2(x.ha), comprobantes: Number(x.comprobantes) })),
+        volumen: [...volPorMedio.values()].map((v) => ({
+          medio: v.medio,
+          comprobantes: v.comprobantes,
+          aplicadoProm: r2(v.aplicado / v.comprobantes),
+          configuradoProm: r2(v.configurado / v.comprobantes),
+          desviacionPct: r1((v.aplicado / v.configurado - 1) * 100),
+          pctFuera: r1((v.fuera / v.comprobantes) * 100),
+        })),
+      },
+      gestion: {
+        comprobantes: comprobantes.length,
+        emitidos: emitidos.length,
+        diasCierrePromedio: prom(cierre),
+        borradores: borradores.length,
+        borradorMasAntiguoDias: borradores.length ? r1(Math.max(...borradores.map((c) => dias(c.ejecutadoEn, ahora) || 0))) : null,
+        enviadosCorreo: emitidos.filter((c) => c.correoEn).length,
+        pctEnviados: emitidos.length ? r1((emitidos.filter((c) => c.correoEn).length / emitidos.length) * 100) : null,
+        visitas: visitas.length,
+        visitasRevisadas: revisadas.length,
+        visitasPendientes: visitas.length - revisadas.length,
+        diasRevisionPromedio: prom(revisadas.map((v) => dias(v.creada, v.revisada)).filter((n) => n !== null && n >= 0)),
+        porRevisor: [...porRevisor.values()].map((x) => ({ revisor: x.revisor, visitas: x.visitas, diasPromedio: prom(x.dias) })).sort((a, b) => b.visitas - a.visitas),
+      },
+    };
+  },
+};
+
+export default productividadSanidadService;

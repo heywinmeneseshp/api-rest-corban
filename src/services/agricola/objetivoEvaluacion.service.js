@@ -322,7 +322,7 @@ export const objetivoEvaluacionService = {
         const meta = o.edadMinima !== null && o.edadMaxima !== null ? o.cantidad * (o.edadMaxima - o.edadMinima + 1) : o.cantidad;
         faltantes.push({ tipo: o.tipoEvaluacion?.nombre, ambito: o.fincaId ? 'Finca' : `Lote ${o.lote?.nombre}`, meta, realizadas, faltan });
       }
-      todas.push({ fincaId: finca.id, finca: finca.nombre, faltantes });
+      todas.push({ fincaId: finca.id, finca: finca.nombre, faltantes, objetivos: lista.length });
     }
     todas.sort((a, b) => a.finca.localeCompare(b.finca, 'es'));
     return { todas };
