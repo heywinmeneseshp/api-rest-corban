@@ -181,14 +181,16 @@ export const evaluacionService = {
          ) y
          JOIN fincas f ON f.id = y.finca_id
         WHERE ${rango} ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''}
+          AND f.id IN (SELECT COALESCE(o.finca_id, lo.finca_id) FROM objetivos_evaluacion o LEFT JOIN lotes lo ON lo.id = o.lote_id WHERE o.deleted_at IS NULL AND o.estado = 1)
         GROUP BY f.id
         ORDER BY ciclos DESC, f.nombre`,
       { replacements: { permitidas, anio, hasta, fincaId, finSemana }, type: QueryTypes.SELECT },
     );
-    // También las fincas sin ciclos en el periodo (en 0), para ver cuáles no se asperjaron.
+    // Solo las fincas con objetivos de evaluación activos; también las que no tienen ciclos en el periodo (en 0).
     const todas = await sequelize.query(
       `SELECT f.uuid, f.nombre FROM fincas f
-        WHERE f.deleted_at IS NULL AND f.estado = 1 AND f.es_externa = 0 ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''}`,
+        WHERE f.deleted_at IS NULL AND f.estado = 1 AND f.es_externa = 0 ${filtro} ${fincaId ? 'AND f.id = :fincaId' : ''}
+          AND f.id IN (SELECT COALESCE(o.finca_id, lo.finca_id) FROM objetivos_evaluacion o LEFT JOIN lotes lo ON lo.id = o.lote_id WHERE o.deleted_at IS NULL AND o.estado = 1)`,
       { replacements: { permitidas, fincaId }, type: QueryTypes.SELECT },
     );
     const conCiclos = new Set(filas.map((r) => r.uuid));
