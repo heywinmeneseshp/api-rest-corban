@@ -131,6 +131,11 @@ export const evaluacionService = {
   async ciclosPorFinca(query, user) {
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0';
+    // Con anio: las semanas de ese año (calendario de semanas); sin anio: las últimas 52 semanas hasta hoy.
+    const anio = Number(query.anio) || null;
+    const rango = anio
+      ? 'EXISTS (SELECT 1 FROM semanas s WHERE s.deleted_at IS NULL AND s.anio = :anio AND DATE(y.fecha) BETWEEN s.fecha_inicio AND s.fecha_fin)'
+      : 'DATE(y.fecha) > DATE_SUB(CURDATE(), INTERVAL 52 WEEK) AND DATE(y.fecha) <= CURDATE()';
     const filas = await sequelize.query(
       `SELECT f.uuid, f.nombre, COUNT(*) AS ciclos, MAX(y.fecha) AS ultimo
          FROM (
@@ -149,10 +154,10 @@ export const evaluacionService = {
           GROUP BY x.comprobanteId, x.finca_id
          ) y
          JOIN fincas f ON f.id = y.finca_id
-        WHERE DATE(y.fecha) > DATE_SUB(CURDATE(), INTERVAL 52 WEEK) AND DATE(y.fecha) <= CURDATE() ${filtro}
+        WHERE ${rango} ${filtro}
         GROUP BY f.id
         ORDER BY ciclos DESC, f.nombre`,
-      { replacements: { permitidas }, type: QueryTypes.SELECT },
+      { replacements: { permitidas, anio }, type: QueryTypes.SELECT },
     );
     return filas.map((r) => ({ uuid: r.uuid, finca: r.nombre, ciclos: Number(r.ciclos), ultimo: r.ultimo }));
   },
