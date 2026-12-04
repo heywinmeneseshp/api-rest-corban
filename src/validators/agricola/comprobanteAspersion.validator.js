@@ -37,7 +37,7 @@ export const updateComprobanteAspersionSchema = Joi.object({
     // Con dron: piloto y asistentes del listado de colaboradores.
     pilotoColaboradorUuid: Joi.string().guid({ version: 'uuidv4' }).allow(null),
     asistentesUuids: Joi.array().items(Joi.string().guid({ version: 'uuidv4' })).max(30),
-    medio: Joi.string().valid('AVION', 'DRON').allow(null),
+    medio: Joi.string().valid('AVION', 'DRON', 'TERRESTRE').allow(null),
     hectareasAplicadas: Joi.number().positive(),
     galonesTotales: Joi.number().min(0),
     observaciones: Joi.string().allow(null, '').max(1000),

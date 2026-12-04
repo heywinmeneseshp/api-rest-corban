@@ -18,7 +18,7 @@ const GRIS_TEXTO = [55, 65, 81];
 const GRIS_SUAVE = [148, 163, 184];
 const BLANCO = [255, 255, 255];
 
-const MEDIO_LABEL = { AVION: "Avión", DRON: "Dron" };
+const MEDIO_LABEL = { AVION: "Avión", DRON: "Dron", TERRESTRE: "Terrestre" };
 
 function bordeRedondeado(doc, x, y, width, height) {
   doc.setDrawColor(...GRIS_BORDE);
@@ -203,7 +203,10 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
   fila([
     { titulo: "COORDENADA GEOGRÁFICA", valor: lat && lng ? `Lat: ${lat}   Long: ${lng}` : "—", ratio: 2, claro: true, size: 9, normal: true },
     // Tipo (Dron o Avión) antes del nombre de la aeronave.
-    { titulo: "AERONAVE", valor: c.aeronave ? `${MEDIO_LABEL[medio] ? `${MEDIO_LABEL[medio]} ` : ""}${c.aeronave}` : MEDIO_LABEL[medio] || "—", ratio: 2, claro: true, size: T },
+    // Terrestre: no hay aeronave, solo el medio.
+    medio === "TERRESTRE"
+      ? { titulo: "MEDIO DE APLICACIÓN", valor: "Terrestre", ratio: 2, claro: true, size: T }
+      : { titulo: "AERONAVE", valor: c.aeronave ? `${MEDIO_LABEL[medio] ? `${MEDIO_LABEL[medio]} ` : ""}${c.aeronave}` : MEDIO_LABEL[medio] || "—", ratio: 2, claro: true, size: T },
   ]);
   fila([{ titulo: "MEZCLA APLICADA", valor: asp.mezcla?.nombre || asp.mezcla?.codigo || "—", claro: true, size: 10.5 }]);
 
@@ -234,19 +237,23 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
   ]);
 
   // ── Equipo y operación ──
-  fila([
-    { titulo: etiquetaPiloto, valor: c.pilotoVisible?.nombre || c.pilotoColaborador?.nombre || c.piloto || "—", ratio: 4, size: T },
-  ]);
+  // Terrestre: sin piloto.
+  if (medio !== "TERRESTRE")
+    fila([
+      { titulo: etiquetaPiloto, valor: c.pilotoVisible?.nombre || c.pilotoColaborador?.nombre || c.piloto || "—", ratio: 4, size: T },
+    ]);
   // Con dron: los asistentes del piloto (colaboradores).
   if (asistentes.length) fila([{ titulo: "ASISTENTES", valor: asistentes.join(", "), normal: true, size: T }]);
   // La pista solo aplica a las aspersiones con avión.
-  const conAvion = medio !== "DRON";
+  const conAvion = medio !== "DRON" && medio !== "TERRESTRE";
+  const terrestre = medio === "TERRESTRE";
   fila([
     ...(conAvion ? [{ titulo: "PISTA", valor: asp.pista?.nombre || "—", size: T }] : []),
     // Si se escribió solo el número, se agrega la unidad (m).
-    { titulo: "ALTURA DE VUELO", valor: c.alturaVuelo ? (/^\s*\d+([.,]\d+)?\s*$/.test(c.alturaVuelo) ? `${String(c.alturaVuelo).trim()} m` : c.alturaVuelo) : "—", size: T },
+    // Terrestre: sin altura de vuelo.
+    ...(terrestre ? [] : [{ titulo: "ALTURA DE VUELO", valor: c.alturaVuelo ? (/^\s*\d+([.,]\d+)?\s*$/.test(c.alturaVuelo) ? `${String(c.alturaVuelo).trim()} m` : c.alturaVuelo) : "—", size: T }]),
     { titulo: "ANCHO DE DEPOSICIÓN", valor: vacio(c.anchoDeposicion) ? "—" : `${numero(c.anchoDeposicion, 1)} m`, size: T },
-    { titulo: "TEMPERATURA INICIAL - FINAL", valor: par(c.temperaturaInicial, c.temperaturaFinal, (v) => `${numero(v, 1)} °C`), ratio: conAvion ? 1 : 2, size: T },
+    { titulo: "TEMPERATURA INICIAL - FINAL", valor: par(c.temperaturaInicial, c.temperaturaFinal, (v) => `${numero(v, 1)} °C`), ratio: conAvion ? 1 : terrestre ? 3 : 2, size: T },
   ]);
 
   // ── Condiciones y seguridad ──

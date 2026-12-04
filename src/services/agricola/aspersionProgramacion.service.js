@@ -751,8 +751,8 @@ export const aspersionProgramacionService = {
           cicloParte: 1,
           tipo: payload.tipo,
           medio: payload.medio,
-          // Con dron no hay pista (solo el avión sale de una pista).
-          pistaId: payload.medio === 'DRON' ? null : await resolvePistaId(payload.pistaUuid),
+          // Con dron o terrestre no hay pista (solo el avión sale de una pista).
+          pistaId: payload.medio !== 'AVION' ? null : await resolvePistaId(payload.pistaUuid),
           mezclaId: mezcla.id,
           almacenId: almacen.id,
           hectareas,
@@ -829,8 +829,8 @@ export const aspersionProgramacionService = {
       // en la plantilla precargada) — se ignora en silencio, no es error.
       if (!medio && !row.finca && !row.hectareas) continue;
 
-      if (!['AVION', 'DRON'].includes(medio)) {
-        errores.push({ fila, mensaje: `medio "${row.medio}" debe ser AVION o DRON` });
+      if (!['AVION', 'DRON', 'TERRESTRE'].includes(medio)) {
+        errores.push({ fila, mensaje: `medio "${row.medio}" debe ser AVION, DRON o TERRESTRE` });
         continue;
       }
 
@@ -965,8 +965,8 @@ export const aspersionProgramacionService = {
     if (payload.tipo) data.tipo = payload.tipo;
     if (payload.medio) data.medio = payload.medio;
     if (payload.pistaUuid !== undefined) data.pistaId = await resolvePistaId(payload.pistaUuid);
-    // Con dron no hay pista (solo el avión sale de una pista).
-    if ((payload.medio || aspersion.medio) === 'DRON') data.pistaId = null;
+    // Con dron o terrestre no hay pista (solo el avión sale de una pista).
+    if (['DRON', 'TERRESTRE'].includes(payload.medio || aspersion.medio)) data.pistaId = null;
     if (payload.observaciones !== undefined) data.observaciones = payload.observaciones || null;
     if (payload.representanteCorbanaNombre !== undefined) data.representanteCorbanaNombre = payload.representanteCorbanaNombre || null;
     if (payload.administradorFincaNombre !== undefined) data.administradorFincaNombre = payload.administradorFincaNombre || null;

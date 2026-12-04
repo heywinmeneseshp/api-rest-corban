@@ -17,7 +17,7 @@ AspersionProgramacion.init(
     tipo: { type: DataTypes.JSON, allowNull: false, defaultValue: ['SIGATOKA_NEGRA'] },
     // Con qué se hace la aspersión — selección única (Avión o Dron), nunca
     // las dos a la vez.
-    medio: { type: DataTypes.ENUM('AVION', 'DRON'), allowNull: true },
+    medio: { type: DataTypes.ENUM('AVION', 'DRON', 'TERRESTRE'), allowNull: true },
     // Pista de aviación de la que sale (sus correos reciben el aviso de la pista). Opcional.
     pistaId: { type: DataTypes.INTEGER, allowNull: true, field: 'pista_id' },
     // Revisión: quién la marcó como revisada y cuándo (su firma va en el aviso). Se borra al editar la programación.

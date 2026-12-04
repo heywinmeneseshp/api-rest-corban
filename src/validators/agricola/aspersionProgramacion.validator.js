@@ -17,8 +17,8 @@ export const createAspersionSchema = Joi.object({
     tipo: Joi.array().items(Joi.string().valid(...TIPOS)).min(1).required(),
     mezclaUuid: Joi.string().guid({ version: 'uuidv4' }).required(),
     almacenUuid: Joi.string().guid({ version: 'uuidv4' }).required(),
-    // Con qué se hace la aspersión — selección única (Avión o Dron).
-    medio: Joi.string().valid('AVION', 'DRON').required(),
+    // Con qué se hace la aspersión — selección única (Avión, Dron o Terrestre).
+    medio: Joi.string().valid('AVION', 'DRON', 'TERRESTRE').required(),
     // Pista de la que sale (opcional): sus correos reciben el aviso de la pista.
     pistaUuid: Joi.string().guid({ version: 'uuidv4' }).allow(null, ''),
     hectareas: Joi.number().positive().required(),
@@ -55,7 +55,7 @@ export const updateAspersionSchema = Joi.object({
     tipo: Joi.array().items(Joi.string().valid(...TIPOS)).min(1),
     mezclaUuid: Joi.string().guid({ version: 'uuidv4' }),
     almacenUuid: Joi.string().guid({ version: 'uuidv4' }),
-    medio: Joi.string().valid('AVION', 'DRON'),
+    medio: Joi.string().valid('AVION', 'DRON', 'TERRESTRE'),
     pistaUuid: Joi.string().guid({ version: 'uuidv4' }).allow(null, ''),
     hectareas: Joi.number().positive(),
     cantidad: Joi.number().positive(),

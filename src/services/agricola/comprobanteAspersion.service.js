@@ -63,7 +63,7 @@ export async function resolverPilotoVisible(piloto, { transaction } = {}) {
 // `datos`: { pilotoColaboradorUuid, asistentesUuids } (con `undefined` no se tocan).
 async function aplicarParticipantes(comprobante, medio, datos, actorId, { transaction } = {}) {
   if (medio !== 'DRON') {
-    // Avión (o sin medio): piloto escrito, sin participantes.
+    // Avión, terrestre (o sin medio): sin participantes; el avión lleva el piloto escrito y el terrestre ninguno.
     await ComprobanteAspersionParticipante.destroy({ where: { comprobanteId: comprobante.id }, transaction });
     return { pilotoColaboradorId: null, pilotoVisibleColaboradorId: null };
   }
@@ -351,12 +351,12 @@ export const comprobanteAspersionService = {
         aspersionProgramacionId: aspersion.id,
         estado: 'BORRADOR',
         medio: aspersion.medio || null,
-        piloto: datos?.piloto?.trim() || null,
+        piloto: aspersion.medio === 'TERRESTRE' ? null : datos?.piloto?.trim() || null,
         hectareasProgramadas: datos?.hectareasProgramadasTotal ?? aspersion.hectareas,
         hectareasAplicadas: datos?.hectareasAplicadas ?? aspersion.hectareas,
         galonesTotales: datos?.galonesTotales ?? galonesAuto,
         observaciones: datos?.observaciones?.trim() || OBSERVACION_COMPROBANTE_DEFECTO,
-        aeronave: datos?.aeronave?.trim() || null,
+        aeronave: aspersion.medio === 'TERRESTRE' ? null : datos?.aeronave?.trim() || null,
         temperaturaInicial: datos?.temperaturaInicial ?? null,
         temperaturaFinal: datos?.temperaturaFinal ?? null,
         velocidadViento: datos?.velocidadViento ?? null,
@@ -463,6 +463,9 @@ export const comprobanteAspersionService = {
     for (const k of ['anchoDeposicion', 'concentracionIa', 'tiempoReentrada', 'tiempoCarencia']) if (payload[k] !== undefined) data[k] = payload[k] === null || payload[k] === '' ? null : Number(payload[k]);
     if (payload.manipuladores !== undefined) data.manipuladores = (payload.manipuladores || []).filter((m) => m.nombre?.trim()).map((m) => ({ manipuladorUuid: m.manipuladorUuid || null, nombre: m.nombre.trim(), documento: m.documento?.trim() || '' }));
 
+    // Terrestre: sin piloto ni aeronave.
+    if ((data.medio !== undefined ? data.medio : comprobante.medio) === 'TERRESTRE') Object.assign(data, { piloto: null, aeronave: null });
+
     await sequelize.transaction(async (transaction) => {
       const medio = data.medio !== undefined ? data.medio : comprobante.medio;
       // Con varias partes cada persona lleva sus hectáreas: el piloto y los asistentes quedan como se registraron al ejecutar.
@@ -492,8 +495,9 @@ export const comprobanteAspersionService = {
     if (!comprobante.piloto?.trim() || !(Number(comprobante.hectareasAplicadas) > 0)) {
       throw ApiError.badRequest('Completa el piloto y las hectáreas aplicadas antes de emitir el comprobante');
     }
-    // El recorrido (KML/KMZ) es obligatorio para aprobar: su mapa va en el PDF y el KMZ en el correo.
-    if (!(comprobante.kmls || []).length) {
+    // El recorrido (KML/KMZ) es obligatorio para aprobar (su mapa va en el PDF y el KMZ en el correo), salvo en
+    // aspersión terrestre, que no tiene aeronave ni recorrido.
+    if (comprobante.medio !== 'TERRESTRE' && !(comprobante.kmls || []).length) {
       throw ApiError.badRequest('Sube el recorrido (KML o KMZ) antes de aprobar el comprobante');
     }
     if (comprobante.medio === 'DRON' && !comprobante.pilotoColaboradorId) {

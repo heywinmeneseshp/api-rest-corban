@@ -13,7 +13,7 @@ ComprobanteAspersion.init(
     // servicio (ver comprobanteAspersion.service.js#anular/regenerar).
     aspersionProgramacionId: { type: DataTypes.INTEGER, allowNull: false, field: 'aspersion_programacion_id' },
     estado: { type: DataTypes.ENUM('BORRADOR', 'EMITIDO', 'ANULADO'), allowNull: false, defaultValue: 'BORRADOR' },
-    medio: { type: DataTypes.ENUM('AVION', 'DRON'), allowNull: true },
+    medio: { type: DataTypes.ENUM('AVION', 'DRON', 'TERRESTRE'), allowNull: true },
     piloto: { type: DataTypes.STRING(150), allowNull: true },
     hectareasProgramadas: { type: DataTypes.DECIMAL(10, 2), allowNull: false, field: 'hectareas_programadas' },
     hectareasAplicadas: { type: DataTypes.DECIMAL(10, 2), allowNull: true, field: 'hectareas_aplicadas' },
