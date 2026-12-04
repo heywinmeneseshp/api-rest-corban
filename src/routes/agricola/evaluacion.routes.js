@@ -73,22 +73,37 @@ router.get(
  *     responses:
  *       200: { description: OK }
  */
-router.get('/mapa-estaciones', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
+router.get('/mapa-estaciones', auth, permission(PERMISSIONS.ESTACION_METEOROLOGICA_VER, ...VER_EVALUACIONES), async (req, res, next) => {
   try {
     ApiResponse.send(res, { message: 'Mapa de estaciones', data: await evaluacionService.mapaEstaciones(req.query, req.user) });
   } catch (err) {
     next(err);
   }
 });
-router.get('/productividad', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
-  try {
-    ApiResponse.send(res, { message: 'Productividad de Sanidad Vegetal', data: await productividadSanidadService.resumen(req.query, req.user) });
-  } catch (err) {
-    next(err);
-  }
-});
+// Productividad de Sanidad Vegetal: cada vista con el permiso de su módulo y solo sus secciones.
+const VISTAS_PRODUCTIVIDAD = {
+  evaluaciones: { permisos: VER_EVALUACIONES, campos: ['evaluadores', 'cumplimiento', 'sinEvaluarSeguidas'] },
+  aspersion: { permisos: [PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER], campos: ['aspersion', 'gestion'] },
+  labores: { permisos: [PERMISSIONS.MENU_SANIDAD_VEGETAL_LABORES], campos: ['gestion'] },
+};
+const GESTION_POR_VISTA = {
+  aspersion: ['comprobantes', 'emitidos', 'diasCierrePromedio', 'borradores', 'borradorMasAntiguoDias', 'enviadosCorreo', 'pctEnviados'],
+  labores: ['visitas', 'visitasRevisadas', 'visitasPendientes', 'diasRevisionPromedio', 'porRevisor'],
+};
+for (const [vista, { permisos, campos }] of Object.entries(VISTAS_PRODUCTIVIDAD)) {
+  router.get(vista === 'evaluaciones' ? '/productividad' : `/productividad/${vista}`, auth, permission(...permisos), async (req, res, next) => {
+    try {
+      const r = await productividadSanidadService.resumen(req.query, req.user);
+      const data = r && { periodo: r.periodo, ...Object.fromEntries(campos.map((c) => [c, r[c]])) };
+      if (data?.gestion) data.gestion = Object.fromEntries(GESTION_POR_VISTA[vista].map((c) => [c, r.gestion[c]]));
+      ApiResponse.send(res, { message: 'Productividad de Sanidad Vegetal', data });
+    } catch (err) {
+      next(err);
+    }
+  });
+}
 
-router.get('/ciclos-por-finca', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
+router.get('/ciclos-por-finca', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER), async (req, res, next) => {
   try {
     ApiResponse.send(res, { message: 'Ciclos de aspersión por finca (52 semanas)', data: await evaluacionService.ciclosPorFinca(req.query, req.user) });
   } catch (err) {
@@ -96,7 +111,7 @@ router.get('/ciclos-por-finca', auth, permission(...VER_EVALUACIONES), async (re
   }
 });
 
-router.get('/areas-asperjadas-por-semana', auth, permission(...VER_EVALUACIONES), async (req, res, next) => {
+router.get('/areas-asperjadas-por-semana', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_VER), async (req, res, next) => {
   try {
     ApiResponse.send(res, { message: 'Hectáreas asperjadas por semana', data: await evaluacionService.areasAsperjadasPorSemana(req.query, req.user) });
   } catch (err) {
