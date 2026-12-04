@@ -591,6 +591,8 @@ export const laborCulturalService = {
          fecha,
          MAX(semana_codigo) AS semanaCodigo,
          MAX(usuario_nombre) AS usuarioNombre,
+         MAX(usuario_uuid) AS usuarioUuid,
+         MAX(revisado_por_uuid) AS revisadoPorUuid,
          COUNT(*) AS totalLotes,
          MAX(moko_presente) AS mokoPresente,
          MAX(fusarium_presente) AS fusariumPresente,
@@ -613,6 +615,15 @@ export const laborCulturalService = {
        ) t`,
       { replacements, type: 'SELECT' },
     );
+
+    // Nombre completo del evaluador y del revisor desde su usuario (la app móvil guardaba solo el primer nombre).
+    const uuids = [...new Set(rows.flatMap((r) => [r.usuarioUuid, r.revisadoPorUuid]).filter(Boolean))];
+    const usuarios = uuids.length ? await User.findAll({ where: { uuid: uuids }, attributes: ['uuid', 'nombre', 'apellido'] }) : [];
+    const nombreDe = new Map(usuarios.map((u) => [u.uuid, `${u.nombre || ''} ${u.apellido || ''}`.trim()]));
+    for (const r of rows) {
+      if (nombreDe.get(r.usuarioUuid)) r.usuarioNombre = nombreDe.get(r.usuarioUuid);
+      if (nombreDe.get(r.revisadoPorUuid)) r.revisadoPorNombre = nombreDe.get(r.revisadoPorUuid);
+    }
 
     return { items: rows, meta: { page, limit, total: Number(total) } };
   },
