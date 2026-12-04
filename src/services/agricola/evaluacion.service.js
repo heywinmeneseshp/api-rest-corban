@@ -127,7 +127,7 @@ export const evaluacionService = {
   },
 
   // Ciclos de aspersión por finca en las últimas 52 semanas: cada comprobante (no anulado) es un ciclo,
-  // con la fecha programada de su última aspersión. Un comprobante con partes de varias fincas cuenta en cada una.
+  // con la fecha programada de su última aspersión.
   async ciclosPorFinca(query, user) {
     const permitidas = getFincaIdsPermitidas(user);
     const filtro = permitidas === null ? '' : permitidas.length ? 'AND f.id IN (:permitidas)' : 'AND 1 = 0';
