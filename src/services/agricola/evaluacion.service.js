@@ -792,12 +792,19 @@ export const evaluacionService = {
     const idsConObjetivos = new Set(fincasConObjetivos.values());
     // Lo que le falta a cada finca para cumplir sus objetivos de la semana, por tipo de evaluación: { fincaUuid: { tipo: faltan } }.
     const faltantesPorFinca = {};
+    const estacionesPorFinca = {}; // { fincaUuid: { estaciones, pendientes: { tipo: n } } }
     if (semana?.id) {
       const { todas } = await objetivoEvaluacionService.cumplimientoSemana({ id: semana.id, codigo: semana.codigo });
       for (const f of todas) {
         const porTipo = {};
-        for (const x of f.faltantes) if (x.tipo) porTipo[x.tipo] = (porTipo[x.tipo] || 0) + x.faltan;
+        const estPorTipo = {};
+        for (const x of f.faltantes) {
+          if (!x.tipo) continue;
+          porTipo[x.tipo] = (porTipo[x.tipo] || 0) + x.faltan;
+          if (x.estacionesPendientes != null) estPorTipo[x.tipo] = Math.max(estPorTipo[x.tipo] || 0, x.estacionesPendientes);
+        }
         faltantesPorFinca[f.fincaUuid] = porTipo;
+        estacionesPorFinca[f.fincaUuid] = { estaciones: f.estaciones, pendientes: estPorTipo };
       }
     }
 
@@ -967,6 +974,7 @@ export const evaluacionService = {
       totalEvaluaciones: filtradas.length,
       fincasConObjetivos: [...fincasConObjetivos.keys()],
       faltantesPorFinca,
+      estacionesPorFinca,
       evaluadores,
       porFinca,
       precipitacion,

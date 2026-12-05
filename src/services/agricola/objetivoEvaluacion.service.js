@@ -393,9 +393,23 @@ export const objetivoEvaluacionService = {
         const { realizadas, faltan } = construirProgreso(evsObjetivo, o);
         if (faltan <= 0) continue;
         const meta = o.edadMinima !== null && o.edadMaxima !== null ? o.cantidad * (o.edadMaxima - o.edadMinima + 1) : o.cantidad;
-        faltantes.push({ tipo: o.tipoEvaluacion?.nombre, ambito: o.fincaId ? 'Finca' : `Lote ${o.lote?.nombre}`, meta, realizadas, faltan });
+        // Estaciones pendientes (objetivos de finca por estación): las que aún no están completas en la semana.
+        let estacionesPendientes = null;
+        const e = estaciones.get(finca.id);
+        if (porEstacion && o.fincaId && e && !e.totalFijo) {
+          const total = Math.max(1, e.estaciones || 0);
+          const q = o.cantidadPorEstacion ?? o.cantidad;
+          let completas;
+          if (o.edadMinima !== null && o.edadMaxima !== null) {
+            const { detalleEdades } = construirProgreso(evsObjetivo, { ...o, cantidad: q });
+            completas = Math.min(...detalleEdades.map((d) => Math.floor(d.realizadas / q)));
+          } else completas = Math.floor(realizadas / q);
+          estacionesPendientes = Math.max(0, total - completas);
+        }
+        faltantes.push({ tipo: o.tipoEvaluacion?.nombre, ambito: o.fincaId ? 'Finca' : `Lote ${o.lote?.nombre}`, meta, realizadas, faltan, estacionesPendientes });
       }
-      todas.push({ fincaId: finca.id, fincaUuid: finca.uuid, finca: finca.nombre, faltantes, objetivos: lista.length });
+      const ef = estaciones.get(finca.id);
+      todas.push({ fincaId: finca.id, fincaUuid: finca.uuid, finca: finca.nombre, faltantes, objetivos: lista.length, estaciones: porEstacion && ef && !ef.totalFijo ? Math.max(1, ef.estaciones || 0) : null });
     }
     todas.sort((a, b) => a.finca.localeCompare(b.finca, 'es'));
     return { todas };
