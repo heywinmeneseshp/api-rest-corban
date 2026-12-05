@@ -532,9 +532,18 @@ export const comprobanteAspersionService = {
       throw ApiError.badRequest('La geometría del recorrido no es válida');
     }
     const valido = (l) => Array.isArray(l) && l.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    // Los KML del avión (SprayPolys) traen un polígono por cada pasada (más de mil): se guardan todos, con un tope de puntos en total
+    // para que la geometría no crezca sin control.
+    const MAX_PUNTOS = 80000;
+    let usados = 0;
+    const conTope = (lista, maxItems) =>
+      lista.filter(valido).slice(0, maxItems).filter((l) => {
+        usados += l.length;
+        return usados <= MAX_PUNTOS;
+      });
     const limpia = {
-      lineas: (geometria.lineas || []).filter(valido).slice(0, 200),
-      poligonos: (geometria.poligonos || []).filter(valido).slice(0, 200),
+      lineas: conTope(geometria.lineas || [], 500),
+      poligonos: conTope(geometria.poligonos || [], 5000),
       puntos: (Array.isArray(geometria.puntos) ? geometria.puntos : []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])).slice(0, 500),
     };
     if (!limpia.lineas.length && !limpia.poligonos.length && !limpia.puntos.length) {
