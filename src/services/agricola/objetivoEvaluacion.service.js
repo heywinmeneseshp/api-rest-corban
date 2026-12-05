@@ -130,6 +130,21 @@ const conMetaSemana = (o, porEstacion, estaciones) => {
   return { ...o.get({ plain: true }), tipoEvaluacion: o.tipoEvaluacion, finca: o.finca, lote: o.lote, cantidad: o.cantidad * mult, cantidadPorEstacion: o.cantidad, estaciones: mult };
 };
 
+// Solo se configuran objetivos en fincas con hectáreas de fumigación (a las demás no se les toman evaluaciones).
+async function assertConFumigacion(fincaId, loteId, transaction) {
+  const id = fincaId || (loteId ? (await Lote.findByPk(loteId, { attributes: ['fincaId'], transaction }))?.fincaId : null);
+  if (!id) return;
+  const [r] = await sequelize.query('SELECT COALESCE(SUM(area_fumigacion), 0) AS ha FROM lotes WHERE finca_id = :id AND deleted_at IS NULL AND estado = 1', {
+    replacements: { id },
+    type: QueryTypes.SELECT,
+    transaction,
+  });
+  if (!(Number(r?.ha) > 0)) {
+    const finca = await Finca.findByPk(id, { attributes: ['nombre'], transaction });
+    throw ApiError.badRequest(`La finca ${finca?.nombre || ''} no tiene hectáreas de fumigación: no se le configuran objetivos de evaluación.`.replace('  ', ' '));
+  }
+}
+
 const mismoRango = (a, b) => (a.edadMinima ?? null) === (b.edadMinima ?? null) && (a.edadMaxima ?? null) === (b.edadMaxima ?? null);
 
 // No puede haber dos objetivos activos del mismo tipo, mismo ámbito y mismo rango de edades.
@@ -185,6 +200,7 @@ export const objetivoEvaluacionService = {
     const tipoEvaluacion = await findTipoEvaluacionByUuidOrFail(payload.tipoEvaluacionUuid);
     const { fincaId, loteId, edadMinima, edadMaxima } = await resolverAmbitoYEdad(payload, tipoEvaluacion);
     await assertAmbitoPermitido(fincaId, loteId, user);
+    await assertConFumigacion(fincaId, loteId);
     if (payload.estado ?? true) await assertSinDuplicado({ tipoEvaluacionId: tipoEvaluacion.id, fincaId, loteId, edadMinima, edadMaxima });
 
     return objetivoEvaluacionRepository.create({
@@ -278,9 +294,11 @@ export const objetivoEvaluacionService = {
       }
       return celdas;
     };
+    // Solo fincas con hectáreas de fumigación: a las demás no se les toman evaluaciones (no se configuran objetivos).
+    const conFumigacion = (f) => lotes.some((l) => l.fincaId === f.id && l.estado !== false && Number(l.areaFumigacion) > 0);
     return {
       tipos: tipos.map((t) => ({ uuid: t.uuid, nombre: t.nombre, conEdades: t.nombre === CONTEO_HOJAS_NOMBRE })),
-      fincas: fincas.map((f) => ({
+      fincas: fincas.filter(conFumigacion).map((f) => ({
         uuid: f.uuid,
         codigo: f.codigo,
         nombre: f.nombre,
@@ -318,6 +336,7 @@ export const objetivoEvaluacionService = {
         const tipo = await findTipoEvaluacionByUuidOrFail(c.tipoEvaluacionUuid);
         const { fincaId, loteId, edadMinima, edadMaxima } = await resolverAmbitoYEdad(c, tipo);
         await assertAmbitoPermitido(fincaId, loteId, user);
+        if (c.cantidad !== null && c.cantidad !== undefined) await assertConFumigacion(fincaId, loteId, transaction);
         const clave = { tipoEvaluacionId: tipo.id, fincaId, loteId };
         const activos = await objetivoEvaluacionRepository.findPorTipoYAmbito({ ...clave, soloActivos: true }, { transaction });
         if (activos.length > 1) throw ApiError.conflict(`Hay varios objetivos de «${tipo.nombre}» en este ámbito (rangos de edad distintos): edítalos desde la lista`);
