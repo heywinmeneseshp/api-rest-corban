@@ -1,4 +1,6 @@
 import { ApiResponse } from '../../utils/ApiResponse.js';
+import { ApiError } from '../../utils/ApiError.js';
+import { objetivoEvaluacionService } from '../../services/agricola/objetivoEvaluacion.service.js';
 import { productividadSanidadService } from '../../services/agricola/productividadSanidad.service.js';
 import { evaluacionService } from '../../services/agricola/evaluacion.service.js';
 import { Router } from 'express';
@@ -347,6 +349,19 @@ router.put(
   permission(PERMISSIONS.OBJETIVO_EVALUACION_CREAR, PERMISSIONS.OBJETIVO_EVALUACION_EDITAR),
   validate(guardarMatrizObjetivosSchema),
   evaluacionController.guardarMatrizObjetivos,
+);
+router.put(
+  '/objetivos/fincas/:fincaUuid/total-fijo',
+  auth,
+  permission(PERMISSIONS.OBJETIVO_EVALUACION_CREAR, PERMISSIONS.OBJETIVO_EVALUACION_EDITAR),
+  async (req, res, next) => {
+    try {
+      if (!/^[0-9a-f-]{36}$/i.test(req.params.fincaUuid) || typeof req.body?.totalFijo !== 'boolean') throw ApiError.badRequest('Datos no válidos');
+      ApiResponse.send(res, { message: 'Configuración guardada', data: await objetivoEvaluacionService.setTotalFijo(req.params.fincaUuid, req.body.totalFijo, req.user?.id, req.user) });
+    } catch (err) {
+      next(err);
+    }
+  },
 );
 router.get(
   '/objetivos/progreso',

@@ -106,17 +106,26 @@ export const POR_ESTACION_DESDE = '2026-12-04';
 export const HA_POR_ESTACION = 50;
 export async function estacionesPorFinca() {
   const filas = await sequelize.query(
-    'SELECT finca_id AS fincaId, SUM(area_fumigacion) AS ha FROM lotes WHERE deleted_at IS NULL AND estado = 1 GROUP BY finca_id',
+    `SELECT f.id AS fincaId, f.objetivos_total_fijo AS totalFijo, SUM(l.area_fumigacion) AS ha
+       FROM fincas f LEFT JOIN lotes l ON l.finca_id = f.id AND l.deleted_at IS NULL AND l.estado = 1
+      GROUP BY f.id`,
     { type: QueryTypes.SELECT },
   );
-  return new Map(filas.map((f) => [Number(f.fincaId), { ha: Math.round((Number(f.ha) || 0) * 100) / 100, estaciones: Number(f.ha) > 0 ? Math.ceil(Number(f.ha) / HA_POR_ESTACION) : 0 }]));
+  return new Map(
+    filas.map((f) => [
+      Number(f.fincaId),
+      { ha: Math.round((Number(f.ha) || 0) * 100) / 100, estaciones: Number(f.ha) > 0 ? Math.ceil(Number(f.ha) / HA_POR_ESTACION) : 0, totalFijo: Boolean(Number(f.totalFijo)) },
+    ]),
+  );
 }
 const fechaTexto = (f) => (f instanceof Date ? f.toISOString().slice(0, 10) : String(f || '').slice(0, 10));
 export const semanaPorEstacion = (fechaFin) => fechaTexto(fechaFin) >= POR_ESTACION_DESDE;
 // Copia del objetivo con la meta de la semana (cantidad × estaciones si es de finca y la semana ya es por estación).
 const conMetaSemana = (o, porEstacion, estaciones) => {
   if (!porEstacion || !o.fincaId) return o;
-  const mult = Math.max(1, estaciones.get(o.fincaId)?.estaciones || 0);
+  const e = estaciones.get(o.fincaId);
+  if (e?.totalFijo) return o; // finca configurada con total fijo: la cantidad es la meta de la finca
+  const mult = Math.max(1, e?.estaciones || 0);
   if (mult === 1) return o;
   return { ...o.get({ plain: true }), tipoEvaluacion: o.tipoEvaluacion, finca: o.finca, lote: o.lote, cantidad: o.cantidad * mult, cantidadPorEstacion: o.cantidad, estaciones: mult };
 };
@@ -253,7 +262,7 @@ export const objetivoEvaluacionService = {
     const fincaIds = getFincaIdsPermitidas(user);
     const [tipos, fincas, objetivos] = await Promise.all([
       TipoEvaluacion.findAll({ where: { estado: true }, attributes: ['id', 'uuid', 'nombre'], order: [['nombre', 'ASC']] }),
-      Finca.findAll({ where: { estado: true, ...(fincaIds ? { id: { [Op.in]: fincaIds } } : {}) }, attributes: ['id', 'uuid', 'codigo', 'nombre'], order: [['nombre', 'ASC']] }),
+      Finca.findAll({ where: { estado: true, ...(fincaIds ? { id: { [Op.in]: fincaIds } } : {}) }, attributes: ['id', 'uuid', 'codigo', 'nombre', 'objetivosTotalFijo'], order: [['nombre', 'ASC']] }),
       objetivoEvaluacionRepository.findActivos({ fincaIds }),
     ]);
     const lotes = fincas.length
@@ -275,6 +284,7 @@ export const objetivoEvaluacionService = {
         uuid: f.uuid,
         codigo: f.codigo,
         nombre: f.nombre,
+        totalFijo: Boolean(f.objetivosTotalFijo),
         // Área de la finca (suma de sus lotes activos) y estaciones de evaluación sugeridas: 1 por cada 50 ha (redondeado hacia arriba).
         ...(() => {
           const propios = lotes.filter((l) => l.fincaId === f.id && l.estado !== false);
@@ -288,6 +298,14 @@ export const objetivoEvaluacionService = {
           .map((l) => ({ uuid: l.uuid, codigo: l.codigo, nombre: l.nombre, celdas: celda(objetivos.filter((o) => o.loteId === l.id)) })),
       })),
     };
+  },
+
+  // Total fijo de una finca: su cantidad es el total semanal (no se multiplica por estaciones).
+  async setTotalFijo(fincaUuid, totalFijo, actorId, user) {
+    const finca = await findFincaByUuidOrFail(fincaUuid);
+    assertFincaPermitida(user, finca.id);
+    await finca.update({ objetivosTotalFijo: Boolean(totalFijo), updatedBy: actorId });
+    return { uuid: finca.uuid, totalFijo: Boolean(totalFijo) };
   },
 
   // Guarda en una sola transacción las celdas cambiadas de la matriz. `cantidad` null = quitar el objetivo (borrado lógico).
