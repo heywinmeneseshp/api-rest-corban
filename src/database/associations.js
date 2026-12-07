@@ -68,6 +68,7 @@ import { ArticuloCategoria } from './models/articuloCategoria.model.js';
 import { UnidadMedida } from './models/unidadMedida.model.js';
 import { UnidadConversion } from './models/unidadConversion.model.js';
 import { Almacen } from './models/almacen.model.js';
+import { AlmacenPrecintoEvento } from './models/almacenPrecintoEvento.model.js';
 import { Motivo } from './models/motivo.model.js';
 import { MovimientoInventario } from './models/movimientoInventario.model.js';
 import { ordenarRecetasAfterFind } from '../utils/ordenReceta.js';
@@ -562,6 +563,9 @@ export const setupAssociations = () => {
 
   // Almacenes jerárquicos (self) + ubicación en finca + responsable
   Almacen.hasMany(Almacen, { foreignKey: 'parentId', as: 'hijos' });
+  Almacen.hasMany(AlmacenPrecintoEvento, { foreignKey: 'almacenId', as: 'precintoEventos' });
+  AlmacenPrecintoEvento.belongsTo(Almacen, { foreignKey: 'almacenId', as: 'almacen' });
+  AlmacenPrecintoEvento.belongsTo(User, { foreignKey: 'createdBy', as: 'registradoPor' });
   Almacen.belongsTo(Almacen, { foreignKey: 'parentId', as: 'padre' });
   Almacen.belongsTo(Finca, { foreignKey: 'ubicacionFincaId', as: 'finca' });
   Finca.hasMany(Almacen, { foreignKey: 'ubicacionFincaId', as: 'almacenes' });
@@ -1018,6 +1022,7 @@ export {
   AspersionProgramacionComponente,
   AspersionSello,
   AspersionSelloVerificacion,
+  AlmacenPrecintoEvento,
   ComprobanteAspersion,
   ComprobanteAspersionParticipante,
   ComprobanteAspersionParte,

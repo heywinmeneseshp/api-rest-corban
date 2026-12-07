@@ -292,6 +292,32 @@ export async function cargarFotoSelloAspersion({ aspersionNumero, tipo }, archiv
   }
 }
 
+const MODULO_PRECINTOS = 'Precintos_Almacen';
+
+// Foto (o copia de la firma) de un cierre/apertura con precinto. Jerarquía en Drive: Precintos_Almacen / <almacén> / archivo.
+export async function cargarArchivoPrecinto({ almacenNombre, tipo }, archivo) {
+  if (!archivo?.buffer?.length) throw new Error('La foto del precinto no tiene contenido');
+  const drive = getDrive();
+  const identificador = normalizarTexto(almacenNombre) || 'sin_almacen';
+  try {
+    const carpetaModuloId = await obtenerCarpetaModulo(MODULO_PRECINTOS);
+    const subcarpetaId = await obtenerOCrearCarpeta(identificador, carpetaModuloId);
+    const extension = path.extname(archivo.originalname || '').toLowerCase() || '.jpg';
+    const fecha = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const nombreArchivo = `${identificador}_${normalizarTexto(tipo) || 'precinto'}_${fecha}_${Date.now().toString(36)}${extension}`;
+    const creado = await drive.files.create({
+      resource: { name: nombreArchivo, parents: [subcarpetaId] },
+      media: { mimeType: archivo.mimetype || 'image/jpeg', body: Readable.from(archivo.buffer) },
+      fields: 'id',
+      supportsAllDrives: true,
+    });
+    return { idDrive: creado.data.id };
+  } catch (error) {
+    logger.error('Error al subir el archivo del precinto a Google Drive', { message: error.message });
+    throw normalizarErrorGoogleDrive(error);
+  }
+}
+
 const MODULO_MANTENIMIENTO = 'Mantenimiento_Equipos';
 
 // Sube fotos, cartas o informes de UNA orden de mantenimiento. Jerarquía en Drive:

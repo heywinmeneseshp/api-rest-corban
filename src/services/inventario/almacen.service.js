@@ -82,6 +82,7 @@ export const almacenService = {
           ubicacionFincaId,
           responsableId,
           estado: payload.estado ?? true,
+          usaPrecinto: payload.usaPrecinto ?? false,
           createdBy: actorId,
         },
         { transaction: t },

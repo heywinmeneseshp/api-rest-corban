@@ -15,6 +15,8 @@ Almacen.init(
     ubicacionFincaId: { type: DataTypes.INTEGER, allowNull: true, field: 'ubicacion_finca_id' },
     responsableId: { type: DataTypes.INTEGER, allowNull: true, field: 'responsable_id' },
     estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    // Se cierra con precinto de seguridad (contenedores): se documenta cada cierre y apertura.
+    usaPrecinto: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'usa_precinto' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },

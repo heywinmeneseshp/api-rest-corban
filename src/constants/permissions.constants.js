@@ -346,6 +346,8 @@ export const PERMISSIONS = {
   INVENTARIO_ALMACENES_CREAR: 'inventario.almacenes.crear',
   INVENTARIO_ALMACENES_EDITAR: 'inventario.almacenes.editar',
   INVENTARIO_ALMACENES_ELIMINAR: 'inventario.almacenes.eliminar',
+  INVENTARIO_ALMACENES_PRECINTO_REGISTRAR: 'inventario.almacenes.precinto_registrar',
+  INVENTARIO_ALMACENES_PRECINTO_VER: 'inventario.almacenes.precinto_ver',
 
   MENU_INVENTARIOS: 'menu.inventarios',
   MENU_INVENTARIOS_DASHBOARD: 'menu.inventarios.dashboard',
@@ -680,6 +682,8 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.INVENTARIO_ALMACENES_CREAR, nombre: 'Crear almacenes' },
   { codigo: PERMISSIONS.INVENTARIO_ALMACENES_EDITAR, nombre: 'Editar almacenes' },
   { codigo: PERMISSIONS.INVENTARIO_ALMACENES_ELIMINAR, nombre: 'Eliminar almacenes' },
+  { codigo: PERMISSIONS.INVENTARIO_ALMACENES_PRECINTO_REGISTRAR, nombre: 'Registrar cierre y apertura con precinto de seguridad' },
+  { codigo: PERMISSIONS.INVENTARIO_ALMACENES_PRECINTO_VER, nombre: 'Ver la trazabilidad de los precintos de seguridad' },
   { codigo: PERMISSIONS.MENU_INVENTARIOS, nombre: 'Ver sección Inventarios en el menú' },
   { codigo: PERMISSIONS.MENU_INVENTARIOS_DASHBOARD, nombre: 'Ver submenú Dashboard (Inventarios)' },
   { codigo: PERMISSIONS.MENU_INVENTARIOS_ARTICULOS, nombre: 'Ver submenú Artículos (Inventarios)' },
