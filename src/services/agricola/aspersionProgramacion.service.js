@@ -1320,6 +1320,13 @@ export const aspersionProgramacionService = {
   async preparar(uuid, { serial, fechaSello, horaSello, forzarSaldoNegativo = false, metaFotos }, fotos, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     assertDron(aspersion);
+    // Reintento desde la cola del celular (sin señal la respuesta pudo no llegar): mismo sello ya registrado = ya está hecho.
+    if (aspersion.selloId) {
+      const previo = await AspersionSello.findByPk(aspersion.selloId);
+      if (previo && previo.serial === String(serial || '').trim() && String(previo.fechaSello).slice(0, 10) === fechaSello && previo.horaSello === horaSello) {
+        return { requiereConfirmacion: false, advertencias: [], aspersion: await this.getDetalle(uuid, user), yaRegistrado: true };
+      }
+    }
     assertProgramada(aspersion);
     if (aspersion.selloId) throw ApiError.conflict('La mezcla de esta aspersión ya está preparada y sellada');
     if (!aspersion.componentes?.length) throw ApiError.badRequest('Esta aspersión no tiene insumos guardados — vuelve a programarla');
@@ -1418,8 +1425,10 @@ export const aspersionProgramacionService = {
   },
 
   // Verificación del sello antes de asperjar (o de reanudar una parte restante): foto nueva + NORMAL / NOVEDAD.
-  async verificarSello(uuid, { resultado, observacion, metaFotos }, fotos, actorId, user) {
+  async verificarSello(uuid, { resultado, observacion, metaFotos, uuid: verificacionUuid }, fotos, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
+    // `uuid` lo genera el celular: si la verificación ya llegó (reintento de la cola sin señal), no se repite.
+    if (verificacionUuid && (await AspersionSelloVerificacion.findOne({ where: { uuid: verificacionUuid } }))) return this.getDetalle(uuid, user);
     assertDron(aspersion);
     assertProgramada(aspersion);
     if (!estaPreparada(aspersion)) throw ApiError.badRequest('La mezcla de esta aspersión todavía no está preparada y sellada');
@@ -1430,6 +1439,7 @@ export const aspersionProgramacionService = {
     await sequelize.transaction(async (t) => {
       await AspersionSelloVerificacion.create(
         {
+          ...(verificacionUuid ? { uuid: verificacionUuid } : {}),
           aspersionProgramacionId: aspersion.id,
           selloId: aspersion.selloId,
           resultado,

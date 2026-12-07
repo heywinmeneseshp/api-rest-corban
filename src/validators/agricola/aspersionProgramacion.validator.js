@@ -216,6 +216,7 @@ export const prepararAspersionSchema = Joi.object({
 export const verificarSelloSchema = Joi.object({
   body: Joi.object({
     resultado: Joi.string().valid('NORMAL', 'NOVEDAD').required(),
+    uuid: Joi.string().guid({ version: 'uuidv4' }).allow('', null),
     observacion: Joi.string().trim().max(1000).allow('', null),
     metaFotos: Joi.string().max(4000).allow('', null),
   }),
