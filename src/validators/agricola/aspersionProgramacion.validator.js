@@ -229,5 +229,5 @@ export const resolverNovedadSchema = Joi.object({
 export const fotoSelloSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({ fotoUuid: uuidParam }),
-  query: Joi.object({}),
+  query: Joi.object({ i: Joi.number().integer().min(0).max(2).default(0) }),
 });

@@ -104,7 +104,7 @@ export const aspersionProgramacionController = {
 
   // Dron: preparar y sellar la mezcla (sale de inventario), verificar el sello, resolver novedades.
   preparar: asyncHandler(async (req, res) => {
-    const r = await aspersionProgramacionService.preparar(req.params.uuid, req.body, req.file, req.user?.id, req.user);
+    const r = await aspersionProgramacionService.preparar(req.params.uuid, req.body, req.files, req.user?.id, req.user);
     if (r.requiereConfirmacion) {
       return ApiResponse.send(res, { message: 'Stock insuficiente en uno o más insumos — confirma para continuar', data: r });
     }
@@ -117,7 +117,7 @@ export const aspersionProgramacionController = {
   }),
 
   verificarSello: asyncHandler(async (req, res) => {
-    const data = await aspersionProgramacionService.verificarSello(req.params.uuid, req.body, req.file, req.user?.id, req.user);
+    const data = await aspersionProgramacionService.verificarSello(req.params.uuid, req.body, req.files, req.user?.id, req.user);
     ApiResponse.send(res, { message: req.body.resultado === 'NOVEDAD' ? 'Novedad registrada: la aspersión quedó bloqueada' : 'Sello verificado', data });
   }),
 
@@ -127,7 +127,7 @@ export const aspersionProgramacionController = {
   }),
 
   fotoSello: asyncHandler(async (req, res) => {
-    const { stream, mimeType, nombre } = await aspersionProgramacionService.fotoSello(req.params.fotoUuid);
+    const { stream, mimeType, nombre } = await aspersionProgramacionService.fotoSello(req.params.fotoUuid, Number(req.query.i) || 0);
     res.setHeader('Content-Type', mimeType || 'image/jpeg');
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(nombre || 'sello')}"`);
     stream.pipe(res);

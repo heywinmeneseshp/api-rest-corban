@@ -16,6 +16,8 @@ AspersionSelloVerificacion.init(
     idDrive: { type: DataTypes.STRING(100), allowNull: false, field: 'id_drive' },
     urlDrive: { type: DataTypes.STRING(500), allowNull: true, field: 'url_drive' },
     nombreDrive: { type: DataTypes.STRING(255), allowNull: true, field: 'nombre_drive' },
+    // Fotos adicionales (hasta 2 más): [{ idDrive, urlDrive, nombreDrive }].
+    fotosExtra: { type: DataTypes.JSON, allowNull: true, field: 'fotos_extra' },
     resueltaPorId: { type: DataTypes.INTEGER, allowNull: true, field: 'resuelta_por_id' },
     resueltaEn: { type: DataTypes.DATE, allowNull: true, field: 'resuelta_en' },
     resolucion: { type: DataTypes.TEXT, allowNull: true },

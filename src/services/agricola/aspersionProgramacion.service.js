@@ -565,6 +565,23 @@ function assertNoPreparada(aspersion, accion = 'modificarla') {
   }
 }
 
+// De 1 a 3 fotos del sello (la primera es obligatoria).
+function validarFotosSello(fotos) {
+  const archivos = (Array.isArray(fotos) ? fotos : fotos ? [fotos] : []).filter((f) => f?.buffer?.length);
+  if (!archivos.length) throw ApiError.badRequest('Toma la foto del sello');
+  if (archivos.length > 3) throw ApiError.badRequest('Máximo 3 fotos del sello');
+  return archivos;
+}
+
+async function subirFotosSello(numero, tipo, archivos) {
+  const subidas = [];
+  for (const f of archivos) {
+    const s = await cargarFotoSelloAspersion({ aspersionNumero: numero, tipo }, f);
+    subidas.push({ idDrive: s.idDrive, urlDrive: s.urlDrive, nombreDrive: s.nombreDrive });
+  }
+  return subidas;
+}
+
 function assertDron(aspersion) {
   if (!esDron(aspersion)) throw ApiError.badRequest('La preparación con sello solo aplica a aspersiones con dron');
 }
@@ -592,10 +609,12 @@ async function infoSello(aspersion, { transaction } = {}) {
     selladoPor: sello.selladoPor,
     selladoEn: sello.get('created_at') ?? sello.createdAt,
     fotoUuid: sello.uuid,
+    fotos: 1 + (sello.fotosExtra?.length || 0),
     verificaciones: verificaciones.map((v) => ({
       uuid: v.uuid,
       resultado: v.resultado,
       observacion: v.observacion,
+      fotos: 1 + (v.fotosExtra?.length || 0),
       verificadoPor: v.verificadoPor,
       verificadoEn: v.get('created_at') ?? v.createdAt,
       resueltaEn: v.resueltaEn,
@@ -1271,13 +1290,13 @@ export const aspersionProgramacionService = {
 
   // Prepara la mezcla de una aspersión con dron: sale de inventario TODA la mezcla programada (y la de sus partes pendientes ya
   // divididas no, cada parte es su propia aspersión) y se registra el sello (serial, fecha, hora y foto).
-  async preparar(uuid, { serial, fechaSello, horaSello, forzarSaldoNegativo = false }, foto, actorId, user) {
+  async preparar(uuid, { serial, fechaSello, horaSello, forzarSaldoNegativo = false }, fotos, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     assertDron(aspersion);
     assertProgramada(aspersion);
     if (aspersion.selloId) throw ApiError.conflict('La mezcla de esta aspersión ya está preparada y sellada');
     if (!aspersion.componentes?.length) throw ApiError.badRequest('Esta aspersión no tiene insumos guardados — vuelve a programarla');
-    if (!foto?.buffer?.length) throw ApiError.badRequest('Toma la foto del sello');
+    const archivos = validarFotosSello(fotos);
     if (!String(serial || '').trim()) throw ApiError.badRequest('Escribe el serial del sello');
 
     try {
@@ -1289,16 +1308,15 @@ export const aspersionProgramacionService = {
         if (!fresh.insumosDescontados) await descontarFilas(fresh, fresh.componentes, fresh.numero, actorId, advertencias, t, 'Preparación de mezcla');
         if (advertencias.length > 0 && !forzarSaldoNegativo) throw new RequiereConfirmacionStockError(advertencias);
 
-        const subida = await cargarFotoSelloAspersion({ aspersionNumero: fresh.numero, tipo: 'sello' }, foto);
+        const [principal, ...extra] = await subirFotosSello(fresh.numero, 'sello', archivos);
         const sello = await AspersionSello.create(
           {
             aspersionProgramacionId: fresh.id,
             serial: String(serial).trim().slice(0, 100),
             fechaSello,
             horaSello,
-            idDrive: subida.idDrive,
-            urlDrive: subida.urlDrive,
-            nombreDrive: subida.nombreDrive,
+            ...principal,
+            fotosExtra: extra.length ? extra : null,
             createdBy: actorId,
           },
           { transaction: t },
@@ -1373,15 +1391,15 @@ export const aspersionProgramacionService = {
   },
 
   // Verificación del sello antes de asperjar (o de reanudar una parte restante): foto nueva + NORMAL / NOVEDAD.
-  async verificarSello(uuid, { resultado, observacion }, foto, actorId, user) {
+  async verificarSello(uuid, { resultado, observacion }, fotos, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     assertDron(aspersion);
     assertProgramada(aspersion);
     if (!estaPreparada(aspersion)) throw ApiError.badRequest('La mezcla de esta aspersión todavía no está preparada y sellada');
     if (aspersion.bloqueadaSello) throw ApiError.badRequest('El sello tiene una novedad sin resolver: un supervisor debe resolverla primero');
-    if (!foto?.buffer?.length) throw ApiError.badRequest('Toma la foto del sello');
+    const archivos = validarFotosSello(fotos);
     if (resultado === 'NOVEDAD' && !String(observacion || '').trim()) throw ApiError.badRequest('Describe la novedad del sello');
-    const subida = await cargarFotoSelloAspersion({ aspersionNumero: aspersion.numero, tipo: 'verificacion' }, foto);
+    const [principal, ...extra] = await subirFotosSello(aspersion.numero, 'verificacion', archivos);
     await sequelize.transaction(async (t) => {
       await AspersionSelloVerificacion.create(
         {
@@ -1389,9 +1407,8 @@ export const aspersionProgramacionService = {
           selloId: aspersion.selloId,
           resultado,
           observacion: String(observacion || '').trim() || null,
-          idDrive: subida.idDrive,
-          urlDrive: subida.urlDrive,
-          nombreDrive: subida.nombreDrive,
+          ...principal,
+          fotosExtra: extra.length ? extra : null,
           createdBy: actorId,
         },
         { transaction: t },
@@ -1428,10 +1445,12 @@ export const aspersionProgramacionService = {
   },
 
   // Foto de un sello o de una verificación (solo para quienes resuelven novedades; quien verifica no ve la foto del sello).
-  async fotoSello(fotoUuid) {
+  // `indice`: 0 = la primera foto, 1 y 2 = las adicionales.
+  async fotoSello(fotoUuid, indice = 0) {
     const registro = (await AspersionSello.findOne({ where: { uuid: fotoUuid } })) || (await AspersionSelloVerificacion.findOne({ where: { uuid: fotoUuid } }));
-    if (!registro) throw ApiError.notFound('Foto no encontrada');
-    return descargarArchivoDeDrive(registro.idDrive);
+    const idDrive = indice ? registro?.fotosExtra?.[indice - 1]?.idDrive : registro?.idDrive;
+    if (!idDrive) throw ApiError.notFound('Foto no encontrada');
+    return descargarArchivoDeDrive(idDrive);
   },
 
   async cancelar(uuid, actorId, user) {
