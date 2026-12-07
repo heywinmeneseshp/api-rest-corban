@@ -16,6 +16,10 @@ ConteoInventario.init(
     observaciones: { type: DataTypes.TEXT, allowNull: true },
     motivoId: { type: DataTypes.INTEGER, allowNull: true, field: 'motivo_id' },
     cerradoAt: { type: DataTypes.DATE, allowNull: true, field: 'cerrado_at' },
+    // Envío a aprobación (estado POR_APROBAR) y motivo de la última devolución.
+    enviadoAt: { type: DataTypes.DATE, allowNull: true, field: 'enviado_at' },
+    enviadoBy: { type: DataTypes.INTEGER, allowNull: true, field: 'enviado_by' },
+    rechazo: { type: DataTypes.TEXT, allowNull: true },
     cerradoBy: { type: DataTypes.INTEGER, allowNull: true, field: 'cerrado_by' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },

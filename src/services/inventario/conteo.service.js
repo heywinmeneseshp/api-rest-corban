@@ -16,7 +16,11 @@ import { getPagination, buildPaginationMeta } from '../../utils/pagination.js';
 import { assertAlmacenPermitido, getAlmacenIdsPermitidas } from '../../utils/almacenScope.js';
 import { getExistencia } from './stock.helper.js';
 import { movimientoService } from './movimiento.service.js';
+import { pushService } from '../sistema/push.service.js';
+import { PERMISSIONS } from '../../constants/permissions.constants.js';
 
+// Flujo con aprobación: BORRADOR (se cuenta, web o celular) → POR_APROBAR (enviado) → CERRADO (quien tiene
+// `inventario.conteos.aprobar` lo aprueba y se aplican los ajustes) o vuelve a BORRADOR (devuelto, con el motivo en `rechazo`).
 // Conteo (toma de inventario físico) por almacén. Se crea en BORRADOR con los artículos del almacén y el saldo del sistema; se digita
 // lo contado y al CERRAR cada diferencia contra el saldo vigente se registra como un ajuste (entrada o salida) en el kárdex, de modo que
 // la existencia quede igual a lo contado. Los artículos ELABORADOS nunca tienen saldo propio y no entran.
@@ -93,6 +97,8 @@ export const conteoService = {
       categoria: c.categoria ? { uuid: c.categoria.uuid, nombre: c.categoria.nombre } : null,
       observaciones: c.observaciones,
       cerradoAt: c.cerradoAt,
+      enviadoAt: c.enviadoAt,
+      rechazo: c.rechazo,
       ...resumenDe(porConteo.get(c.id) || []),
     }));
     return { items, meta: buildPaginationMeta({ page, limit, total: count }) };
@@ -105,7 +111,7 @@ export const conteoService = {
       include: [{ model: Articulo, as: 'articulo', attributes: ['id', 'uuid', 'codigo', 'nombre'], include: incluirArticulo }],
     });
     // Saldo vigente (en vivo) mientras el conteo está abierto, para ver si hubo movimientos desde que se creó.
-    const existencias = conteo.estado === 'BORRADOR' ? await Existencia.findAll({ where: { almacenId: conteo.almacenId }, raw: true }) : [];
+    const existencias = conteo.estado !== 'CERRADO' ? await Existencia.findAll({ where: { almacenId: conteo.almacenId }, raw: true }) : [];
     const saldoVigente = new Map(existencias.map((e) => [e.articuloId, Number(e.saldo)]));
     const oculto = conteo.ciego && conteo.estado === 'BORRADOR'; // conteo ciego: no se muestra el saldo mientras se cuenta
 
@@ -141,6 +147,8 @@ export const conteoService = {
       motivo: conteo.motivo ? { uuid: conteo.motivo.uuid, nombre: conteo.motivo.nombre } : null,
       observaciones: conteo.observaciones,
       cerradoAt: conteo.cerradoAt,
+      enviadoAt: conteo.enviadoAt,
+      rechazo: conteo.rechazo,
       resumen: resumenDe(detalles),
       lineas,
     };
@@ -159,7 +167,7 @@ export const conteoService = {
     }
 
     // Un solo conteo abierto por almacén y categoría: evita dos personas contando lo mismo y ajustando dos veces.
-    const abierto = await ConteoInventario.findOne({ where: { almacenId: almacen.id, categoriaId, estado: 'BORRADOR' }, attributes: ['id'] });
+    const abierto = await ConteoInventario.findOne({ where: { almacenId: almacen.id, categoriaId, estado: { [Op.in]: ['BORRADOR', 'POR_APROBAR'] } }, attributes: ['id'] });
     if (abierto) {
       throw ApiError.badRequest(`Ya hay un conteo abierto (CNT-${String(abierto.id).padStart(5, '0')}) para ese almacén${categoriaId ? ' y categoría' : ''}. Ciérralo o anúlalo primero.`);
     }
@@ -221,10 +229,38 @@ export const conteoService = {
     return this.getByUuid(uuid, user);
   },
 
-  // Cierra el conteo: por cada artículo contado, compara con el saldo VIGENTE (con bloqueo) y registra el ajuste en el kárdex.
+  // Quien cuenta lo envía a aprobación: ya no se digita más hasta que lo aprueben o lo devuelvan.
+  async enviar(uuid, actorId, user) {
+    const conteo = await cargarConteo(uuid, user);
+    if (conteo.estado === 'POR_APROBAR') return this.getByUuid(uuid, user); // reintento desde el celular
+    if (conteo.estado !== 'BORRADOR') throw ApiError.badRequest('Solo se puede enviar a aprobación un conteo en borrador');
+    const contados = await ConteoInventarioDetalle.count({ where: { conteoId: conteo.id, cantidadContada: { [Op.not]: null } } });
+    if (!contados) throw ApiError.badRequest('Aún no has digitado ninguna cantidad contada');
+    await conteo.update({ estado: 'POR_APROBAR', enviadoAt: new Date(), enviadoBy: actorId, rechazo: null, updatedBy: actorId });
+    const documento = `CNT-${String(conteo.id).padStart(5, '0')}`;
+    pushService
+      .enviarAPermiso(PERMISSIONS.INVENTARIO_CONTEOS_APROBAR, {
+        titulo: `Conteo ${documento} por aprobar`,
+        cuerpo: `${conteo.almacen?.nombre || 'Almacén'}: ${contados} artículo(s) contados. Revisa y aprueba los ajustes.`,
+        data: { tipo: 'CONTEO_POR_APROBAR', conteoUuid: conteo.uuid },
+      })
+      .catch(() => {});
+    return this.getByUuid(uuid, user);
+  },
+
+  // Quien aprueba lo devuelve para corregir (vuelve a BORRADOR con el motivo).
+  async rechazar(uuid, { motivo }, actorId, user) {
+    const conteo = await cargarConteo(uuid, user);
+    if (conteo.estado !== 'POR_APROBAR') throw ApiError.badRequest('Solo se puede devolver un conteo que está por aprobar');
+    await conteo.update({ estado: 'BORRADOR', rechazo: String(motivo).trim(), updatedBy: actorId });
+    return this.getByUuid(uuid, user);
+  },
+
+  // Aprueba el conteo: por cada artículo contado, compara con el saldo VIGENTE (con bloqueo) y registra el ajuste en el kárdex.
   async cerrar(uuid, payload, actorId, user) {
     const conteo = await cargarConteo(uuid, user);
-    if (conteo.estado !== 'BORRADOR') throw ApiError.badRequest('El conteo ya no está en borrador');
+    if (conteo.estado === 'BORRADOR') throw ApiError.badRequest('Primero hay que enviar el conteo a aprobación');
+    if (conteo.estado !== 'POR_APROBAR') throw ApiError.badRequest('El conteo ya no está por aprobar');
     const motivo = await Motivo.findOne({ where: { uuid: payload.motivoUuid } });
     if (!motivo) throw ApiError.notFound('Motivo no encontrado');
     const detalles = await ConteoInventarioDetalle.findAll({
@@ -271,7 +307,7 @@ export const conteoService = {
 
   async anular(uuid, actorId, user) {
     const conteo = await cargarConteo(uuid, user);
-    if (conteo.estado !== 'BORRADOR') throw ApiError.badRequest('Solo se puede anular un conteo en borrador (uno cerrado ya generó ajustes)');
+    if (!['BORRADOR', 'POR_APROBAR'].includes(conteo.estado)) throw ApiError.badRequest('Solo se puede anular un conteo sin aprobar (uno cerrado ya generó ajustes)');
     await conteo.update({ estado: 'ANULADO', updatedBy: actorId });
     return { uuid: conteo.uuid, estado: 'ANULADO' };
   },

@@ -370,6 +370,7 @@ export const PERMISSIONS = {
   INVENTARIO_CONTEOS_VER: 'inventario.conteos.ver',
   INVENTARIO_CONTEOS_CREAR: 'inventario.conteos.crear',
   INVENTARIO_CONTEOS_CERRAR: 'inventario.conteos.cerrar',
+  INVENTARIO_CONTEOS_APROBAR: 'inventario.conteos.aprobar',
 
   // Inventarios - FASE 3: Mezclas y Elaboraciones
   INVENTARIO_MEZCLAS_VER: 'inventario.mezclas.ver',
@@ -702,6 +703,7 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.INVENTARIO_CONTEOS_VER, nombre: 'Ver conteos de inventario' },
   { codigo: PERMISSIONS.INVENTARIO_CONTEOS_CREAR, nombre: 'Crear y digitar conteos de inventario' },
   { codigo: PERMISSIONS.INVENTARIO_CONTEOS_CERRAR, nombre: 'Cerrar conteos de inventario (aplicar ajustes)' },
+  { codigo: PERMISSIONS.INVENTARIO_CONTEOS_APROBAR, nombre: 'Aprobar conteos de inventario (aplicar los ajustes) o devolverlos' },
   { codigo: PERMISSIONS.INVENTARIO_MEZCLAS_VER, nombre: 'Ver mezclas (Inventarios)' },
   { codigo: PERMISSIONS.INVENTARIO_MEZCLAS_CREAR, nombre: 'Crear mezclas' },
   { codigo: PERMISSIONS.INVENTARIO_MEZCLAS_EDITAR, nombre: 'Editar mezclas' },

@@ -7,7 +7,7 @@ export const listConteosSchema = Joi.object({
   params: Joi.object({}),
   query: Joi.object({
     almacenUuid: uuid,
-    estado: Joi.string().valid('BORRADOR', 'CERRADO', 'ANULADO'),
+    estado: Joi.string().valid('BORRADOR', 'POR_APROBAR', 'CERRADO', 'ANULADO'),
     page: Joi.number().integer().min(1),
     limit: Joi.number().integer().min(1).max(200),
   }),
@@ -58,3 +58,9 @@ export const cerrarConteoSchema = Joi.object({
 });
 
 export const anularConteoSchema = getConteoSchema;
+export const enviarConteoSchema = getConteoSchema;
+export const rechazarConteoSchema = Joi.object({
+  body: Joi.object({ motivo: Joi.string().trim().min(3).max(1000).required() }),
+  params: Joi.object({ uuid: uuid.required() }),
+  query: Joi.object({}),
+});

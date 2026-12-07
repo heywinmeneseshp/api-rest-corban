@@ -26,7 +26,17 @@ export const conteoController = {
 
   cerrar: asyncHandler(async (req, res) => {
     const data = await conteoService.cerrar(req.params.uuid, req.body, req.user?.id, req.user);
-    ApiResponse.send(res, { message: 'Conteo cerrado y ajustes aplicados', data });
+    ApiResponse.send(res, { message: 'Conteo aprobado y ajustes aplicados', data });
+  }),
+
+  enviar: asyncHandler(async (req, res) => {
+    const data = await conteoService.enviar(req.params.uuid, req.user?.id, req.user);
+    ApiResponse.send(res, { message: 'Conteo enviado a aprobación', data });
+  }),
+
+  rechazar: asyncHandler(async (req, res) => {
+    const data = await conteoService.rechazar(req.params.uuid, req.body, req.user?.id, req.user);
+    ApiResponse.send(res, { message: 'Conteo devuelto para corregir', data });
   }),
 
   anular: asyncHandler(async (req, res) => {
