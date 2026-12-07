@@ -613,7 +613,7 @@ function assertDron(aspersion) {
   if (!esDron(aspersion)) throw ApiError.badRequest('La preparación con sello solo aplica a aspersiones con dron');
 }
 
-// Estado del sello de una aspersión (para la pantalla). La foto del sello no se devuelve: solo la ven quienes resuelven novedades.
+// Estado del sello de una aspersión (para la pantalla). Las fotos se piden aparte (GET /sellos/fotos/:uuid?i=n).
 async function infoSello(aspersion, { transaction } = {}) {
   if (!aspersion.selloId) return null;
   const sello = await AspersionSello.findByPk(aspersion.selloId, {
@@ -1471,7 +1471,7 @@ export const aspersionProgramacionService = {
     return this.getDetalle(uuid, user);
   },
 
-  // Foto de un sello o de una verificación (solo para quienes resuelven novedades; quien verifica no ve la foto del sello).
+  // Foto de un sello o de una verificación (la ven quienes verifican/ejecutan y quienes resuelven novedades).
   // `indice`: 0 = la primera foto, 1 y 2 = las adicionales.
   async fotoSello(fotoUuid, indice = 0) {
     const registro = (await AspersionSello.findOne({ where: { uuid: fotoUuid } })) || (await AspersionSelloVerificacion.findOne({ where: { uuid: fotoUuid } }));
