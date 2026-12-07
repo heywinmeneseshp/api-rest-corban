@@ -843,6 +843,9 @@ export const setupAssociations = () => {
   AspersionProgramacion.hasMany(AspersionSelloVerificacion, { foreignKey: 'aspersionProgramacionId', as: 'verificacionesSello' });
   AspersionSelloVerificacion.belongsTo(User, { foreignKey: 'createdBy', as: 'verificadoPor' });
   AspersionSello.belongsTo(User, { foreignKey: 'createdBy', as: 'selladoPor' });
+  AspersionSello.belongsTo(AspersionProgramacion, { foreignKey: 'aspersionProgramacionId', as: 'aspersion' });
+  AspersionSelloVerificacion.belongsTo(User, { foreignKey: 'resueltaPorId', as: 'resueltaPor' });
+  AspersionSelloVerificacion.belongsTo(AspersionProgramacion, { foreignKey: 'aspersionProgramacionId', as: 'aspersion' });
   withAuditAssociations(AspersionProgramacion);
 
   // Snapshot editable por línea de "cuánto insumo se va a consumir" (ver

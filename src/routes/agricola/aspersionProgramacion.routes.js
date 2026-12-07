@@ -89,6 +89,7 @@ router.post('/:uuid/revertir-preparacion', auth, permission(PERMISSIONS.SANIDAD_
 router.post('/:uuid/verificar-sello', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VERIFICAR_SELLO), uploadFotoSello, validate(verificarSelloSchema), aspersionProgramacionController.verificarSello);
 router.post('/:uuid/resolver-novedad', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_RESOLVER_NOVEDAD), validate(resolverNovedadSchema), aspersionProgramacionController.resolverNovedad);
 // Fotos del sello: las ven quienes verifican/ejecutan (para comparar con el sello actual) y quienes resuelven novedades.
+router.get('/sellos/trazabilidad', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_RESOLVER_NOVEDAD, PERMISSIONS.SANIDAD_ASPERSIONES_VERIFICAR_SELLO, PERMISSIONS.SANIDAD_ASPERSIONES_PREPARAR), aspersionProgramacionController.trazabilidadSellos);
 router.get('/sellos/fotos/:fotoUuid', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_RESOLVER_NOVEDAD, PERMISSIONS.SANIDAD_ASPERSIONES_VERIFICAR_SELLO, PERMISSIONS.SANIDAD_ASPERSIONES_EJECUTAR), validate(fotoSelloSchema), aspersionProgramacionController.fotoSello);
 router.post('/:uuid/ejecutar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_EJECUTAR), validate(ejecutarAspersionSchema), aspersionProgramacionController.ejecutar);
 // Destinatarios sugeridos (resueltos de Configuración → Destinatarios para

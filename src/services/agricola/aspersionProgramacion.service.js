@@ -1471,6 +1471,72 @@ export const aspersionProgramacionService = {
     return this.getDetalle(uuid, user);
   },
 
+  // Trazabilidad de los sellos de dron: por cada sello, quién lo puso, en qué aspersión, cada verificación (con novedades y su
+  // resolución) y las partes que lo usaron (ejecutadas o pendientes). Si la preparación se revirtió, el sello queda como "revertido".
+  async trazabilidadSellos(query, user) {
+    const usuario = { model: User, attributes: ['uuid', 'nombre', 'apellido', 'usuario'] };
+    const permitidos = getAlmacenIdsPermitidas(user);
+    const whereAsp = {};
+    if (permitidos !== null && permitidos !== undefined) whereAsp.almacenId = { [Op.in]: permitidos };
+    const where = {};
+    if (query.fechaDesde || query.fechaHasta) {
+      where.fechaSello = {};
+      if (query.fechaDesde) where.fechaSello[Op.gte] = query.fechaDesde;
+      if (query.fechaHasta) where.fechaSello[Op.lte] = query.fechaHasta;
+    }
+    const busqueda = String(query.search || '').trim();
+    if (busqueda) where[Op.or] = [{ serial: { [Op.like]: `%${busqueda}%` } }, { '$aspersion.numero$': { [Op.like]: `%${busqueda}%` } }];
+    const sellos = await AspersionSello.findAll({
+      where,
+      include: [
+        { ...usuario, as: 'selladoPor' },
+        { model: AspersionProgramacion, as: 'aspersion', where: whereAsp, paranoid: false, attributes: ['uuid', 'numero', 'fincaId'], include: [{ model: Finca, as: 'finca', attributes: ['nombre'] }] },
+      ],
+      order: [['fechaSello', 'DESC'], ['id', 'DESC']],
+      limit: 300,
+    });
+    if (!sellos.length) return [];
+    const ids = sellos.map((s) => s.id);
+    const atributosParte = ['id', 'uuid', 'numero', 'estado', 'cicloParte', 'fecha', 'fechaEjecucion', 'hectareas', 'bloqueadaSello', 'selloId'];
+    const [verificaciones, partes] = await Promise.all([
+      AspersionSelloVerificacion.findAll({
+        where: { selloId: { [Op.in]: ids } },
+        include: [{ ...usuario, as: 'verificadoPor' }, { ...usuario, as: 'resueltaPor' }, { model: AspersionProgramacion, as: 'aspersion', paranoid: false, attributes: ['numero', 'cicloParte'] }],
+        order: [['id', 'ASC']],
+      }),
+      AspersionProgramacion.findAll({ where: { selloId: { [Op.in]: ids } }, attributes: atributosParte, order: [['cicloParte', 'ASC'], ['id', 'ASC']] }),
+    ]);
+    return sellos.map((s) => {
+      const usos = partes.filter((p) => p.selloId === s.id);
+      return {
+        uuid: s.uuid,
+        serial: s.serial,
+        fechaSello: s.fechaSello,
+        horaSello: s.horaSello,
+        fotos: 1 + (s.fotosExtra?.length || 0),
+        selladoPor: s.selladoPor,
+        selladoEn: s.get('created_at') ?? s.createdAt,
+        aspersion: { uuid: s.aspersion?.uuid, numero: s.aspersion?.numero, finca: s.aspersion?.finca?.nombre },
+        estado: !usos.length ? 'REVERTIDO' : usos.some((p) => p.bloqueadaSello) ? 'BLOQUEADO' : usos.every((p) => p.estado === 'EJECUTADA') ? 'USADO' : 'EN_USO',
+        verificaciones: verificaciones
+          .filter((v) => v.selloId === s.id)
+          .map((v) => ({
+            uuid: v.uuid,
+            resultado: v.resultado,
+            observacion: v.observacion,
+            fotos: 1 + (v.fotosExtra?.length || 0),
+            verificadoPor: v.verificadoPor,
+            verificadoEn: v.get('created_at') ?? v.createdAt,
+            resueltaPor: v.resueltaPor,
+            resueltaEn: v.resueltaEn,
+            resolucion: v.resolucion,
+            aspersionNumero: v.aspersion?.numero,
+          })),
+        partes: usos.map((p) => ({ uuid: p.uuid, numero: p.numero, estado: p.estado, cicloParte: p.cicloParte, fechaEjecucion: p.fechaEjecucion, hectareas: p.hectareas })),
+      };
+    });
+  },
+
   // Foto de un sello o de una verificación (la ven quienes verifican/ejecutan y quienes resuelven novedades).
   // `indice`: 0 = la primera foto, 1 y 2 = las adicionales.
   async fotoSello(fotoUuid, indice = 0) {

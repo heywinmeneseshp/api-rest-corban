@@ -126,6 +126,10 @@ export const aspersionProgramacionController = {
     ApiResponse.send(res, { message: 'Novedad resuelta', data });
   }),
 
+  trazabilidadSellos: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { data: await aspersionProgramacionService.trazabilidadSellos(req.query, req.user) });
+  }),
+
   fotoSello: asyncHandler(async (req, res) => {
     const { stream, mimeType, nombre } = await aspersionProgramacionService.fotoSello(req.params.fotoUuid, Number(req.query.i) || 0);
     res.setHeader('Content-Type', mimeType || 'image/jpeg');
