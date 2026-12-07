@@ -167,3 +167,13 @@ export const uploadAdjuntosMantenimiento = multer({
     else cb(Object.assign(new Error('Formato no soportado. Usa imágenes (JPG, PNG, WEBP, HEIC) o PDF'), { statusCode: 400 }));
   },
 }).array('archivos', 10);
+
+// Foto del sello de la mezcla (aspersión con dron): una imagen en el campo `foto`.
+export const uploadFotoSello = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_IMAGE_MIME.includes(file.mimetype)) cb(null, true);
+    else cb(Object.assign(new Error('La foto del sello debe ser una imagen (JPG, PNG, WEBP o HEIC)'), { statusCode: 400 }));
+  },
+}).single('foto');

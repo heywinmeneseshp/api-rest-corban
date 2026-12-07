@@ -15,6 +15,8 @@ import {
   ComprobanteAspersionParte,
   AspersionProgramacion,
   AspersionProgramacionComponente,
+  AspersionSello,
+  AspersionSelloVerificacion,
   User,
   Role,
   Pista,
@@ -34,6 +36,7 @@ import { resolverDestinatarios } from '../../utils/resolverDestinatarios.js';
 import { assertAlmacenPermitido, getAlmacenIdsPermitidas } from '../../utils/almacenScope.js';
 import { parseBulkFile } from '../../utils/bulkFileParser.js';
 import { comprobanteAspersionService } from './comprobanteAspersion.service.js';
+import { cargarFotoSelloAspersion, descargarArchivoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 import { ordenarComponentesReceta } from '../../utils/ordenReceta.js';
 import { Op } from 'sequelize';
 
@@ -433,6 +436,10 @@ async function dividirParteParcial(fresh, aplicadas, fechaRestante, actorId, { t
       revisadoEn: fresh.revisadoEn ?? null,
       correoEnviadoEn: fresh.correoEnviadoEn ?? null,
       insumosDescontados: Boolean(fresh.insumosDescontados || prepararTodo),
+      // Dron: la parte restante es la misma mezcla sellada; se vuelve a verificar el sello antes de reanudar.
+      selloId: fresh.selloId ?? null,
+      preparadoPorId: fresh.preparadoPorId ?? null,
+      preparadoEn: fresh.preparadoEn ?? null,
       comprobanteParcialId: fresh.comprobanteParcialId ?? null,
       representanteCorbanaNombre: fresh.representanteCorbanaNombre,
       administradorFincaNombre: fresh.administradorFincaNombre,
@@ -510,6 +517,93 @@ function assertNoRevisada(aspersion, accion = 'editarla') {
   if (aspersion.revisadoPorId) {
     throw ApiError.badRequest(`Esta aspersión ya está revisada: quita la revisión para ${accion}`);
   }
+}
+
+// Salida de inventario de las filas de insumos de una aspersión (documento = n.º de la aspersión). Se consume EXACTAMENTE la cantidad
+// guardada; los elaborados se descuentan por su receta (stock.helper.js#consumirStockConReceta).
+async function descontarFilas(aspersion, filas, documento, actorId, advertencias, t, prefijoObs = 'Aspersión') {
+  for (const fila of filas) {
+    const cantidadBase = await convertirACantidadBase(fila.articulo, fila.unidadId, Number(fila.cantidad), { transaction: t });
+    await consumirStockConReceta(aspersion.almacenId, fila.articulo, cantidadBase, {
+      transaction: t,
+      forzarSaldoNegativo: true,
+      advertencias,
+      onLeafConsumido: async (leafArticulo, leafCantidadBase) => {
+        const costoUnit = Number(leafArticulo.costoCompra || 0);
+        await MovimientoInventario.create(
+          {
+            documento,
+            tipo: 'SALIDA',
+            fecha: new Date().toISOString().slice(0, 10),
+            almacenId: aspersion.almacenId,
+            articuloId: leafArticulo.id,
+            cantidad: leafCantidadBase,
+            cantidadBase: leafCantidadBase,
+            unidadId: leafArticulo.unidadMedidaId || null,
+            costoUnitario: costoUnit,
+            costoTotal: costoUnit * leafCantidadBase,
+            observaciones: `${prefijoObs} ${documento} — finca ${aspersion.finca?.nombre || ''} — insumo ${leafArticulo.nombre}`,
+            usuarioId: actorId,
+          },
+          { transaction: t },
+        );
+      },
+    });
+  }
+}
+
+// ─── Dron: mezcla preparada y sellada ───
+// Con dron la mezcla sale de inventario al PREPARARLA (no al ejecutar) y se sella. Antes de ejecutar cada parte, alguien verifica el
+// sello con una foto nueva; la parte restante de una ejecución suspendida hereda el sello y pide verificarlo otra vez.
+const esDron = (a) => a?.medio === 'DRON';
+const estaPreparada = (a) => Boolean(a?.selloId && a?.insumosDescontados);
+
+// La mezcla ya salió de inventario y está sellada: no se edita, elimina ni cancela sin revertir antes la preparación.
+function assertNoPreparada(aspersion, accion = 'modificarla') {
+  if (estaPreparada(aspersion) && aspersion.estado === 'PROGRAMADA') {
+    throw ApiError.badRequest(`La mezcla de esta aspersión ya está preparada y sellada: revierte la preparación para ${accion}`);
+  }
+}
+
+function assertDron(aspersion) {
+  if (!esDron(aspersion)) throw ApiError.badRequest('La preparación con sello solo aplica a aspersiones con dron');
+}
+
+// Estado del sello de una aspersión (para la pantalla). La foto del sello no se devuelve: solo la ven quienes resuelven novedades.
+async function infoSello(aspersion, { transaction } = {}) {
+  if (!aspersion.selloId) return null;
+  const sello = await AspersionSello.findByPk(aspersion.selloId, {
+    include: [{ model: User, as: 'selladoPor', attributes: ['uuid', 'nombre', 'apellido', 'usuario'] }],
+    transaction,
+  });
+  if (!sello) return null;
+  const verificaciones = await AspersionSelloVerificacion.findAll({
+    where: { aspersionProgramacionId: aspersion.id },
+    include: [{ model: User, as: 'verificadoPor', attributes: ['uuid', 'nombre', 'apellido', 'usuario'] }],
+    order: [['id', 'DESC']],
+    transaction,
+  });
+  const ultima = verificaciones[0] || null;
+  return {
+    uuid: sello.uuid,
+    serial: sello.serial,
+    fechaSello: sello.fechaSello,
+    horaSello: sello.horaSello,
+    selladoPor: sello.selladoPor,
+    selladoEn: sello.get('created_at') ?? sello.createdAt,
+    fotoUuid: sello.uuid,
+    verificaciones: verificaciones.map((v) => ({
+      uuid: v.uuid,
+      resultado: v.resultado,
+      observacion: v.observacion,
+      verificadoPor: v.verificadoPor,
+      verificadoEn: v.get('created_at') ?? v.createdAt,
+      resueltaEn: v.resueltaEn,
+      resolucion: v.resolucion,
+    })),
+    // Lista para asperjar: la última verificación de ESTA parte es normal y no está bloqueada.
+    verificada: ultima?.resultado === 'NORMAL' && !aspersion.bloqueadaSello,
+  };
 }
 
 function assertProgramada(aspersion) {
@@ -614,6 +708,7 @@ export const aspersionProgramacionService = {
       orden: query.orden,
     });
     await adjuntarGalonesProgramados(rows);
+    for (const a of rows) if (a.selloId) a.setDataValue('sello', await infoSello(a));
     return { items: rows, meta: buildPaginationMeta({ page, limit, total: count }) };
   },
 
@@ -641,6 +736,7 @@ export const aspersionProgramacionService = {
       order: [['createdAt', 'DESC'], ['id', 'DESC']],
     });
     aspersion.setDataValue('historialCantidades', historial);
+    aspersion.setDataValue('sello', await infoSello(aspersion));
     const kilogramo = await UnidadMedida.findOne({ where: { nombre: 'Kilogramo' }, attributes: ['id'] });
     for (const c of aspersion.componentes || []) {
       c.setDataValue('pasoRedondeo', await pasoRedondeoComponente(c));
@@ -932,6 +1028,7 @@ export const aspersionProgramacionService = {
     const aspersion = await this.getByUuid(uuid, user);
     assertProgramada(aspersion);
     assertNoRevisada(aspersion);
+    assertNoPreparada(aspersion, 'editarla');
     const partes = validarPartes(payload.partes, payload.hectareas ?? aspersion.hectareas, payload.fecha ?? aspersion.fecha);
 
     const data = { updatedBy: actorId };
@@ -1018,6 +1115,7 @@ export const aspersionProgramacionService = {
     const aspersion = await this.getByUuid(aspersionUuid, user);
     assertProgramada(aspersion);
     assertNoRevisada(aspersion);
+    assertNoPreparada(aspersion);
 
     const componente = await aspersionProgramacionRepository.findComponenteByUuid(componenteUuid);
     if (!componente || componente.aspersionProgramacionId !== aspersion.id) {
@@ -1045,6 +1143,7 @@ export const aspersionProgramacionService = {
     const aspersion = await this.getByUuid(uuid, user);
     assertProgramada(aspersion);
     assertNoRevisada(aspersion, 'eliminarla');
+    assertNoPreparada(aspersion, 'eliminarla');
     await aspersionProgramacionRepository.softDelete(aspersion, actorId);
   },
 
@@ -1148,14 +1247,16 @@ export const aspersionProgramacionService = {
         );
         // Si hoy se preparó toda la mezcla, la parte restante tenía los insumos descontados: al devolverlos, vuelve a descontarlos.
         await AspersionProgramacion.update(
-          { insumosDescontados: false },
+          { insumosDescontados: false, selloId: null, preparadoPorId: null, preparadoEn: null, bloqueadaSello: false },
           { where: { comprobanteParcialId: comprobante.id, estado: 'PROGRAMADA', insumosDescontados: true }, transaction: t },
         );
       }
 
+      // Dron: con la reversión vuelve al inventario la mezcla preparada; queda programada otra vez, sin preparar ni sello.
+      const sinPreparacion = aspersion.selloId && salidas.length ? { insumosDescontados: false, selloId: null, preparadoPorId: null, preparadoEn: null, bloqueadaSello: false } : {};
       await aspersionProgramacionRepository.update(
         aspersion,
-        { estado: 'PROGRAMADA', fechaEjecucion: null, movimientoDocumento: null, updatedBy: actorId },
+        { estado: 'PROGRAMADA', fechaEjecucion: null, movimientoDocumento: null, ...sinPreparacion, updatedBy: actorId },
         { transaction: t },
       );
       return {
@@ -1166,9 +1267,177 @@ export const aspersionProgramacionService = {
     });
   },
 
+  // ─── Dron: preparar y sellar la mezcla, verificar el sello ───
+
+  // Prepara la mezcla de una aspersión con dron: sale de inventario TODA la mezcla programada (y la de sus partes pendientes ya
+  // divididas no, cada parte es su propia aspersión) y se registra el sello (serial, fecha, hora y foto).
+  async preparar(uuid, { serial, fechaSello, horaSello, forzarSaldoNegativo = false }, foto, actorId, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    assertDron(aspersion);
+    assertProgramada(aspersion);
+    if (aspersion.selloId) throw ApiError.conflict('La mezcla de esta aspersión ya está preparada y sellada');
+    if (!aspersion.componentes?.length) throw ApiError.badRequest('Esta aspersión no tiene insumos guardados — vuelve a programarla');
+    if (!foto?.buffer?.length) throw ApiError.badRequest('Toma la foto del sello');
+    if (!String(serial || '').trim()) throw ApiError.badRequest('Escribe el serial del sello');
+
+    try {
+      return await sequelize.transaction(async (t) => {
+        const fresh = await aspersionProgramacionRepository.findByUuid(uuid, { transaction: t });
+        if (fresh.estado !== 'PROGRAMADA' || fresh.selloId) throw ApiError.conflict('Esta aspersión ya fue preparada o procesada');
+        const advertencias = [];
+        // Una parte restante que ya trae la mezcla descontada (ejecución parcial anterior) solo se sella, no descuenta otra vez.
+        if (!fresh.insumosDescontados) await descontarFilas(fresh, fresh.componentes, fresh.numero, actorId, advertencias, t, 'Preparación de mezcla');
+        if (advertencias.length > 0 && !forzarSaldoNegativo) throw new RequiereConfirmacionStockError(advertencias);
+
+        const subida = await cargarFotoSelloAspersion({ aspersionNumero: fresh.numero, tipo: 'sello' }, foto);
+        const sello = await AspersionSello.create(
+          {
+            aspersionProgramacionId: fresh.id,
+            serial: String(serial).trim().slice(0, 100),
+            fechaSello,
+            horaSello,
+            idDrive: subida.idDrive,
+            urlDrive: subida.urlDrive,
+            nombreDrive: subida.nombreDrive,
+            createdBy: actorId,
+          },
+          { transaction: t },
+        );
+        await aspersionProgramacionRepository.update(
+          fresh,
+          { selloId: sello.id, insumosDescontados: true, preparadoPorId: actorId, preparadoEn: new Date(), bloqueadaSello: false, updatedBy: actorId },
+          { transaction: t },
+        );
+        return { requiereConfirmacion: false, advertencias: [], aspersion: await this.getDetalleTx(uuid, t) };
+      });
+    } catch (err) {
+      if (err instanceof RequiereConfirmacionStockError) return { requiereConfirmacion: true, advertencias: err.advertencias, aspersion: null };
+      throw err;
+    }
+  },
+
+  // Detalle dentro de una transacción (sin pasar por el chequeo de almacén, ya hecho).
+  async getDetalleTx(uuid, transaction) {
+    const a = await aspersionProgramacionRepository.findByUuid(uuid, { transaction });
+    a.setDataValue('sello', await infoSello(a, { transaction }));
+    return a;
+  },
+
+  // Deshace la preparación (mezcla mal hecha, sello roto…): devuelve al inventario lo que salió al preparar y quita el sello. Solo
+  // mientras ninguna parte del sello se haya ejecutado.
+  async revertirPreparacion(uuid, { motivo }, actorId, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    assertDron(aspersion);
+    assertProgramada(aspersion);
+    if (!aspersion.selloId) throw ApiError.badRequest('Esta aspersión no tiene la mezcla preparada');
+    const sello = await AspersionSello.findByPk(aspersion.selloId);
+    if (sello.aspersionProgramacionId !== aspersion.id) {
+      throw ApiError.badRequest('Esta es la parte restante de una aspersión ya ejecutada: su mezcla se preparó antes y no se puede revertir aquí');
+    }
+    return sequelize.transaction(async (t) => {
+      const ejecutadas = await AspersionProgramacion.count({ where: { selloId: sello.id, estado: 'EJECUTADA' }, transaction: t });
+      if (ejecutadas) throw ApiError.badRequest('Ya se asperjó parte de esta mezcla: no se puede revertir la preparación');
+      const salidas = await MovimientoInventario.findAll({ where: { documento: aspersion.numero, tipo: 'SALIDA' }, transaction: t });
+      const hoy = new Date().toISOString().slice(0, 10);
+      for (const m of salidas) {
+        await MovimientoInventario.create(
+          {
+            documento: `${aspersion.numero}-RPREP`.slice(0, 50),
+            tipo: 'ENTRADA',
+            fecha: hoy,
+            almacenId: m.almacenId,
+            articuloId: m.articuloId,
+            cantidad: m.cantidad,
+            cantidadBase: m.cantidadBase,
+            unidadId: m.unidadId,
+            costoUnitario: m.costoUnitario,
+            costoTotal: m.costoTotal,
+            observaciones: `Reversión de la preparación de la mezcla ${aspersion.numero}: ${motivo}`.slice(0, 500),
+            usuarioId: actorId,
+          },
+          { transaction: t },
+        );
+        await registrarMovimientoEnCache(m.almacenId, m.articuloId, 'ENTRADA', m.cantidadBase, t);
+      }
+      // El documento de las salidas cambia para que una nueva preparación o la reversión de una ejecución no las vuelva a tomar.
+      if (salidas.length) {
+        await MovimientoInventario.update({ documento: `${aspersion.numero}-PREP0`.slice(0, 50) }, { where: { id: salidas.map((m) => m.id) }, transaction: t });
+      }
+      await aspersionProgramacionRepository.update(
+        aspersion,
+        { selloId: null, insumosDescontados: false, preparadoPorId: null, preparadoEn: null, bloqueadaSello: false, updatedBy: actorId },
+        { transaction: t },
+      );
+      return { aspersion: await this.getDetalleTx(uuid, t), devoluciones: salidas.length };
+    });
+  },
+
+  // Verificación del sello antes de asperjar (o de reanudar una parte restante): foto nueva + NORMAL / NOVEDAD.
+  async verificarSello(uuid, { resultado, observacion }, foto, actorId, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    assertDron(aspersion);
+    assertProgramada(aspersion);
+    if (!estaPreparada(aspersion)) throw ApiError.badRequest('La mezcla de esta aspersión todavía no está preparada y sellada');
+    if (aspersion.bloqueadaSello) throw ApiError.badRequest('El sello tiene una novedad sin resolver: un supervisor debe resolverla primero');
+    if (!foto?.buffer?.length) throw ApiError.badRequest('Toma la foto del sello');
+    if (resultado === 'NOVEDAD' && !String(observacion || '').trim()) throw ApiError.badRequest('Describe la novedad del sello');
+    const subida = await cargarFotoSelloAspersion({ aspersionNumero: aspersion.numero, tipo: 'verificacion' }, foto);
+    await sequelize.transaction(async (t) => {
+      await AspersionSelloVerificacion.create(
+        {
+          aspersionProgramacionId: aspersion.id,
+          selloId: aspersion.selloId,
+          resultado,
+          observacion: String(observacion || '').trim() || null,
+          idDrive: subida.idDrive,
+          urlDrive: subida.urlDrive,
+          nombreDrive: subida.nombreDrive,
+          createdBy: actorId,
+        },
+        { transaction: t },
+      );
+      if (resultado === 'NOVEDAD') await aspersionProgramacionRepository.update(aspersion, { bloqueadaSello: true, updatedBy: actorId }, { transaction: t });
+    });
+    if (resultado === 'NOVEDAD') {
+      pushService.enviarAPermiso(
+        PERMISSIONS.SANIDAD_ASPERSIONES_RESOLVER_NOVEDAD,
+        {
+          titulo: `Novedad en el sello de ${aspersion.numero}`,
+          cuerpo: `${aspersion.finca?.nombre || 'Finca'}: ${String(observacion).trim().slice(0, 120)}`,
+          data: { tipo: 'ASPERSION_SELLO_NOVEDAD', aspersionUuid: aspersion.uuid },
+        },
+        { fincaId: aspersion.fincaId ?? null, excluirUserId: actorId },
+      );
+    }
+    return this.getDetalle(uuid, user);
+  },
+
+  // Un supervisor resuelve la novedad: se desbloquea, pero hay que volver a verificar el sello (normal) antes de asperjar. Si el sello
+  // estaba adulterado de verdad, lo que corresponde es revertir la preparación.
+  async resolverNovedad(uuid, { resolucion }, actorId, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    if (!aspersion.bloqueadaSello) throw ApiError.badRequest('Esta aspersión no tiene novedades del sello pendientes');
+    await sequelize.transaction(async (t) => {
+      await AspersionSelloVerificacion.update(
+        { resueltaPorId: actorId, resueltaEn: new Date(), resolucion: String(resolucion).trim() },
+        { where: { aspersionProgramacionId: aspersion.id, resultado: 'NOVEDAD', resueltaEn: null }, transaction: t },
+      );
+      await aspersionProgramacionRepository.update(aspersion, { bloqueadaSello: false, updatedBy: actorId }, { transaction: t });
+    });
+    return this.getDetalle(uuid, user);
+  },
+
+  // Foto de un sello o de una verificación (solo para quienes resuelven novedades; quien verifica no ve la foto del sello).
+  async fotoSello(fotoUuid) {
+    const registro = (await AspersionSello.findOne({ where: { uuid: fotoUuid } })) || (await AspersionSelloVerificacion.findOne({ where: { uuid: fotoUuid } }));
+    if (!registro) throw ApiError.notFound('Foto no encontrada');
+    return descargarArchivoDeDrive(registro.idDrive);
+  },
+
   async cancelar(uuid, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     assertProgramada(aspersion);
+    assertNoPreparada(aspersion, 'cancelarla');
     // `correoEnviadoEn` se reinicia: el aviso que se había mandado ya no
     // aplica (la aspersión no va a pasar), así que el estado de envío
     // vuelve a "pendiente" — el correo de cancelación automático de abajo
@@ -1293,6 +1562,15 @@ export const aspersionProgramacionService = {
     if (!aspersion.componentes?.length) {
       throw ApiError.badRequest('Esta aspersión no tiene insumos guardados — vuelve a programarla');
     }
+    // Dron: solo con la mezcla preparada y el sello verificado (normal) para esta parte.
+    if (esDron(aspersion)) {
+      if (!estaPreparada(aspersion)) throw ApiError.badRequest('Primero prepara y sella la mezcla de esta aspersión con dron');
+      if (aspersion.bloqueadaSello) throw ApiError.badRequest('El sello de esta mezcla tiene una novedad sin resolver: la aspersión está bloqueada');
+      const sello = await infoSello(aspersion);
+      if (!sello?.verificada) throw ApiError.badRequest('Antes de asperjar verifica el sello de la mezcla (foto del sello y confirmación)');
+      if (insumosAdicionales?.length) throw ApiError.badRequest('La mezcla ya está preparada y sellada: no se pueden agregar insumos adicionales');
+      if (datosComprobante?.cantidadesAjustadas?.length) throw ApiError.badRequest('La mezcla ya está preparada y sellada: sus cantidades no se pueden modificar');
+    }
     // Flujo: Programada → Revisada → Enviada → Ejecutada. Solo se ejecuta con el aviso ya enviado, salvo los roles con el permiso
     // «ejecutar sin aviso» (p. ej. Director de Sanidad). El administrador siempre puede.
     const sinAvisoPermitido =
@@ -1391,34 +1669,7 @@ export const aspersionProgramacionService = {
           const restante = await aspersionProgramacionRepository.findByUuid(parteRestante.uuid, { transaction: t });
           aDescontar.push(...restante.componentes);
         }
-        for (const fila of aDescontar) {
-          const cantidadBase = await convertirACantidadBase(fila.articulo, fila.unidadId, Number(fila.cantidad), { transaction: t });
-          await consumirStockConReceta(fresh.almacenId, fila.articulo, cantidadBase, {
-            transaction: t,
-            forzarSaldoNegativo: true,
-            advertencias,
-            onLeafConsumido: async (leafArticulo, leafCantidadBase) => {
-              const costoUnit = Number(leafArticulo.costoCompra || 0);
-              await MovimientoInventario.create(
-                {
-                  documento,
-                  tipo: 'SALIDA',
-                  fecha: new Date().toISOString().slice(0, 10),
-                  almacenId: fresh.almacenId,
-                  articuloId: leafArticulo.id,
-                  cantidad: leafCantidadBase,
-                  cantidadBase: leafCantidadBase,
-                  unidadId: leafArticulo.unidadMedidaId || null,
-                  costoUnitario: costoUnit,
-                  costoTotal: costoUnit * leafCantidadBase,
-                  observaciones: `Aspersión ${documento} — finca ${fresh.finca?.nombre || ''} — insumo ${leafArticulo.nombre}`,
-                  usuarioId: actorId,
-                },
-                { transaction: t },
-              );
-            },
-          });
-        }
+        await descontarFilas(fresh, aDescontar, documento, actorId, advertencias, t);
 
         if (advertencias.length > 0 && !forzarSaldoNegativo) {
           throw new RequiereConfirmacionStockError(advertencias);

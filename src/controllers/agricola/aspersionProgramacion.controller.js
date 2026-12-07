@@ -102,6 +102,37 @@ export const aspersionProgramacionController = {
     });
   }),
 
+  // Dron: preparar y sellar la mezcla (sale de inventario), verificar el sello, resolver novedades.
+  preparar: asyncHandler(async (req, res) => {
+    const r = await aspersionProgramacionService.preparar(req.params.uuid, req.body, req.file, req.user?.id, req.user);
+    if (r.requiereConfirmacion) {
+      return ApiResponse.send(res, { message: 'Stock insuficiente en uno o más insumos — confirma para continuar', data: r });
+    }
+    ApiResponse.send(res, { message: 'Mezcla preparada y sellada (salida de inventario generada)', data: r });
+  }),
+
+  revertirPreparacion: asyncHandler(async (req, res) => {
+    const data = await aspersionProgramacionService.revertirPreparacion(req.params.uuid, req.body, req.user?.id, req.user);
+    ApiResponse.send(res, { message: 'Preparación revertida: la mezcla volvió al inventario', data });
+  }),
+
+  verificarSello: asyncHandler(async (req, res) => {
+    const data = await aspersionProgramacionService.verificarSello(req.params.uuid, req.body, req.file, req.user?.id, req.user);
+    ApiResponse.send(res, { message: req.body.resultado === 'NOVEDAD' ? 'Novedad registrada: la aspersión quedó bloqueada' : 'Sello verificado', data });
+  }),
+
+  resolverNovedad: asyncHandler(async (req, res) => {
+    const data = await aspersionProgramacionService.resolverNovedad(req.params.uuid, req.body, req.user?.id, req.user);
+    ApiResponse.send(res, { message: 'Novedad resuelta', data });
+  }),
+
+  fotoSello: asyncHandler(async (req, res) => {
+    const { stream, mimeType, nombre } = await aspersionProgramacionService.fotoSello(req.params.fotoUuid);
+    res.setHeader('Content-Type', mimeType || 'image/jpeg');
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(nombre || 'sello')}"`);
+    stream.pipe(res);
+  }),
+
   // Ciclo = una aplicación hecha en varias partes (días). Ver aspersionProgramacion.service.js.
   getCiclo: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { data: await aspersionProgramacionService.getCiclo(req.params.uuid, req.user) });

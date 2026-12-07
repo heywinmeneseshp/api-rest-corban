@@ -198,3 +198,36 @@ export const enviarCorreoAspersionSchema = Joi.object({
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
 });
+
+// ─── Dron: preparar / verificar el sello (multipart: los campos llegan como texto) ───
+export const prepararAspersionSchema = Joi.object({
+  body: Joi.object({
+    serial: Joi.string().trim().min(1).max(100).required(),
+    fechaSello: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).required(),
+    horaSello: Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/).required(),
+    forzarSaldoNegativo: Joi.boolean().truthy('true').falsy('false').default(false),
+  }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
+export const verificarSelloSchema = Joi.object({
+  body: Joi.object({
+    resultado: Joi.string().valid('NORMAL', 'NOVEDAD').required(),
+    observacion: Joi.string().trim().max(1000).allow('', null),
+  }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
+export const resolverNovedadSchema = Joi.object({
+  body: Joi.object({ resolucion: Joi.string().trim().min(3).max(1000).required() }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
+export const fotoSelloSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({ fotoUuid: uuidParam }),
+  query: Joi.object({}),
+});

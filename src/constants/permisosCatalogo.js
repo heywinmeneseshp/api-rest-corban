@@ -202,6 +202,9 @@ export const PERMISOS_CATALOGO = [
           especial('sanidad_vegetal.aspersiones.enviar_correo', 'Enviar el aviso de aspersión por correo'),
           especial('sanidad_vegetal.aspersiones.ejecutar_sin_aviso', 'Ejecutar sin haber enviado el aviso por correo'),
           especial('sanidad_vegetal.aspersiones.revisar', 'Marcar aspersiones como revisadas (su firma va en el aviso)'),
+          especial('sanidad_vegetal.aspersiones.preparar', 'Dron: preparar y sellar la mezcla (descuenta del inventario)', { sensible: true }),
+          especial('sanidad_vegetal.aspersiones.verificar_sello', 'Dron: verificar el sello antes de asperjar'),
+          especial('sanidad_vegetal.aspersiones.resolver_novedad', 'Dron: resolver novedades del sello y ver las fotos de los sellos'),
         ],
       },
       {

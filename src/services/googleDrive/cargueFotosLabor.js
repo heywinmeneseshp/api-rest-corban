@@ -265,6 +265,33 @@ export async function cargarFotosMezclaPrueba({ documento, mezclaNombre }, archi
   }
 }
 
+const MODULO_SELLOS = 'Sellos_Aspersion';
+
+// Foto del sello de la mezcla de una aspersión con dron (al sellar o al verificar). Jerarquía en Drive:
+// GOOGLE_DRIVE_FOLDER / Sellos_Aspersion / {aspersion} / {aspersion}_{tipo}_{fecha}_{id}.ext
+export async function cargarFotoSelloAspersion({ aspersionNumero, tipo }, archivo) {
+  if (!archivo?.buffer?.length) throw new Error('La foto del sello no tiene contenido');
+  const drive = getDrive();
+  const identificador = normalizarTexto(aspersionNumero) || 'sin_aspersion';
+  try {
+    const carpetaModuloId = await obtenerCarpetaModulo(MODULO_SELLOS);
+    const subcarpetaId = await obtenerOCrearCarpeta(identificador, carpetaModuloId);
+    const extension = path.extname(archivo.originalname || '').toLowerCase() || '.jpg';
+    const fecha = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const nombreArchivo = `${identificador}_${normalizarTexto(tipo) || 'sello'}_${fecha}_${Date.now().toString(36)}${extension}`;
+    const creado = await drive.files.create({
+      resource: { name: nombreArchivo, parents: [subcarpetaId] },
+      media: { mimeType: archivo.mimetype || 'image/jpeg', body: Readable.from(archivo.buffer) },
+      fields: 'id, webViewLink',
+      supportsAllDrives: true,
+    });
+    return { idDrive: creado.data.id, urlDrive: creado.data.webViewLink, nombreDrive: nombreArchivo };
+  } catch (error) {
+    logger.error('Error al subir la foto del sello a Google Drive', { message: error.message });
+    throw normalizarErrorGoogleDrive(error);
+  }
+}
+
 const MODULO_MANTENIMIENTO = 'Mantenimiento_Equipos';
 
 // Sube fotos, cartas o informes de UNA orden de mantenimiento. Jerarquía en Drive:
@@ -396,4 +423,4 @@ export async function subirRespaldo(nombre, stream) {
   }
 }
 
-export default { cargarFotosLaborCultural, cargarFotosMezclaPrueba, cargarAdjuntosMantenimiento, cargarFirmaUsuario, eliminarFotoDeDrive, descargarArchivoDeDrive, listarRespaldos, subirRespaldo };
+export default { cargarFotoSelloAspersion, cargarFotosLaborCultural, cargarFotosMezclaPrueba, cargarAdjuntosMantenimiento, cargarFirmaUsuario, eliminarFotoDeDrive, descargarArchivoDeDrive, listarRespaldos, subirRespaldo };

@@ -109,6 +109,8 @@ import { ConteoInventarioDetalle } from './models/conteoInventarioDetalle.model.
 import { Factura } from './models/factura.model.js';
 import { FacturaDetalle } from './models/facturaDetalle.model.js';
 import { AspersionProgramacion } from './models/aspersionProgramacion.model.js';
+import { AspersionSello } from './models/aspersionSello.model.js';
+import { AspersionSelloVerificacion } from './models/aspersionSelloVerificacion.model.js';
 import { AspersionProgramacionComponente } from './models/aspersionProgramacionComponente.model.js';
 import { ComprobanteAspersion } from './models/comprobanteAspersion.model.js';
 import { ComprobanteAspersionParticipante } from './models/comprobanteAspersionParticipante.model.js';
@@ -837,6 +839,10 @@ export const setupAssociations = () => {
   AspersionProgramacion.belongsTo(Almacen, { foreignKey: 'almacenId', as: 'almacen' });
   AspersionProgramacion.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
   AspersionProgramacion.belongsTo(User, { foreignKey: 'revisadoPorId', as: 'revisadoPor' });
+  AspersionProgramacion.belongsTo(AspersionSello, { foreignKey: 'selloId', as: 'sello' });
+  AspersionProgramacion.hasMany(AspersionSelloVerificacion, { foreignKey: 'aspersionProgramacionId', as: 'verificacionesSello' });
+  AspersionSelloVerificacion.belongsTo(User, { foreignKey: 'createdBy', as: 'verificadoPor' });
+  AspersionSello.belongsTo(User, { foreignKey: 'createdBy', as: 'selladoPor' });
   withAuditAssociations(AspersionProgramacion);
 
   // Snapshot editable por línea de "cuánto insumo se va a consumir" (ver
@@ -1007,6 +1013,8 @@ export {
   FacturaDetalle,
   AspersionProgramacion,
   AspersionProgramacionComponente,
+  AspersionSello,
+  AspersionSelloVerificacion,
   ComprobanteAspersion,
   ComprobanteAspersionParticipante,
   ComprobanteAspersionParte,

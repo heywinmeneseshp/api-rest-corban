@@ -50,6 +50,12 @@ AspersionProgramacion.init(
     // hacerse en varios días; FRAC cuenta el ciclo como UNA aplicación.
     cicloUuid: { type: DataTypes.UUID, allowNull: true, field: 'ciclo_uuid' },
     cicloParte: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1, field: 'ciclo_parte' },
+    // Dron: mezcla preparada y sellada (ya salió de inventario: insumosDescontados). El sello es del ciclo; la parte restante lo hereda.
+    selloId: { type: DataTypes.INTEGER, allowNull: true, field: 'sello_id' },
+    preparadoPorId: { type: DataTypes.INTEGER, allowNull: true, field: 'preparado_por_id' },
+    preparadoEn: { type: DataTypes.DATE, allowNull: true, field: 'preparado_en' },
+    // Verificación del sello con novedad: no se ejecuta hasta que un supervisor la resuelve.
+    bloqueadaSello: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'bloqueada_sello' },
     usuarioId: { type: DataTypes.INTEGER, allowNull: true, field: 'usuario_id' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },

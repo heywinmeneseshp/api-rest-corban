@@ -4,7 +4,7 @@ import { auth } from '../../middlewares/auth.middleware.js';
 import { requireAdmin } from '../../middlewares/requireAdmin.middleware.js';
 import { permission } from '../../middlewares/permission.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
-import { uploadPdfsAvisoAspersion, uploadExcelAspersion, uploadBulkFile } from '../../middlewares/upload.middleware.js';
+import { uploadPdfsAvisoAspersion, uploadExcelAspersion, uploadBulkFile, uploadFotoSello } from '../../middlewares/upload.middleware.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import {
   createAspersionSchema,
@@ -18,6 +18,10 @@ import {
   listUsuariosFincaSchema,
   actualizarComponenteAspersionSchema,
   unirCicloSchema,
+  prepararAspersionSchema,
+  verificarSelloSchema,
+  resolverNovedadSchema,
+  fotoSelloSchema,
 } from '../../validators/agricola/aspersionProgramacion.validator.js';
 
 const router = Router();
@@ -79,6 +83,12 @@ router.get('/:uuid/ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VER)
 router.get('/:uuid/candidatas-ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VER), validate(getAspersionSchema), aspersionProgramacionController.candidatasCiclo);
 router.post('/:uuid/unir-ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_EDITAR), validate(unirCicloSchema), aspersionProgramacionController.unirCiclo);
 router.post('/:uuid/separar-ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_EDITAR), validate(getAspersionSchema), aspersionProgramacionController.separarCiclo);
+// Dron: preparar y sellar la mezcla (sale de inventario), verificar el sello antes de asperjar, resolver novedades del sello.
+router.post('/:uuid/preparar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_PREPARAR), uploadFotoSello, validate(prepararAspersionSchema), aspersionProgramacionController.preparar);
+router.post('/:uuid/revertir-preparacion', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_PREPARAR), validate(revertirEjecucionSchema), aspersionProgramacionController.revertirPreparacion);
+router.post('/:uuid/verificar-sello', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VERIFICAR_SELLO), uploadFotoSello, validate(verificarSelloSchema), aspersionProgramacionController.verificarSello);
+router.post('/:uuid/resolver-novedad', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_RESOLVER_NOVEDAD), validate(resolverNovedadSchema), aspersionProgramacionController.resolverNovedad);
+router.get('/sellos/fotos/:fotoUuid', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_RESOLVER_NOVEDAD), validate(fotoSelloSchema), aspersionProgramacionController.fotoSello);
 router.post('/:uuid/ejecutar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_EJECUTAR), validate(ejecutarAspersionSchema), aspersionProgramacionController.ejecutar);
 // Destinatarios sugeridos (resueltos de Configuración → Destinatarios para
 // la finca de esta programación) — para prellenar el modal de envío.
