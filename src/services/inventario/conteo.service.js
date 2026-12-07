@@ -234,9 +234,18 @@ export const conteoService = {
     const conteo = await cargarConteo(uuid, user);
     if (conteo.estado === 'POR_APROBAR') return this.getByUuid(uuid, user); // reintento desde el celular
     if (conteo.estado !== 'BORRADOR') throw ApiError.badRequest('Solo se puede enviar a aprobación un conteo en borrador');
-    const contados = await ConteoInventarioDetalle.count({ where: { conteoId: conteo.id, cantidadContada: { [Op.not]: null } } });
+    const lineas = await ConteoInventarioDetalle.findAll({ where: { conteoId: conteo.id, cantidadContada: { [Op.not]: null } } });
+    const contados = lineas.length;
     if (!contados) throw ApiError.badRequest('Aún no has digitado ninguna cantidad contada');
-    await conteo.update({ estado: 'POR_APROBAR', enviadoAt: new Date(), enviadoBy: actorId, rechazo: null, updatedBy: actorId });
+    // Las diferencias quedan fijas al enviar (contado − saldo del sistema en ese momento): es lo que se revisa y lo que se ajusta
+    // al aprobar, aunque después haya entradas o salidas en el almacén.
+    await sequelize.transaction(async (t) => {
+      for (const d of lineas) {
+        const saldo = await getExistencia(conteo.almacenId, d.articuloId, { transaction: t });
+        await d.update({ saldoCierre: saldo, diferencia: redondear(Number(d.cantidadContada) - saldo) }, { transaction: t });
+      }
+      await conteo.update({ estado: 'POR_APROBAR', enviadoAt: new Date(), enviadoBy: actorId, rechazo: null, updatedBy: actorId }, { transaction: t });
+    });
     const documento = `CNT-${String(conteo.id).padStart(5, '0')}`;
     pushService
       .enviarAPermiso(PERMISSIONS.INVENTARIO_CONTEOS_APROBAR, {
@@ -252,11 +261,15 @@ export const conteoService = {
   async rechazar(uuid, { motivo }, actorId, user) {
     const conteo = await cargarConteo(uuid, user);
     if (conteo.estado !== 'POR_APROBAR') throw ApiError.badRequest('Solo se puede devolver un conteo que está por aprobar');
-    await conteo.update({ estado: 'BORRADOR', rechazo: String(motivo).trim(), updatedBy: actorId });
+    await sequelize.transaction(async (t) => {
+      // Al reenviar se vuelven a calcular las diferencias.
+      await ConteoInventarioDetalle.update({ saldoCierre: null, diferencia: null }, { where: { conteoId: conteo.id }, transaction: t });
+      await conteo.update({ estado: 'BORRADOR', rechazo: String(motivo).trim(), updatedBy: actorId }, { transaction: t });
+    });
     return this.getByUuid(uuid, user);
   },
 
-  // Aprueba el conteo: por cada artículo contado, compara con el saldo VIGENTE (con bloqueo) y registra el ajuste en el kárdex.
+  // Aprueba el conteo: por cada artículo contado registra en el kárdex el ajuste por la diferencia del conteo (la fijada al enviarlo).
   async cerrar(uuid, payload, actorId, user) {
     const conteo = await cargarConteo(uuid, user);
     if (conteo.estado === 'BORRADOR') throw ApiError.badRequest('Primero hay que enviar el conteo a aprobación');
@@ -273,8 +286,9 @@ export const conteoService = {
     return sequelize.transaction(async (t) => {
       let ajustes = 0;
       for (const d of detalles) {
+        // Se ajusta exactamente la diferencia del conteo (fijada al enviarlo a aprobación).
         const saldo = await getExistencia(conteo.almacenId, d.articuloId, { transaction: t, lock: true });
-        const diferencia = redondear(Number(d.cantidadContada) - saldo);
+        const diferencia = d.diferencia !== null && d.diferencia !== undefined ? Number(d.diferencia) : redondear(Number(d.cantidadContada) - saldo);
         let movimientoId = null;
         if (Math.abs(diferencia) >= EPS) {
           const mov = await movimientoService.create(
@@ -295,7 +309,7 @@ export const conteoService = {
           movimientoId = mov?.id ?? null;
           ajustes += 1;
         }
-        await d.update({ saldoCierre: saldo, diferencia, movimientoId }, { transaction: t });
+        await d.update({ saldoCierre: d.saldoCierre ?? saldo, diferencia, movimientoId }, { transaction: t });
       }
       await conteo.update(
         { estado: 'CERRADO', motivoId: motivo.id, cerradoAt: new Date(), cerradoBy: actorId, updatedBy: actorId, observaciones: payload.observaciones || conteo.observaciones },
