@@ -1484,6 +1484,7 @@ export const aspersionProgramacionService = {
       if (query.fechaDesde) where.fechaSello[Op.gte] = query.fechaDesde;
       if (query.fechaHasta) where.fechaSello[Op.lte] = query.fechaHasta;
     }
+    if (query.selloUuid) where.uuid = query.selloUuid;
     const busqueda = String(query.search || '').trim();
     if (busqueda) where[Op.or] = [{ serial: { [Op.like]: `%${busqueda}%` } }, { '$aspersion.numero$': { [Op.like]: `%${busqueda}%` } }];
     const sellos = await AspersionSello.findAll({
