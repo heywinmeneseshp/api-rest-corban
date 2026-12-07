@@ -37,6 +37,7 @@ import { assertAlmacenPermitido, getAlmacenIdsPermitidas } from '../../utils/alm
 import { parseBulkFile } from '../../utils/bulkFileParser.js';
 import { comprobanteAspersionService } from './comprobanteAspersion.service.js';
 import { cargarFotoSelloAspersion, descargarArchivoDeDrive } from '../googleDrive/cargueFotosLabor.js';
+import { estamparFoto } from '../../utils/estamparFoto.js';
 import { ordenarComponentesReceta } from '../../utils/ordenReceta.js';
 import { Op } from 'sequelize';
 
@@ -573,10 +574,36 @@ function validarFotosSello(fotos) {
   return archivos;
 }
 
-async function subirFotosSello(numero, tipo, archivos) {
+// Ubicación, fecha y hora de cada foto (lo manda el equipo al tomarla), para estamparlas dentro de la imagen.
+function parsearMetaFotos(texto) {
+  try {
+    const lista = JSON.parse(texto || '[]');
+    return Array.isArray(lista) ? lista : [];
+  } catch {
+    return [];
+  }
+}
+
+function lineasEstampa(aspersion, encabezado, meta) {
+  const fecha = meta?.capturadaEn && !Number.isNaN(Date.parse(meta.capturadaEn)) ? new Date(meta.capturadaEn) : new Date();
+  const cuando = fecha.toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const lat = Number(meta?.lat);
+  const lng = Number(meta?.lng);
+  const dondeOk = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0);
+  const precision = Number(meta?.precision) > 0 ? ` (±${Math.round(Number(meta.precision))} m)` : '';
+  return [
+    `${aspersion.numero} · ${aspersion.finca?.nombre || ''} · ${encabezado}`,
+    cuando,
+    dondeOk ? `Lat ${lat.toFixed(6)}, Lng ${lng.toFixed(6)}${precision}` : 'Ubicación no disponible',
+  ];
+}
+
+async function subirFotosSello(aspersion, tipo, archivos, metaTexto, encabezado) {
+  const metas = parsearMetaFotos(metaTexto);
   const subidas = [];
-  for (const f of archivos) {
-    const s = await cargarFotoSelloAspersion({ aspersionNumero: numero, tipo }, f);
+  for (const [i, original] of archivos.entries()) {
+    const f = { ...original, buffer: await estamparFoto(original.buffer, lineasEstampa(aspersion, encabezado, metas[i])), mimetype: 'image/jpeg', originalname: `${tipo}_${i + 1}.jpg` };
+    const s = await cargarFotoSelloAspersion({ aspersionNumero: aspersion.numero, tipo }, f);
     subidas.push({ idDrive: s.idDrive, urlDrive: s.urlDrive, nombreDrive: s.nombreDrive });
   }
   return subidas;
@@ -1290,7 +1317,7 @@ export const aspersionProgramacionService = {
 
   // Prepara la mezcla de una aspersión con dron: sale de inventario TODA la mezcla programada (y la de sus partes pendientes ya
   // divididas no, cada parte es su propia aspersión) y se registra el sello (serial, fecha, hora y foto).
-  async preparar(uuid, { serial, fechaSello, horaSello, forzarSaldoNegativo = false }, fotos, actorId, user) {
+  async preparar(uuid, { serial, fechaSello, horaSello, forzarSaldoNegativo = false, metaFotos }, fotos, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     assertDron(aspersion);
     assertProgramada(aspersion);
@@ -1308,7 +1335,7 @@ export const aspersionProgramacionService = {
         if (!fresh.insumosDescontados) await descontarFilas(fresh, fresh.componentes, fresh.numero, actorId, advertencias, t, 'Preparación de mezcla');
         if (advertencias.length > 0 && !forzarSaldoNegativo) throw new RequiereConfirmacionStockError(advertencias);
 
-        const [principal, ...extra] = await subirFotosSello(fresh.numero, 'sello', archivos);
+        const [principal, ...extra] = await subirFotosSello(fresh, 'sello', archivos, metaFotos, `Sello ${String(serial).trim()}`);
         const sello = await AspersionSello.create(
           {
             aspersionProgramacionId: fresh.id,
@@ -1391,7 +1418,7 @@ export const aspersionProgramacionService = {
   },
 
   // Verificación del sello antes de asperjar (o de reanudar una parte restante): foto nueva + NORMAL / NOVEDAD.
-  async verificarSello(uuid, { resultado, observacion }, fotos, actorId, user) {
+  async verificarSello(uuid, { resultado, observacion, metaFotos }, fotos, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     assertDron(aspersion);
     assertProgramada(aspersion);
@@ -1399,7 +1426,7 @@ export const aspersionProgramacionService = {
     if (aspersion.bloqueadaSello) throw ApiError.badRequest('El sello tiene una novedad sin resolver: un supervisor debe resolverla primero');
     const archivos = validarFotosSello(fotos);
     if (resultado === 'NOVEDAD' && !String(observacion || '').trim()) throw ApiError.badRequest('Describe la novedad del sello');
-    const [principal, ...extra] = await subirFotosSello(aspersion.numero, 'verificacion', archivos);
+    const [principal, ...extra] = await subirFotosSello(aspersion, 'verificacion', archivos, metaFotos, `Verificación del sello · ${resultado === 'NOVEDAD' ? 'con novedad' : 'normal'}`);
     await sequelize.transaction(async (t) => {
       await AspersionSelloVerificacion.create(
         {

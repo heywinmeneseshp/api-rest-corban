@@ -13,8 +13,9 @@ ENV NODE_ENV=production
 # por defecto de MySQL 8, y exportar/importar fallaba con
 # "Plugin 'caching_sha2_password' could not be loaded". La build de Debian
 # de mariadb-client SÍ trae ese plugin, por eso el cambio de base.
+# fonts-dejavu-core: fuente para el texto que se estampa en las fotos del sello (sharp dibuja el SVG con fontconfig).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends default-mysql-client \
+  && apt-get install -y --no-install-recommends default-mysql-client fonts-dejavu-core fontconfig \
   && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./

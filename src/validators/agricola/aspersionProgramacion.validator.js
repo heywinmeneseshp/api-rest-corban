@@ -206,6 +206,8 @@ export const prepararAspersionSchema = Joi.object({
     fechaSello: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).required(),
     horaSello: Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/).required(),
     forzarSaldoNegativo: Joi.boolean().truthy('true').falsy('false').default(false),
+    // JSON: [{ lat, lng, precision, capturadaEn }] por foto, en el mismo orden (se estampa en la foto).
+    metaFotos: Joi.string().max(4000).allow('', null),
   }),
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
@@ -215,6 +217,7 @@ export const verificarSelloSchema = Joi.object({
   body: Joi.object({
     resultado: Joi.string().valid('NORMAL', 'NOVEDAD').required(),
     observacion: Joi.string().trim().max(1000).allow('', null),
+    metaFotos: Joi.string().max(4000).allow('', null),
   }),
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
