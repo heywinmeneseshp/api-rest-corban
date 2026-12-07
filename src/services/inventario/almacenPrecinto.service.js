@@ -4,6 +4,7 @@
 //   NOVEDAD (observación obligatoria) y se avisa a quienes pueden ver los precintos. Se puede abrir igual: solo se documenta,
 //   no bloquea las entradas ni salidas de inventario.
 // El `uuid` del evento lo genera el cliente: un reintento de la cola del celular no lo duplica. `realizadoEn` = hora real en campo.
+import { Op } from 'sequelize';
 import { Almacen, AlmacenPrecintoEvento, User } from '../../database/associations.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getAlmacenIdsPermitidas } from '../../utils/almacenScope.js';
@@ -189,6 +190,35 @@ export const almacenPrecintoService = {
       limit: 500,
     });
     return { uuid: almacen.uuid, nombre: almacen.nombre, ...(await estadoDe(almacen)), eventos: eventos.map(serializar) };
+  },
+
+  // Histórico de aperturas y cierres de todos los almacenes con precinto (filtros: almacén, tipo, solo novedades, fechas).
+  async historico(query, user) {
+    const permitidos = getAlmacenIdsPermitidas(user);
+    const where = {};
+    if (permitidos !== null && permitidos !== undefined) where.almacenId = { [Op.in]: permitidos };
+    if (query.almacenUuid) {
+      const a = await Almacen.findOne({ where: { uuid: query.almacenUuid } });
+      if (!a) return [];
+      where.almacenId = permitidos && !permitidos.includes(a.id) ? -1 : a.id;
+    }
+    if (query.tipo === 'CIERRE' || query.tipo === 'APERTURA') where.tipo = query.tipo;
+    if (query.soloNovedades === 'true') where.resultado = 'NOVEDAD';
+    if (query.fechaDesde || query.fechaHasta) {
+      where.realizadoEn = {};
+      if (query.fechaDesde) where.realizadoEn[Op.gte] = new Date(`${query.fechaDesde}T00:00:00-05:00`);
+      if (query.fechaHasta) where.realizadoEn[Op.lte] = new Date(`${query.fechaHasta}T23:59:59-05:00`);
+    }
+    const eventos = await AlmacenPrecintoEvento.findAll({
+      where,
+      include: [
+        { model: User, as: 'registradoPor', attributes: USUARIO },
+        { model: Almacen, as: 'almacen', attributes: ['uuid', 'nombre'] },
+      ],
+      order: [['realizadoEn', 'DESC'], ['id', 'DESC']],
+      limit: 500,
+    });
+    return eventos.map((e) => ({ ...serializar(e), almacen: { uuid: e.almacen?.uuid, nombre: e.almacen?.nombre } }));
   },
 
   cerrar: (uuid, body, fotos, actor, user) => registrar('CIERRE', uuid, body, fotos, actor, user),

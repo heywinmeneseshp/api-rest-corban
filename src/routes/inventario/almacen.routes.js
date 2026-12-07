@@ -24,6 +24,7 @@ router.get('/tree', auth, almacenController.tree);
 // Precinto de seguridad (contenedores): estado, trazabilidad, cierre y apertura. Ver almacenPrecinto.service.js.
 const VER_PRECINTO = [PERMISSIONS.INVENTARIO_ALMACENES_PRECINTO_VER, PERMISSIONS.INVENTARIO_ALMACENES_PRECINTO_REGISTRAR];
 router.get('/precintos', auth, permission(...VER_PRECINTO), almacenPrecintoController.listar);
+router.get('/precintos/historico', auth, permission(...VER_PRECINTO), almacenPrecintoController.historico);
 router.get('/precintos/archivos/:eventoUuid', auth, permission(...VER_PRECINTO), validate(archivoPrecintoSchema), almacenPrecintoController.archivo);
 router.get('/:uuid/precinto', auth, permission(...VER_PRECINTO), validate(getAlmacenSchema), almacenPrecintoController.trazabilidad);
 router.post('/:uuid/precinto/cerrar', auth, permission(PERMISSIONS.INVENTARIO_ALMACENES_PRECINTO_REGISTRAR), uploadFotoSello, validate(cerrarPrecintoSchema), almacenPrecintoController.cerrar);

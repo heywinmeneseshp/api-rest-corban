@@ -6,6 +6,9 @@ export const almacenPrecintoController = {
   listar: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { data: await almacenPrecintoService.listar(req.user) });
   }),
+  historico: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { data: await almacenPrecintoService.historico(req.query, req.user) });
+  }),
   trazabilidad: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { data: await almacenPrecintoService.trazabilidad(req.params.uuid, req.user) });
   }),
