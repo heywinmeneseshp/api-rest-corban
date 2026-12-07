@@ -295,7 +295,8 @@ async function volumenConfiguradoGalHa(aspersion, { transaction } = {}) {
   return factor === null ? null : Math.round(dosis * factor * 100) / 100;
 }
 
-// Texto por defecto de las observaciones de un comprobante nuevo.
+// Texto por defecto de las observaciones: no se pone al ejecutar sino al editar el comprobante o al cargarle el KML
+// (el recorrido de reentrada se hace después de la aspersión), y solo si quedaron vacías.
 export const OBSERVACION_COMPROBANTE_DEFECTO =
   'Cuatro horas después de finalizada la aspersión, una vez cumplido el periodo de reentrada, se recorrió el área de la finca y se observó un buen cubrimiento de la mezcla asperjada.';
 
@@ -355,7 +356,7 @@ export const comprobanteAspersionService = {
         hectareasProgramadas: datos?.hectareasProgramadasTotal ?? aspersion.hectareas,
         hectareasAplicadas: datos?.hectareasAplicadas ?? aspersion.hectareas,
         galonesTotales: datos?.galonesTotales ?? galonesAuto,
-        observaciones: datos?.observaciones?.trim() || OBSERVACION_COMPROBANTE_DEFECTO,
+        observaciones: datos?.observaciones?.trim() || null,
         aeronave: aspersion.medio === 'TERRESTRE' ? null : datos?.aeronave?.trim() || null,
         temperaturaInicial: datos?.temperaturaInicial ?? null,
         temperaturaFinal: datos?.temperaturaFinal ?? null,
@@ -451,6 +452,7 @@ export const comprobanteAspersionService = {
     if (payload.medio !== undefined) data.medio = payload.medio || null;
     // Los datos de la ejecución (hectáreas, galones, aeronave, clima y horario) no se editan en el borrador.
     if (payload.observaciones !== undefined) data.observaciones = payload.observaciones?.trim() || null;
+    if (!(data.observaciones ?? comprobante.observaciones)) data.observaciones = OBSERVACION_COMPROBANTE_DEFECTO;
     // Con dron, la aeronave se elige de los drones de Inventarios → Equipos.
     if (payload.aeronave !== undefined) data.aeronave = payload.aeronave?.trim() || null;
     // Datos de la ejecución: solo se completan los que quedaron vacíos al ejecutar.
@@ -559,7 +561,7 @@ export const comprobanteAspersionService = {
       subidoEn: new Date(),
       createdBy: actorId,
     });
-    await comprobanteAspersionRepository.update(comprobante, { updatedBy: actorId });
+    await comprobanteAspersionRepository.update(comprobante, { updatedBy: actorId, ...(comprobante.observaciones ? {} : { observaciones: OBSERVACION_COMPROBANTE_DEFECTO }) });
     // Notificación en la app móvil (sin esperar): se montó el recorrido del comprobante.
     pushService.enviarAPermiso(
       PERMISOS_PUSH.SANIDAD_COMPROBANTES_ASPERSION_NOTIFICAR,
