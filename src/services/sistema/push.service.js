@@ -37,7 +37,7 @@ export const pushService = {
   },
 
   // Tokens activos de los usuarios con el permiso (por rol) y acceso a la finca. `excluirUserId`: quien hizo la acción.
-  async tokensConPermiso(codigo, { fincaId = null, excluirUserId = null } = {}) {
+  async tokensConPermiso(codigo, { fincaId = null, almacenId = null, excluirUserId = null } = {}) {
     const filas = await sequelize.query(
       `SELECT DISTINCT pt.token
          FROM push_tokens pt
@@ -52,8 +52,16 @@ export const pushService = {
               ? `AND (NOT EXISTS (SELECT 1 FROM usuario_fincas uf WHERE uf.user_id = u.id)
                   OR EXISTS (SELECT 1 FROM usuario_fincas uf WHERE uf.user_id = u.id AND uf.finca_id = :fincaId))`
               : ''
+          }
+          ${
+            // Mismo criterio que almacenScope.js: Administrador o sin almacenes asignados = todos.
+            almacenId
+              ? `AND (EXISTS (SELECT 1 FROM usuarios_roles ura JOIN roles ra ON ra.id = ura.role_id WHERE ura.user_id = u.id AND ra.nombre = 'Administrador')
+                  OR NOT EXISTS (SELECT 1 FROM usuario_almacenes ua WHERE ua.user_id = u.id)
+                  OR EXISTS (SELECT 1 FROM usuario_almacenes ua WHERE ua.user_id = u.id AND ua.almacen_id = :almacenId))`
+              : ''
           }`,
-      { replacements: { codigo, fincaId, excluirUserId }, type: QueryTypes.SELECT },
+      { replacements: { codigo, fincaId, almacenId, excluirUserId }, type: QueryTypes.SELECT },
     );
     return filas.map((f) => f.token);
   },

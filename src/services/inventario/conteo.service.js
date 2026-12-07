@@ -252,7 +252,7 @@ export const conteoService = {
         titulo: `Conteo ${documento} por aprobar`,
         cuerpo: `${conteo.almacen?.nombre || 'Almacén'}: ${contados} artículo(s) contados. Revisa y aprueba los ajustes.`,
         data: { tipo: 'CONTEO_POR_APROBAR', conteoUuid: conteo.uuid },
-      })
+      }, { almacenId: conteo.almacenId })
       .catch(() => {});
     return this.getByUuid(uuid, user);
   },
