@@ -325,7 +325,15 @@ export const PERMISOS_CATALOGO = [
       { nombre: 'Artículos', acceso: 'menu.inventarios.articulos', filas: [crud('inventario.articulos')] },
       { nombre: 'Categorías', acceso: 'menu.inventarios.categorias', filas: [crud('inventario.categorias')] },
       { nombre: 'Unidades', acceso: 'menu.inventarios.unidades', filas: [crud('inventario.unidades')] },
-      { nombre: 'Almacenes', acceso: 'menu.inventarios.almacenes', filas: [crud('inventario.almacenes')] },
+      {
+        nombre: 'Almacenes y apertura de almacén',
+        acceso: 'menu.inventarios.almacenes',
+        filas: [crud('inventario.almacenes')],
+        especiales: [
+          especial('inventario.almacenes.precinto_ver', 'Ver el estado y el histórico de precintos'),
+          especial('inventario.almacenes.precinto_registrar', 'Registrar cierre y apertura con precinto'),
+        ],
+      },
       { nombre: 'Motivos', acceso: 'menu.inventarios.motivos', filas: [crud('inventario.motivos')] },
       {
         nombre: 'Movimientos, existencias y kárdex',
@@ -336,7 +344,10 @@ export const PERMISOS_CATALOGO = [
         nombre: 'Conteo',
         acceso: 'menu.inventarios.conteos',
         filas: [crud('inventario.conteos', ['ver', 'crear'])],
-        especiales: [especial('inventario.conteos.cerrar', 'Cerrar conteos (aplica los ajustes al inventario)', { sensible: true })],
+        especiales: [
+          especial('inventario.conteos.cerrar', 'Cerrar conteos (aplica los ajustes al inventario)', { sensible: true }),
+          especial('inventario.conteos.aprobar', 'Aprobar o devolver conteos (aplica los ajustes)', { sensible: true }),
+        ],
       },
       {
         nombre: 'Proformas y facturas',
