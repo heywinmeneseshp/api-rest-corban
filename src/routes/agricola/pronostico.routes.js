@@ -7,8 +7,9 @@ import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { proyeccionService } from '../../services/agricola/proyeccion.service.js';
 import { pronosticoService } from '../../services/agricola/pronostico.service.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
+import { transportadoraService } from '../../services/agricola/transportadora.service.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, abreviaturaProductoSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, abreviaturaProductoSchema, asignarTransportadoraSchema, corregirProductoFincaSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
 
 const router = Router();
 
@@ -154,6 +155,16 @@ router.put('/productos/ajustes', auth, permission(PERMISSIONS.PROYECCION_EDITAR)
 }));
 router.get('/productos/ajustes/historial', auth, permission(PERMISSIONS.PRONOSTICO_VER), validate(historialAjusteSchema), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Histórico de la celda', data: await pronosticoService.historialAjusteProducto(req.query) });
+}));
+// Contenedores por transportadora: transportadoras, transportadora y mezcla de productos aprendida de cada finca, acierto.
+router.get('/transportadoras', auth, permission(PERMISSIONS.PRONOSTICO_VER), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Contenedores por transportadora', data: await transportadoraService.datosProyeccion() });
+}));
+router.put('/transportadoras/asignacion', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(asignarTransportadoraSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Transportadora asignada', data: await transportadoraService.asignar(req.body) });
+}));
+router.put('/transportadoras/productos', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(corregirProductoFincaSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Productos de la finca actualizados', data: await transportadoraService.corregirProducto(req.body, req.user?.id) });
 }));
 router.get('/envio/destinatarios', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Destinatarios', data: await pronosticoService.getDestinatariosEnvio() });

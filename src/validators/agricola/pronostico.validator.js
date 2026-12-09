@@ -75,6 +75,16 @@ export const abreviaturaProductoSchema = Joi.object({
   params: Joi.object({}),
   query: Joi.object({}),
 });
+export const asignarTransportadoraSchema = Joi.object({
+  body: Joi.object({ fincaUuid: Joi.string().guid().required(), transportadoraUuid: Joi.string().guid().allow(null, '').required() }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
+export const corregirProductoFincaSchema = Joi.object({
+  body: Joi.object({ fincaUuid: Joi.string().guid().required(), productoUuid: Joi.string().guid().required(), permitido: Joi.boolean().allow(null).required() }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
 export const historialAjusteSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({}),

@@ -35,6 +35,7 @@ export const PERMISOS_CATALOGO = [
         ],
       },
       { nombre: 'Productos', acceso: 'menu.maestros.productos', filas: [crud('producto')] },
+      { nombre: 'Transportadoras', acceso: 'menu.maestros.transportadoras', filas: [crud('transportadora', ['ver'])], especiales: [especial('transportadora.sincronizar', 'Sincronizar con Logística')] },
       { nombre: 'Grupos de finca', acceso: 'menu.maestros.grupos_finca', filas: [crud('grupo_finca')] },
       { nombre: 'Zonas', acceso: 'menu.maestros.zonas', filas: [crud('zona')] },
       {

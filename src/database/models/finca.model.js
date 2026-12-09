@@ -13,6 +13,8 @@ Finca.init(
     // (ej. "María Margarita" / "Marbella") comparten el mismo grupo — ver
     // utils/fincaScope.js `expandirFincaIds`/`expandirFincaUuids`.
     grupoFincaId: { type: DataTypes.INTEGER, allowNull: true, field: 'grupo_finca_id' },
+    // Transportadora que lleva la fruta de la finca (estimación de contenedores por transportadora en la Proyección).
+    transportadoraId: { type: DataTypes.INTEGER, allowNull: true, field: 'transportadora_id' },
     estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     // Fincas que exportan cajas a través de nosotros (aparecen en
     // Programación de Corte) pero no son propias — no se les hace

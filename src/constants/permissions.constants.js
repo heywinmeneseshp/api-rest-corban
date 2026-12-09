@@ -21,6 +21,8 @@ export const PERMISSIONS = {
   PRODUCTO_CREAR: 'producto.crear',
   PRODUCTO_EDITAR: 'producto.editar',
   PRODUCTO_ELIMINAR: 'producto.eliminar',
+  TRANSPORTADORA_VER: 'transportadora.ver',
+  TRANSPORTADORA_SINCRONIZAR: 'transportadora.sincronizar',
 
   // Fincas que operativamente son una sola dividida en varios registros (ej.
   // "María Margarita" / "Marbella"): agruparlas expande tanto los lotes
@@ -246,6 +248,7 @@ export const PERMISSIONS = {
   MENU_MAESTROS: 'menu.maestros',
   MENU_MAESTROS_FINCAS: 'menu.maestros.fincas',
   MENU_MAESTROS_PRODUCTOS: 'menu.maestros.productos',
+  MENU_MAESTROS_TRANSPORTADORAS: 'menu.maestros.transportadoras',
   MENU_MAESTROS_GRUPOS_FINCA: 'menu.maestros.grupos_finca',
   MENU_MAESTROS_ZONAS: 'menu.maestros.zonas',
   MENU_MAESTROS_AREA_LOTES: 'menu.maestros.area_lotes',
@@ -591,6 +594,9 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.MENU_MAESTROS, nombre: 'Ver sección Maestros en el menú' },
   { codigo: PERMISSIONS.MENU_MAESTROS_FINCAS, nombre: 'Ver submenú Fincas' },
   { codigo: PERMISSIONS.MENU_MAESTROS_PRODUCTOS, nombre: 'Ver submenú Productos' },
+  { codigo: PERMISSIONS.MENU_MAESTROS_TRANSPORTADORAS, nombre: 'Ver submenú Transportadoras' },
+  { codigo: PERMISSIONS.TRANSPORTADORA_VER, nombre: 'Ver transportadoras' },
+  { codigo: PERMISSIONS.TRANSPORTADORA_SINCRONIZAR, nombre: 'Sincronizar transportadoras con Logística' },
   { codigo: PERMISSIONS.MENU_MAESTROS_GRUPOS_FINCA, nombre: 'Ver submenú Grupos de Finca' },
   { codigo: PERMISSIONS.MENU_MAESTROS_ZONAS, nombre: 'Ver submenú Zonas' },
   { codigo: PERMISSIONS.MENU_MAESTROS_AREA_LOTES, nombre: 'Ver submenú Área de Lotes' },

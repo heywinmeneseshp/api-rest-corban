@@ -69,6 +69,8 @@ import { UnidadMedida } from './models/unidadMedida.model.js';
 import { UnidadConversion } from './models/unidadConversion.model.js';
 import { Almacen } from './models/almacen.model.js';
 import { AlmacenPrecintoEvento } from './models/almacenPrecintoEvento.model.js';
+import { Transportadora } from './models/transportadora.model.js';
+import { FincaProducto } from './models/fincaProducto.model.js';
 import { Motivo } from './models/motivo.model.js';
 import { MovimientoInventario } from './models/movimientoInventario.model.js';
 import { ordenarRecetasAfterFind } from '../utils/ordenReceta.js';
@@ -264,6 +266,10 @@ export const setupAssociations = () => {
   // agrupar, comportamiento idéntico al de antes de esta feature.
   GrupoFinca.hasMany(Finca, { foreignKey: 'grupoFincaId', as: 'fincas' });
   Finca.belongsTo(GrupoFinca, { foreignKey: 'grupoFincaId', as: 'grupoFinca' });
+  Finca.belongsTo(Transportadora, { foreignKey: 'transportadoraId', as: 'transportadora' });
+  Transportadora.hasMany(Finca, { foreignKey: 'transportadoraId', as: 'fincas' });
+  FincaProducto.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  FincaProducto.belongsTo(Producto, { foreignKey: 'productoId', as: 'producto' });
 
   Lote.hasMany(Planta, { foreignKey: 'loteId', as: 'plantas' });
   Planta.belongsTo(Lote, { foreignKey: 'loteId', as: 'lote' });
@@ -908,6 +914,8 @@ export const setupAssociations = () => {
 
 export {
   User,
+  Transportadora,
+  FincaProducto,
   Role,
   Permiso,
   MenuItem,
