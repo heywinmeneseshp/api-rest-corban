@@ -15,8 +15,11 @@ import { logger } from '../../utils/logger.js';
 import { configuracionService } from '../sistema/configuracion.service.js';
 
 const CLAVE_COPIA = 'transportadoras_envio_copia';
+// Lo demás del envío que se recuerda: transportadoras desmarcadas y mensaje.
+const CLAVE_CONFIG_ENVIO = 'transportadoras_envio_config';
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const limpiarCorreos = (lista) => [...new Set((lista || []).map((c) => String(c).trim().toLowerCase()).filter(Boolean))];
+// Separa también los que vienen juntos en un solo texto («a@x.com, b@x.com», como los trae Logística).
+const limpiarCorreos = (lista) => [...new Set((lista || []).flatMap((c) => String(c).split(/[\s,;]+/)).map((c) => c.trim().toLowerCase()).filter(Boolean))];
 
 const DIA = 86400000;
 const SEMANA = 7 * DIA;
@@ -105,7 +108,7 @@ const serializar = (t, fincas = []) => ({
   telefono: t.telefono,
   email: t.email,
   estado: t.estado,
-  correos: Array.isArray(t.correos) ? t.correos : [],
+  correos: limpiarCorreos(Array.isArray(t.correos) ? t.correos : []),
   fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre })),
 });
 
@@ -134,7 +137,8 @@ export const transportadoraService = {
       if (!datos.estado) inactivas += 1;
       const actual = await Transportadora.findOne({ where: { idLogistica } });
       // Los correos se llenan con el de Logística solo si están vacíos (en Corbana se pueden editar).
-      const correoLogistica = datos.email && EMAIL.test(datos.email) ? [datos.email.toLowerCase()] : null;
+      const deLogistica = limpiarCorreos([datos.email || '']).filter((c) => EMAIL.test(c));
+      const correoLogistica = deLogistica.length ? deLogistica : null;
       if (actual) {
         if (correoLogistica && !(Array.isArray(actual.correos) && actual.correos.length)) datos.correos = correoLogistica;
         await actual.update(datos);
@@ -274,10 +278,28 @@ export const transportadoraService = {
     } catch {
       copia = [];
     }
+    let config = {};
+    try {
+      config = JSON.parse((await configuracionRepository.findByClave(CLAVE_CONFIG_ENVIO))?.valor || '{}') || {};
+    } catch {
+      config = {};
+    }
     return {
       copia: Array.isArray(copia) ? copia : [],
+      excluidas: Array.isArray(config.excluidas) ? config.excluidas : [],
+      mensaje: config.mensaje || '',
       usuarios: usuarios.filter((u) => u.email).map((u) => ({ nombre: `${u.nombre || ''} ${u.apellido || ''}`.trim(), email: String(u.email).toLowerCase() })),
     };
+  },
+
+  // Guarda la configuración del envío apenas se cambia (copia, transportadoras desmarcadas y mensaje).
+  async guardarConfigEnvio({ copia, excluidas, mensaje }, actorId) {
+    const cc = limpiarCorreos(copia);
+    const malos = cc.filter((x) => !EMAIL.test(x));
+    if (malos.length) throw ApiError.badRequest(`Correo no válido: ${malos.join(', ')}`);
+    await configuracionRepository.upsert(CLAVE_COPIA, JSON.stringify(cc), actorId);
+    await configuracionRepository.upsert(CLAVE_CONFIG_ENVIO, JSON.stringify({ excluidas: [...new Set(excluidas || [])], mensaje: mensaje || '' }), actorId);
+    return { copia: cc, excluidas: excluidas || [], mensaje: mensaje || '' };
   },
 
   // Envía a cada transportadora su Excel (armado en la web) a sus correos, con copia a `copia`. Guarda la copia para la próxima vez.
@@ -292,7 +314,7 @@ export const transportadoraService = {
         resultado.push({ transportadoraUuid: e.transportadoraUuid, ok: false, error: 'Transportadora no encontrada' });
         continue;
       }
-      const para = Array.isArray(t.correos) ? t.correos : [];
+      const para = limpiarCorreos(Array.isArray(t.correos) ? t.correos : []);
       if (!para.length) {
         resultado.push({ transportadora: t.nombre, ok: false, error: 'No tiene correos' });
         continue;

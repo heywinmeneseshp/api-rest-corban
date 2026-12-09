@@ -99,6 +99,15 @@ export const enviarTransportadorasSchema = Joi.object({
   params: Joi.object({}),
   query: Joi.object({}),
 });
+export const configEnvioTransportadorasSchema = Joi.object({
+  body: Joi.object({
+    copia: Joi.array().items(Joi.string().trim().max(150)).max(50).default([]),
+    excluidas: Joi.array().items(Joi.string().guid()).max(100).default([]),
+    mensaje: Joi.string().max(2000).allow('', null),
+  }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
 export const corregirProductoFincaSchema = Joi.object({
   body: Joi.object({ fincaUuid: Joi.string().guid().required(), productoUuid: Joi.string().guid().required(), permitido: Joi.boolean().allow(null).required() }),
   params: Joi.object({}),
