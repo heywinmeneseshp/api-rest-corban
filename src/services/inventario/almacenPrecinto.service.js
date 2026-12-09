@@ -51,11 +51,12 @@ async function streamABuffer(stream) {
   return Buffer.concat(partes);
 }
 
-async function almacenConPrecinto(uuid, user) {
+async function almacenConPrecinto(uuid, user, { activar = false } = {}) {
   const almacen = await Almacen.findOne({ where: { uuid } });
   const permitidos = getAlmacenIdsPermitidas(user);
   if (!almacen || (permitidos !== null && permitidos !== undefined && !permitidos.includes(almacen.id))) throw ApiError.notFound('Almacén no encontrado');
-  if (!almacen.usaPrecinto) throw ApiError.badRequest(`${almacen.nombre} no usa precinto de seguridad (actívalo al editar el almacén)`);
+  // Al cerrar un almacén que todavía no usa precinto, se activa el protocolo con ese primer cierre.
+  if (!almacen.usaPrecinto && !activar) throw ApiError.badRequest(`${almacen.nombre} no usa precinto de seguridad (actívalo al editar el almacén)`);
   return almacen;
 }
 
@@ -95,7 +96,7 @@ async function estadoDe(almacen) {
 }
 
 async function registrar(tipo, uuid, body, fotos, actor, user) {
-  const almacen = await almacenConPrecinto(uuid, user);
+  const almacen = await almacenConPrecinto(uuid, user, { activar: tipo === 'CIERRE' });
   if (body.uuid) {
     const previo = await AlmacenPrecintoEvento.findOne({ where: { uuid: body.uuid } });
     if (previo) return { almacen: { uuid: almacen.uuid, nombre: almacen.nombre, ...(await estadoDe(almacen)) }, yaRegistrado: true };
@@ -142,6 +143,7 @@ async function registrar(tipo, uuid, body, fotos, actor, user) {
     { buffer: await streamABuffer(firma.stream), mimetype: firma.mimeType || 'image/png', originalname: 'firma.png' },
   );
 
+  if (!almacen.usaPrecinto) await almacen.update({ usaPrecinto: true });
   const [principal, ...extra] = subidas;
   await AlmacenPrecintoEvento.create({
     ...(body.uuid ? { uuid: body.uuid } : {}),
@@ -178,6 +180,13 @@ export const almacenPrecintoService = {
     const almacenes = await Almacen.findAll({ where: { usaPrecinto: true, estado: true }, order: [['nombre', 'ASC']] });
     const visibles = almacenes.filter((a) => permitidos === null || permitidos === undefined || permitidos.includes(a.id));
     return Promise.all(visibles.map(async (a) => ({ uuid: a.uuid, nombre: a.nombre, codigo: a.codigo, tipo: a.tipo, ...(await estadoDe(a)) })));
+  },
+
+  // Almacenes activos que todavía no usan precinto (para cerrar uno por primera vez desde Apertura de almacén).
+  async disponibles(user) {
+    const permitidos = getAlmacenIdsPermitidas(user);
+    const almacenes = await Almacen.findAll({ where: { usaPrecinto: false, estado: true }, attributes: ['id', 'uuid', 'nombre', 'codigo'], order: [['nombre', 'ASC']] });
+    return almacenes.filter((a) => permitidos === null || permitidos === undefined || permitidos.includes(a.id)).map((a) => ({ uuid: a.uuid, nombre: a.nombre, codigo: a.codigo }));
   },
 
   // Estado y trazabilidad (todos los eventos, del más reciente al más antiguo).

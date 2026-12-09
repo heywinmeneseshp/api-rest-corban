@@ -6,6 +6,9 @@ export const almacenPrecintoController = {
   listar: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { data: await almacenPrecintoService.listar(req.user) });
   }),
+  disponibles: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { data: await almacenPrecintoService.disponibles(req.user) });
+  }),
   historico: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { data: await almacenPrecintoService.historico(req.query, req.user) });
   }),
