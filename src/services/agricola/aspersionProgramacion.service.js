@@ -559,6 +559,47 @@ async function descontarFilas(aspersion, filas, documento, actorId, advertencias
 const esDron = (a) => a?.medio === 'DRON';
 const estaPreparada = (a) => Boolean(a?.selloId && a?.insumosDescontados);
 
+// ─── Stock de la mezcla preparada (dron) ───
+// El sello es la preejecución: salen los insumos y ENTRA al inventario la mezcla (su artículo elaborado). La ejecución saca la
+// mezcla. Se mueve directo el artículo elaborado (sin consumirStockConReceta, que volvería a sacar los insumos de la receta).
+const docMezcla = (numero) => `${numero}-MEZ`.slice(0, 50);
+
+async function articuloDeMezcla(aspersion, transaction) {
+  const mezcla = await Mezcla.findByPk(aspersion.mezclaId, {
+    attributes: ['id', 'nombre', 'articuloElaboradoId', 'dosisPorHectareaUnidadId', 'unidadRendimientoId'],
+    include: [{ model: Articulo, as: 'articuloElaborado', attributes: ['id', 'nombre', 'unidadMedidaId'], required: false }],
+    transaction,
+  });
+  return { mezcla, articulo: mezcla?.articuloElaborado || null };
+}
+
+// Cantidad de mezcla (en la unidad base del artículo elaborado) de `cantidad` en la unidad del volumen por hectárea.
+async function cantidadBaseMezcla(mezcla, articulo, cantidad, transaction) {
+  return convertirACantidadBase(articulo, mezcla.dosisPorHectareaUnidadId || mezcla.unidadRendimientoId, Number(cantidad) || 0, { transaction });
+}
+
+async function moverMezcla(aspersion, articulo, tipo, cantidadBase, costoUnitario, documento, observaciones, actorId, t) {
+  if (!(cantidadBase > 0)) return;
+  await MovimientoInventario.create(
+    {
+      documento,
+      tipo,
+      fecha: new Date().toISOString().slice(0, 10),
+      almacenId: aspersion.almacenId,
+      articuloId: articulo.id,
+      cantidad: cantidadBase,
+      cantidadBase,
+      unidadId: articulo.unidadMedidaId || null,
+      costoUnitario,
+      costoTotal: costoUnitario * cantidadBase,
+      observaciones: observaciones.slice(0, 500),
+      usuarioId: actorId,
+    },
+    { transaction: t },
+  );
+  await registrarMovimientoEnCache(aspersion.almacenId, articulo.id, tipo, cantidadBase, t);
+}
+
 // La mezcla ya salió de inventario y está sellada: no se edita, elimina ni cancela sin revertir antes la preparación.
 function assertNoPreparada(aspersion, accion = 'modificarla') {
   if (estaPreparada(aspersion) && aspersion.estado === 'PROGRAMADA') {
@@ -1299,7 +1340,10 @@ export const aspersionProgramacionService = {
       }
 
       // Dron: con la reversión vuelve al inventario la mezcla preparada; queda programada otra vez, sin preparar ni sello.
-      const sinPreparacion = aspersion.selloId && salidas.length ? { insumosDescontados: false, selloId: null, preparadoPorId: null, preparadoEn: null, bloqueadaSello: false } : {};
+      const { articulo: articuloMezclaRev } = await articuloDeMezcla(aspersion, t);
+      const soloMezcla = salidas.length > 0 && salidas.every((m) => m.articuloId === articuloMezclaRev?.id);
+      // Si lo que vuelve es solo la mezcla (sale al ejecutar), la aspersión sigue preparada y sellada.
+      const sinPreparacion = aspersion.selloId && salidas.length && !soloMezcla ? { insumosDescontados: false, selloId: null, preparadoPorId: null, preparadoEn: null, bloqueadaSello: false } : {};
       await aspersionProgramacionRepository.update(
         aspersion,
         { estado: 'PROGRAMADA', fechaEjecucion: null, movimientoDocumento: null, ...sinPreparacion, updatedBy: actorId },
@@ -1332,6 +1376,8 @@ export const aspersionProgramacionService = {
     if (!aspersion.componentes?.length) throw ApiError.badRequest('Esta aspersión no tiene insumos guardados — vuelve a programarla');
     const archivos = validarFotosSello(fotos);
     if (!String(serial || '').trim()) throw ApiError.badRequest('Escribe el serial del sello');
+    const { mezcla: mezclaPrep, articulo: articuloMezcla } = await articuloDeMezcla(aspersion);
+    if (!articuloMezcla) throw ApiError.badRequest(`La mezcla ${mezclaPrep?.nombre || ''} no tiene artículo elaborado en Inventarios: asígnalo en Mezclas`);
 
     try {
       return await sequelize.transaction(async (t) => {
@@ -1339,7 +1385,13 @@ export const aspersionProgramacionService = {
         if (fresh.estado !== 'PROGRAMADA' || fresh.selloId) throw ApiError.conflict('Esta aspersión ya fue preparada o procesada');
         const advertencias = [];
         // Una parte restante que ya trae la mezcla descontada (ejecución parcial anterior) solo se sella, no descuenta otra vez.
-        if (!fresh.insumosDescontados) await descontarFilas(fresh, fresh.componentes, fresh.numero, actorId, advertencias, t, 'Preparación de mezcla');
+        if (!fresh.insumosDescontados) {
+          await descontarFilas(fresh, fresh.componentes, fresh.numero, actorId, advertencias, t, 'Preparación de mezcla');
+          // Entra al inventario la mezcla preparada, valorizada con lo que costaron sus insumos.
+          const cantidad = await cantidadBaseMezcla(mezclaPrep, articuloMezcla, fresh.cantidadCalculada, t);
+          const costoInsumos = Number((await MovimientoInventario.sum('costoTotal', { where: { documento: fresh.numero, tipo: 'SALIDA' }, transaction: t })) || 0);
+          await moverMezcla(fresh, articuloMezcla, 'ENTRADA', cantidad, cantidad > 0 ? costoInsumos / cantidad : 0, docMezcla(fresh.numero), `Mezcla preparada y sellada ${fresh.numero} — finca ${fresh.finca?.nombre || ''} — sello ${String(serial).trim()}`, actorId, t);
+        }
         if (advertencias.length > 0 && !forzarSaldoNegativo) throw new RequiereConfirmacionStockError(advertencias);
 
         const [principal, ...extra] = await subirFotosSello(fresh, 'sello', archivos, metaFotos, `Sello ${String(serial).trim()}`);
@@ -1410,6 +1462,29 @@ export const aspersionProgramacionService = {
           { transaction: t },
         );
         await registrarMovimientoEnCache(m.almacenId, m.articuloId, 'ENTRADA', m.cantidadBase, t);
+      }
+      // Sale del inventario la mezcla que entró al preparar.
+      const entradaMezcla = await MovimientoInventario.findOne({ where: { documento: docMezcla(aspersion.numero), tipo: 'ENTRADA' }, transaction: t });
+      if (entradaMezcla) {
+        await MovimientoInventario.create(
+          {
+            documento: `${aspersion.numero}-RPREP`.slice(0, 50),
+            tipo: 'SALIDA',
+            fecha: hoy,
+            almacenId: entradaMezcla.almacenId,
+            articuloId: entradaMezcla.articuloId,
+            cantidad: entradaMezcla.cantidad,
+            cantidadBase: entradaMezcla.cantidadBase,
+            unidadId: entradaMezcla.unidadId,
+            costoUnitario: entradaMezcla.costoUnitario,
+            costoTotal: entradaMezcla.costoTotal,
+            observaciones: `Reversión de la preparación de la mezcla ${aspersion.numero}: ${motivo}`.slice(0, 500),
+            usuarioId: actorId,
+          },
+          { transaction: t },
+        );
+        await registrarMovimientoEnCache(entradaMezcla.almacenId, entradaMezcla.articuloId, 'SALIDA', entradaMezcla.cantidadBase, t);
+        await entradaMezcla.update({ documento: `${aspersion.numero}-MEZ0`.slice(0, 50) }, { transaction: t });
       }
       // El documento de las salidas cambia para que una nueva preparación o la reversión de una ejecución no las vuelva a tomar.
       if (salidas.length) {
@@ -1793,6 +1868,20 @@ export const aspersionProgramacionService = {
           aDescontar.push(...restante.componentes);
         }
         await descontarFilas(fresh, aDescontar, documento, actorId, advertencias, t);
+        // Dron con la mezcla preparada: sale del inventario la mezcla de esta parte (solo si la preparación le dio entrada; las
+        // preparadas antes de este cambio no tienen stock de mezcla).
+        if (esDron(fresh) && fresh.selloId) {
+          const sello = await AspersionSello.findByPk(fresh.selloId, { attributes: ['aspersionProgramacionId'], transaction: t });
+          const original = sello ? await AspersionProgramacion.findByPk(sello.aspersionProgramacionId, { attributes: ['numero'], transaction: t }) : null;
+          const entrada = original ? await MovimientoInventario.findOne({ where: { documento: docMezcla(original.numero), tipo: 'ENTRADA' }, transaction: t }) : null;
+          if (entrada) {
+            const { mezcla, articulo } = await articuloDeMezcla(fresh, t);
+            if (articulo && articulo.id === entrada.articuloId) {
+              const cantidad = await cantidadBaseMezcla(mezcla, articulo, fresh.cantidadCalculada, t);
+              await moverMezcla(fresh, articulo, 'SALIDA', cantidad, Number(entrada.costoUnitario) || 0, documento, `Aspersión ${documento} — finca ${fresh.finca?.nombre || ''} — mezcla aplicada`, actorId, t);
+            }
+          }
+        }
 
         if (advertencias.length > 0 && !forzarSaldoNegativo) {
           throw new RequiereConfirmacionStockError(advertencias);
