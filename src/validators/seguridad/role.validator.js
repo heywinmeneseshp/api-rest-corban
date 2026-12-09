@@ -38,7 +38,7 @@ export const updateRoleSchema = Joi.object({
 
 export const assignPermisoSchema = Joi.object({
   body: Joi.object({
-    permisoUuid: Joi.string().guid({ version: 'uuidv4' }).required(),
+    permisoUuid: Joi.string().guid().required(),
   }),
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
@@ -46,7 +46,7 @@ export const assignPermisoSchema = Joi.object({
 
 export const setPermisosSchema = Joi.object({
   body: Joi.object({
-    permisoUuids: Joi.array().items(Joi.string().guid({ version: 'uuidv4' })).unique().max(1000).required(),
+    permisoUuids: Joi.array().items(Joi.string().guid()).unique().max(1000).required(),
   }),
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
@@ -56,7 +56,7 @@ export const removePermisoSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({
     uuid: uuidParam,
-    permisoUuid: Joi.string().guid({ version: 'uuidv4' }).required(),
+    permisoUuid: Joi.string().guid().required(),
   }),
   query: Joi.object({}),
 });

@@ -1,6 +1,6 @@
 import Joi from 'joi';
 
-const uuidParam = Joi.string().guid({ version: 'uuidv4' }).required();
+const uuidParam = Joi.string().guid().required();
 const codigoRule = Joi.string()
   .pattern(/^[a-z_]+\.[a-z_]+$/)
   .max(100)
