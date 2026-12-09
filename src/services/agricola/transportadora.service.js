@@ -6,11 +6,17 @@
 //   cada programación nueva. El acierto se mide estimando las últimas semanas con lo que se sabía antes de cada una.
 // - Productos que puede hacer cada finca: los programados en los últimos 12 meses, con correcciones a mano (finca_productos).
 import { QueryTypes } from 'sequelize';
-import { Finca, FincaProducto, Producto, Transportadora } from '../../database/associations.js';
+import { Finca, FincaProducto, Producto, Transportadora, User } from '../../database/associations.js';
+import { configuracionRepository } from '../../repositories/sistema/configuracion.repository.js';
+import { mailService } from '../sistema/mail.service.js';
 import { sequelize } from '../../database/connection.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { logger } from '../../utils/logger.js';
 import { configuracionService } from '../sistema/configuracion.service.js';
+
+const CLAVE_COPIA = 'transportadoras_envio_copia';
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const limpiarCorreos = (lista) => [...new Set((lista || []).map((c) => String(c).trim().toLowerCase()).filter(Boolean))];
 
 const DIA = 86400000;
 const SEMANA = 7 * DIA;
@@ -99,6 +105,7 @@ const serializar = (t, fincas = []) => ({
   telefono: t.telefono,
   email: t.email,
   estado: t.estado,
+  correos: Array.isArray(t.correos) ? t.correos : [],
   fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre })),
 });
 
@@ -126,11 +133,14 @@ export const transportadoraService = {
       };
       if (!datos.estado) inactivas += 1;
       const actual = await Transportadora.findOne({ where: { idLogistica } });
+      // Los correos se llenan con el de Logística solo si están vacíos (en Corbana se pueden editar).
+      const correoLogistica = datos.email && EMAIL.test(datos.email) ? [datos.email.toLowerCase()] : null;
       if (actual) {
+        if (correoLogistica && !(Array.isArray(actual.correos) && actual.correos.length)) datos.correos = correoLogistica;
         await actual.update(datos);
         actualizadas += 1;
       } else {
-        await Transportadora.create({ idLogistica, ...datos });
+        await Transportadora.create({ idLogistica, ...datos, correos: correoLogistica });
         creadas += 1;
       }
     }
@@ -240,6 +250,66 @@ export const transportadoraService = {
       acierto: acierto === null ? null : Math.round(acierto * 1000) / 10,
       semanasMedidas,
     };
+  },
+
+  async guardarCorreos({ transportadoraUuid, correos }) {
+    const t = await Transportadora.findOne({ where: { uuid: transportadoraUuid } });
+    if (!t) throw ApiError.notFound('Transportadora no encontrada');
+    const lista = limpiarCorreos(correos);
+    const malos = lista.filter((c) => !EMAIL.test(c));
+    if (malos.length) throw ApiError.badRequest(`Correo no válido: ${malos.join(', ')}`);
+    await t.update({ correos: lista });
+    return { transportadoraUuid, correos: lista };
+  },
+
+  // Datos para el envío: correos en copia guardados del último envío y usuarios activos con correo (para elegirlos en copia).
+  async datosEnvio() {
+    const [c, usuarios] = await Promise.all([
+      configuracionRepository.findByClave(CLAVE_COPIA),
+      User.findAll({ where: { estado: true }, attributes: ['nombre', 'apellido', 'email'], order: [['nombre', 'ASC']] }),
+    ]);
+    let copia = [];
+    try {
+      copia = JSON.parse(c?.valor || '[]');
+    } catch {
+      copia = [];
+    }
+    return {
+      copia: Array.isArray(copia) ? copia : [],
+      usuarios: usuarios.filter((u) => u.email).map((u) => ({ nombre: `${u.nombre || ''} ${u.apellido || ''}`.trim(), email: String(u.email).toLowerCase() })),
+    };
+  },
+
+  // Envía a cada transportadora su Excel (armado en la web) a sus correos, con copia a `copia`. Guarda la copia para la próxima vez.
+  async enviar({ envios, copia, mensaje, semana }, actorId) {
+    const cc = limpiarCorreos(copia);
+    const malos = cc.filter((x) => !EMAIL.test(x));
+    if (malos.length) throw ApiError.badRequest(`Correo no válido: ${malos.join(', ')}`);
+    const resultado = [];
+    for (const e of envios) {
+      const t = await Transportadora.findOne({ where: { uuid: e.transportadoraUuid } });
+      if (!t) {
+        resultado.push({ transportadoraUuid: e.transportadoraUuid, ok: false, error: 'Transportadora no encontrada' });
+        continue;
+      }
+      const para = Array.isArray(t.correos) ? t.correos : [];
+      if (!para.length) {
+        resultado.push({ transportadora: t.nombre, ok: false, error: 'No tiene correos' });
+        continue;
+      }
+      const texto = (mensaje && String(mensaje).trim()) || `Adjunto la estimación semanal de contenedores para ${t.nombre}${semana ? ` desde la semana ${semana}` : ''}.`;
+      try {
+        await mailService.sendComunicado(
+          { email: para.join(', '), cc: cc.filter((x) => !para.includes(x)) },
+          { asunto: `Estimación de contenedores${semana ? ` ${semana}` : ''} — ${t.nombre}`, mensaje: texto, attachments: [{ filename: e.adjunto.nombre, content: Buffer.from(e.adjunto.base64, 'base64') }] },
+        );
+        resultado.push({ transportadora: t.nombre, ok: true, correos: para });
+      } catch (err) {
+        resultado.push({ transportadora: t.nombre, ok: false, error: err.message });
+      }
+    }
+    await configuracionRepository.upsert(CLAVE_COPIA, JSON.stringify(cc), actorId);
+    return { resultado, enviados: resultado.filter((r) => r.ok).length };
   },
 
   async asignar({ fincaUuid, transportadoraUuid }) {

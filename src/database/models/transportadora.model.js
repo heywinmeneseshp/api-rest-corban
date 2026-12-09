@@ -14,6 +14,8 @@ Transportadora.init(
     telefono: { type: DataTypes.STRING(60), allowNull: true },
     email: { type: DataTypes.STRING(150), allowNull: true },
     // En Logística: activa = !isBlock.
+    // Correos a los que se le envía su estimación de contenedores (uno o varios).
+    correos: { type: DataTypes.JSON, allowNull: true },
     estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
   },
   { sequelize, modelName: 'Transportadora', tableName: 'transportadoras', underscored: true, timestamps: true },

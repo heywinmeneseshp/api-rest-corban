@@ -9,7 +9,7 @@ import { pronosticoService } from '../../services/agricola/pronostico.service.js
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { transportadoraService } from '../../services/agricola/transportadora.service.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, abreviaturaProductoSchema, asignarTransportadoraSchema, corregirProductoFincaSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, abreviaturaProductoSchema, asignarTransportadoraSchema, corregirProductoFincaSchema, correosTransportadoraSchema, enviarTransportadorasSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
 
 const router = Router();
 
@@ -165,6 +165,15 @@ router.put('/transportadoras/asignacion', auth, permission(PERMISSIONS.PROYECCIO
 }));
 router.put('/transportadoras/productos', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(corregirProductoFincaSchema), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Productos de la finca actualizados', data: await transportadoraService.corregirProducto(req.body, req.user?.id) });
+}));
+router.put('/transportadoras/correos', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(correosTransportadoraSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Correos guardados', data: await transportadoraService.guardarCorreos(req.body) });
+}));
+router.get('/transportadoras/envio', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Datos de envío', data: await transportadoraService.datosEnvio() });
+}));
+router.post('/transportadoras/enviar', auth, permission(PERMISSIONS.PROYECCION_EDITAR), validate(enviarTransportadorasSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Estimación enviada', data: await transportadoraService.enviar(req.body, req.user?.id) });
 }));
 router.get('/envio/destinatarios', auth, permission(PERMISSIONS.PROYECCION_EDITAR), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Destinatarios', data: await pronosticoService.getDestinatariosEnvio() });

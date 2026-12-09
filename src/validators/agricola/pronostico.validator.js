@@ -80,6 +80,25 @@ export const asignarTransportadoraSchema = Joi.object({
   params: Joi.object({}),
   query: Joi.object({}),
 });
+export const correosTransportadoraSchema = Joi.object({
+  body: Joi.object({ transportadoraUuid: Joi.string().guid().required(), correos: Joi.array().items(Joi.string().trim().max(150)).max(20).required() }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
+export const enviarTransportadorasSchema = Joi.object({
+  body: Joi.object({
+    envios: Joi.array()
+      .items(Joi.object({ transportadoraUuid: Joi.string().guid().required(), adjunto: Joi.object({ nombre: Joi.string().max(200).required(), base64: Joi.string().required() }).required() }))
+      .min(1)
+      .max(50)
+      .required(),
+    copia: Joi.array().items(Joi.string().trim().max(150)).max(50).default([]),
+    mensaje: Joi.string().trim().max(2000).allow('', null),
+    semana: Joi.string().trim().max(20).allow('', null),
+  }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
 export const corregirProductoFincaSchema = Joi.object({
   body: Joi.object({ fincaUuid: Joi.string().guid().required(), productoUuid: Joi.string().guid().required(), permitido: Joi.boolean().allow(null).required() }),
   params: Joi.object({}),

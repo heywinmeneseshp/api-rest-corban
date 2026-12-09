@@ -394,7 +394,7 @@ export const mailService = {
   // Comunicado manual (Configuración → Comunicados) — un correo por
   // destinatario (no en copia entre ellos), personalizado con su nombre
   // cuando se conoce (llegó por rol/usuario, no por correo suelto).
-  async sendComunicado({ email, nombre }, { asunto, mensaje, attachments = [] }) {
+  async sendComunicado({ email, nombre, cc = [] }, { asunto, mensaje, attachments = [] }) {
     const { nombre: marca, nombreHtml: marcaHtml, from } = await obtenerMarca();
     const saludo = nombre ? `Hola <strong style="color: #166534;">${nombre}</strong>,` : 'Hola,';
     const html = `
@@ -430,6 +430,7 @@ export const mailService = {
     await transporter.sendMail({
       from,
       to: email,
+      ...(cc.length ? { cc } : {}),
       subject: `${marca} — ${asunto}`,
       html,
       attachments,
