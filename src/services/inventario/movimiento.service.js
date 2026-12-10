@@ -252,83 +252,79 @@ export const movimientoService = {
     }
   },
 
+  // Transferencia entre almacenes: uno o varios artículos (`items`) con el mismo documento, todo en una sola transacción
+  // (si a uno le falta saldo no se mueve ninguno). Devuelve { salida, entrada } del primero y `movimientos` con todos.
   async createTransferencia(payload, actorId) {
     const almacenOrigen = await Almacen.findOne({ where: { uuid: payload.almacenOrigenUuid } });
     const almacenDestino = await Almacen.findOne({ where: { uuid: payload.almacenDestinoUuid } });
     if (!almacenOrigen || !almacenDestino) throw ApiError.notFound('Almacén origen o destino no encontrado');
     if (almacenOrigen.id === almacenDestino.id) throw ApiError.badRequest('Origen y destino no pueden ser el mismo');
 
-    const articulo = await Articulo.findOne({ where: { uuid: payload.articuloUuid } });
-    if (!articulo) throw ApiError.notFound('Artículo no encontrado');
+    const lineasPedidas = payload.items?.length
+      ? payload.items
+      : [{ articuloUuid: payload.articuloUuid, cantidad: payload.cantidad, unidadUuid: payload.unidadUuid, costoUnitario: payload.costoUnitario }];
 
-    // Un elaborado nunca tiene saldo propio — no hay nada suyo que
-    // transferir entre almacenes (ver create()).
-    if (await resolverRecetaSiEsElaborado(articulo.id)) {
-      throw ApiError.badRequest(`"${articulo.nombre}" es un artículo elaborado — nunca tiene saldo propio, no se puede transferir.`);
+    const lineas = [];
+    for (const item of lineasPedidas) {
+      const articulo = await Articulo.findOne({ where: { uuid: item.articuloUuid } });
+      if (!articulo) throw ApiError.notFound('Artículo no encontrado');
+      // Un elaborado nunca tiene saldo propio — no hay nada suyo que transferir entre almacenes (ver create()).
+      if (await resolverRecetaSiEsElaborado(articulo.id)) {
+        throw ApiError.badRequest(`"${articulo.nombre}" es un artículo elaborado — nunca tiene saldo propio, no se puede transferir.`);
+      }
+      const cantidadBase = await toBaseCantidad(articulo, item.unidadUuid, item.cantidad);
+      let unidadId = null;
+      if (item.unidadUuid) {
+        const uni = await UnidadMedida.findOne({ where: { uuid: item.unidadUuid } });
+        unidadId = uni?.id || null;
+      }
+      // Mismo criterio que create(): el costo total no depende de la unidad elegida, y el movimiento se guarda en la unidad base.
+      const costoTotal = Number(item.costoUnitario || 0) * Number(item.cantidad);
+      const costoUnitarioBase = cantidadBase > 0 ? costoTotal / cantidadBase : Number(item.costoUnitario || 0);
+      lineas.push({ articulo, cantidadBase, costoTotal, costoUnitarioBase, unidadIdGuardado: articulo.unidadMedidaId || unidadId });
     }
 
-    const cantidadBase = await toBaseCantidad(articulo, payload.unidadUuid, payload.cantidad);
-
-    let unidadId = null;
-    if (payload.unidadUuid) {
-      const uni = await UnidadMedida.findOne({ where: { uuid: payload.unidadUuid } });
-      unidadId = uni?.id || null;
+    // Saldo suficiente por artículo, sumando si el mismo artículo viene en varias líneas.
+    const porArticulo = new Map();
+    for (const l of lineas) {
+      const prev = porArticulo.get(l.articulo.id);
+      porArticulo.set(l.articulo.id, { articulo: l.articulo, cantidad: (prev?.cantidad || 0) + l.cantidadBase });
     }
-
-    // Mismo criterio que create(): el costo total no depende de la unidad
-    // elegida, y el movimiento se guarda en la unidad base del artículo.
-    const costoTotal = Number(payload.costoUnitario || 0) * Number(payload.cantidad);
-    const costoUnitarioBase = cantidadBase > 0 ? costoTotal / cantidadBase : Number(payload.costoUnitario || 0);
-    const unidadIdGuardado = articulo.unidadMedidaId || unidadId;
 
     return sequelize.transaction(async (t) => {
-      await assertStockSuficiente(almacenOrigen.id, articulo.id, cantidadBase, {
-        transaction: t,
-        nombreArticulo: articulo.nombre,
-        nombreAlmacen: almacenOrigen.nombre,
-      });
+      for (const { articulo, cantidad } of porArticulo.values()) {
+        await assertStockSuficiente(almacenOrigen.id, articulo.id, cantidad, {
+          transaction: t,
+          nombreArticulo: articulo.nombre,
+          nombreAlmacen: almacenOrigen.nombre,
+        });
+      }
 
-      const salida = await movimientoRepository.create(
-        {
+      const movimientos = [];
+      for (const l of lineas) {
+        const base = {
           documento: payload.documento,
-          tipo: 'TRANSFERENCIA_SALIDA',
           fecha: payload.fecha,
-          almacenId: almacenOrigen.id,
-          articuloId: articulo.id,
-          cantidad: cantidadBase,
-          cantidadBase,
-          unidadId: unidadIdGuardado,
-          costoUnitario: costoUnitarioBase,
-          costoTotal,
+          articuloId: l.articulo.id,
+          cantidad: l.cantidadBase,
+          cantidadBase: l.cantidadBase,
+          unidadId: l.unidadIdGuardado,
+          costoUnitario: l.costoUnitarioBase,
+          costoTotal: l.costoTotal,
           observaciones: payload.observaciones || null,
           usuarioId: actorId,
-        },
-        { transaction: t },
-      );
+        };
+        const salida = await movimientoRepository.create({ ...base, tipo: 'TRANSFERENCIA_SALIDA', almacenId: almacenOrigen.id }, { transaction: t });
+        const entrada = await movimientoRepository.create(
+          { ...base, tipo: 'TRANSFERENCIA_ENTRADA', almacenId: almacenDestino.id, origenMovimientoId: salida.id },
+          { transaction: t },
+        );
+        await registrarMovimientoEnCache(almacenOrigen.id, l.articulo.id, 'TRANSFERENCIA_SALIDA', l.cantidadBase, t);
+        await registrarMovimientoEnCache(almacenDestino.id, l.articulo.id, 'TRANSFERENCIA_ENTRADA', l.cantidadBase, t);
+        movimientos.push({ salida, entrada });
+      }
 
-      const entrada = await movimientoRepository.create(
-        {
-          documento: payload.documento,
-          tipo: 'TRANSFERENCIA_ENTRADA',
-          fecha: payload.fecha,
-          almacenId: almacenDestino.id,
-          articuloId: articulo.id,
-          cantidad: cantidadBase,
-          cantidadBase,
-          unidadId: unidadIdGuardado,
-          costoUnitario: costoUnitarioBase,
-          costoTotal,
-          observaciones: payload.observaciones || null,
-          usuarioId: actorId,
-          origenMovimientoId: salida.id,
-        },
-        { transaction: t },
-      );
-
-      await registrarMovimientoEnCache(almacenOrigen.id, articulo.id, 'TRANSFERENCIA_SALIDA', cantidadBase, t);
-      await registrarMovimientoEnCache(almacenDestino.id, articulo.id, 'TRANSFERENCIA_ENTRADA', cantidadBase, t);
-
-      return { salida, entrada };
+      return { ...movimientos[0], movimientos };
     });
   },
 

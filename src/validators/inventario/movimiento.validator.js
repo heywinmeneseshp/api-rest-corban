@@ -39,12 +39,26 @@ export const createTransferenciaSchema = Joi.object({
     fecha: Joi.date().iso().required(),
     almacenOrigenUuid: Joi.string().uuid().required(),
     almacenDestinoUuid: Joi.string().uuid().required(),
-    articuloUuid: Joi.string().uuid().required(),
-    cantidad: Joi.number().positive().required(),
+    // Un artículo (campos sueltos, como antes) o varios en `items`, todos en el mismo documento.
+    articuloUuid: Joi.string().uuid(),
+    cantidad: Joi.number().positive(),
     unidadUuid: Joi.string().uuid().allow(null),
     costoUnitario: Joi.number().min(0).default(0),
+    items: Joi.array()
+      .items(
+        Joi.object({
+          articuloUuid: Joi.string().uuid().required(),
+          cantidad: Joi.number().positive().required(),
+          unidadUuid: Joi.string().uuid().allow(null),
+          costoUnitario: Joi.number().min(0).default(0),
+        }),
+      )
+      .min(1)
+      .max(100),
     observaciones: Joi.string().allow(null, '').max(500),
-  }),
+  })
+    .xor('items', 'articuloUuid')
+    .with('articuloUuid', 'cantidad'),
   params: Joi.object({}),
   query: Joi.object({}),
 });
