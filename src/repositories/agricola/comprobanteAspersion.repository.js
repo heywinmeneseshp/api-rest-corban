@@ -97,14 +97,37 @@ export const comprobanteAspersionRepository = {
       if (fechaHasta) where.ejecutadoEn[Op.lte] = new Date(`${fechaHasta}T23:59:59`);
     }
     if (search) {
+      // Se resuelven primero los ids que coinciden: con `limit` y el include hasMany (kmls) Sequelize arma una subconsulta donde
+      // las columnas anidadas ($aspersion.finca.nombre$…) no existen y MySQL falla.
       const like = `%${search}%`;
-      where[Op.or] = [
-        { numero: { [Op.like]: like } },
-        { piloto: { [Op.like]: like } },
-        { '$aspersion.numero$': { [Op.like]: like } },
-        { '$aspersion.mezcla.nombre$': { [Op.like]: like } },
-        { '$aspersion.finca.nombre$': { [Op.like]: like } },
-      ];
+      const coinciden = await ComprobanteAspersion.findAll({
+        attributes: ['id'],
+        ...(eliminados ? { paranoid: false } : {}),
+        where: {
+          [Op.or]: [
+            { numero: { [Op.like]: like } },
+            { piloto: { [Op.like]: like } },
+            { '$aspersion.numero$': { [Op.like]: like } },
+            { '$aspersion.mezcla.nombre$': { [Op.like]: like } },
+            { '$aspersion.finca.nombre$': { [Op.like]: like } },
+          ],
+        },
+        include: [
+          {
+            model: AspersionProgramacion,
+            as: 'aspersion',
+            attributes: [],
+            required: false,
+            paranoid: false,
+            include: [
+              { model: Mezcla, as: 'mezcla', attributes: [], required: false, paranoid: false },
+              { model: Finca, as: 'finca', attributes: [], required: false, paranoid: false },
+            ],
+          },
+        ],
+        raw: true,
+      });
+      where.id = { [Op.in]: coinciden.map((c) => c.id) };
     }
 
     const aspersionWhere = {};
