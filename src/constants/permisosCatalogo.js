@@ -190,7 +190,7 @@ export const PERMISOS_CATALOGO = [
     pantallas: [
       { nombre: 'Evaluaciones', acceso: 'menu.sanidad_vegetal.evaluaciones', filas: [crud('evaluacion')] },
       { nombre: 'Gráficos', acceso: 'menu.sanidad_vegetal.graficos', filas: [] },
-      { nombre: 'Evaluación de labores', acceso: 'menu.sanidad_vegetal.labores', filas: [{ ver: 'labor_evaluacion.ver' }] },
+      { nombre: 'Evaluación de labores', acceso: 'menu.sanidad_vegetal.labores', filas: [{ ver: 'labor_evaluacion.ver' }], especiales: [especial('labor_evaluacion.crear', 'Registrar evaluaciones de labores (app móvil)')] },
       { nombre: 'Alertas', acceso: 'menu.sanidad_vegetal.alertas', filas: [] },
       { nombre: 'Objetivos', acceso: 'menu.sanidad_vegetal.objetivos', filas: [crud('objetivo_evaluacion')] },
       {
@@ -206,6 +206,7 @@ export const PERMISOS_CATALOGO = [
           especial('sanidad_vegetal.aspersiones.preparar', 'Dron: preparar y sellar la mezcla (descuenta del inventario)', { sensible: true }),
           especial('sanidad_vegetal.aspersiones.verificar_sello', 'Dron: verificar el sello antes de asperjar'),
           especial('sanidad_vegetal.aspersiones.resolver_novedad', 'Dron: resolver novedades del sello y ver las fotos de los sellos'),
+          especial('sanidad_vegetal.aspersiones.ver_receta', 'Ver la receta (insumos y cantidades); sin él solo se ve el nombre de la mezcla'),
         ],
       },
       {
