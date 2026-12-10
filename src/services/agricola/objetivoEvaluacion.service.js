@@ -102,6 +102,16 @@ const construirProgreso = (evaluaciones, objetivo) => {
 // Objetivos por estación: la cantidad de un objetivo de FINCA es por estación de evaluación (1 por cada 50 ha de fumigación, redondeado
 // hacia arriba; mínimo 1), y la meta semanal de la finca es cantidad × estaciones. Rige desde la semana que termina el 2026-12-04 en
 // adelante; las semanas anteriores se miden con la cantidad tal cual (meta por finca). Los objetivos de LOTE no se multiplican.
+// Estaciones de evaluación: 1 por cada HA_POR_ESTACION ha. Redondeo: si el decimal es mayor a 0,4 sube (1,5 → 2), si no baja
+// (1,4 → 1). Una finca con área siempre tiene al menos 1 estación.
+function estacionesPorHa(ha) {
+  const n = Number(ha) || 0;
+  if (n <= 0) return 0;
+  const x = n / HA_POR_ESTACION;
+  const base = Math.floor(x);
+  return Math.max(1, x - base > 0.4 + 1e-9 ? base + 1 : base);
+}
+
 export const POR_ESTACION_DESDE = '2026-12-04';
 export const HA_POR_ESTACION = 50;
 export async function estacionesPorFinca() {
@@ -114,7 +124,7 @@ export async function estacionesPorFinca() {
   return new Map(
     filas.map((f) => [
       Number(f.fincaId),
-      { ha: Math.round((Number(f.ha) || 0) * 100) / 100, estaciones: Number(f.ha) > 0 ? Math.ceil(Number(f.ha) / HA_POR_ESTACION) : 0, totalFijo: Boolean(Number(f.totalFijo)) },
+      { ha: Math.round((Number(f.ha) || 0) * 100) / 100, estaciones: estacionesPorHa(f.ha), totalFijo: Boolean(Number(f.totalFijo)) },
     ]),
   );
 }
@@ -303,12 +313,12 @@ export const objetivoEvaluacionService = {
         codigo: f.codigo,
         nombre: f.nombre,
         totalFijo: Boolean(f.objetivosTotalFijo),
-        // Área de la finca (suma de sus lotes activos) y estaciones de evaluación sugeridas: 1 por cada 50 ha (redondeado hacia arriba).
+        // Área de la finca (suma de sus lotes activos) y estaciones de evaluación sugeridas: 1 por cada 50 ha (decimal mayor a 0,4 sube, si no baja; mínimo 1).
         ...(() => {
           const propios = lotes.filter((l) => l.fincaId === f.id && l.estado !== false);
           const area = propios.reduce((a, l) => a + (Number(l.area) || 0), 0);
           const fumigacion = propios.reduce((a, l) => a + (Number(l.areaFumigacion) || 0), 0);
-          return { area: Math.round(area * 100) / 100, areaFumigacion: Math.round(fumigacion * 100) / 100, estaciones: fumigacion > 0 ? Math.ceil(fumigacion / HA_POR_ESTACION) : 0 };
+          return { area: Math.round(area * 100) / 100, areaFumigacion: Math.round(fumigacion * 100) / 100, estaciones: estacionesPorHa(fumigacion) };
         })(),
         celdas: celda(objetivos.filter((o) => o.fincaId === f.id)),
         lotes: lotes
