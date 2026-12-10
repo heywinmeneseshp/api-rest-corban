@@ -626,6 +626,11 @@ function parsearMetaFotos(texto) {
 }
 
 function lineasEstampa(aspersion, encabezado, meta) {
+  // Imagen guardada que se adjuntó (no tomada en el momento): se dice así, con la hora en que se subió y sin ubicación.
+  if (meta?.adjunta) {
+    const subida = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return [`${aspersion.numero} · ${aspersion.finca?.nombre || ''} · ${encabezado}`, `Foto adjuntada (no tomada en el momento) · subida ${subida}`];
+  }
   const fecha = meta?.capturadaEn && !Number.isNaN(Date.parse(meta.capturadaEn)) ? new Date(meta.capturadaEn) : new Date();
   const cuando = fecha.toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const lat = Number(meta?.lat);
