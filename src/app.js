@@ -81,6 +81,7 @@ import setupRoutes from './routes/sistema/setup.routes.js';
 import backupRoutes from './routes/sistema/backup.routes.js';
 import cronRoutes from './routes/sistema/cron.routes.js';
 import pushRoutes from './routes/sistema/push.routes.js';
+import notificacionRoutes from './routes/sistema/notificacion.routes.js';
 import comunicadoRoutes from './routes/sistema/comunicado.routes.js';
 import iaRedaccionRoutes from './routes/ia/redaccion.routes.js';
 import inventarioRoutes from './routes/inventario/index.js';
@@ -202,6 +203,7 @@ router.use('/frac-limites', fracLimiteRoutes);
 
 router.use('/configuraciones', configuracionRoutes);
 router.use('/push', pushRoutes);
+router.use('/notificaciones', notificacionRoutes);
 router.use('/comunicados', comunicadoRoutes);
 router.use('/ia', iaRedaccionRoutes);
 router.use('/sistema', resetDatosRoutes);

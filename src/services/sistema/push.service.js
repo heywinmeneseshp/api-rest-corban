@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
 import { logger } from '../../utils/logger.js';
@@ -36,16 +37,15 @@ export const pushService = {
     return this.estado(userId, token);
   },
 
-  // Tokens activos de los usuarios con el permiso (por rol) y acceso a la finca. `excluirUserId`: quien hizo la acción.
-  async tokensConPermiso(codigo, { fincaId = null, almacenId = null, excluirUserId = null } = {}) {
+  // Usuarios activos con el permiso (por rol) y acceso a la finca/almacén. `excluirUserId`: quien hizo la acción.
+  async usuariosConPermiso(codigo, { fincaId = null, almacenId = null, excluirUserId = null } = {}) {
     const filas = await sequelize.query(
-      `SELECT DISTINCT pt.token
-         FROM push_tokens pt
-         JOIN users u ON u.id = pt.user_id AND u.deleted_at IS NULL AND u.estado = 1
+      `SELECT DISTINCT u.id
+         FROM users u
          JOIN usuarios_roles ur ON ur.user_id = u.id
          JOIN rol_permisos rp ON rp.role_id = ur.role_id
          JOIN permisos p ON p.id = rp.permiso_id AND p.codigo = :codigo
-        WHERE pt.activo = 1
+        WHERE u.deleted_at IS NULL AND u.estado = 1
           ${excluirUserId ? 'AND u.id <> :excluirUserId' : ''}
           ${
             fincaId
@@ -63,13 +63,45 @@ export const pushService = {
           }`,
       { replacements: { codigo, fincaId, almacenId, excluirUserId }, type: QueryTypes.SELECT },
     );
+    return filas.map((f) => f.id);
+  },
+
+  async tokensDeUsuarios(userIds) {
+    if (!userIds.length) return [];
+    const filas = await sequelize.query('SELECT DISTINCT token FROM push_tokens WHERE activo = 1 AND user_id IN (:userIds)', {
+      replacements: { userIds },
+      type: QueryTypes.SELECT,
+    });
     return filas.map((f) => f.token);
+  },
+
+  // Guarda el aviso en la bandeja de cada usuario (la web lo muestra en la campana).
+  async guardarEnBandeja(userIds, { titulo, cuerpo, data }) {
+    if (!userIds.length) return;
+    const ahora = new Date();
+    await sequelize.query(
+      `INSERT INTO notificaciones (uuid, user_id, titulo, cuerpo, data, created_at) VALUES ${userIds.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')}`,
+      {
+        replacements: userIds.flatMap((id) => [
+          crypto.randomUUID(),
+          id,
+          String(titulo).slice(0, 200),
+          cuerpo ? String(cuerpo).slice(0, 500) : null,
+          JSON.stringify(data || {}),
+          ahora,
+        ]),
+      },
+    );
   },
 
   // No lanza errores: quien llama no espera ni falla si Expo no responde (solo queda en el log).
   async enviarAPermiso(codigo, { titulo, cuerpo, data = {} }, opciones = {}) {
     try {
-      const tokens = await this.tokensConPermiso(codigo, opciones);
+      const userIds = await this.usuariosConPermiso(codigo, opciones);
+      await this.guardarEnBandeja(userIds, { titulo, cuerpo, data }).catch((error) =>
+        logger.error('No se pudo guardar la notificación en la bandeja', { message: error.message, codigo }),
+      );
+      const tokens = await this.tokensDeUsuarios(userIds);
       for (let i = 0; i < tokens.length; i += 100) {
         const lote = tokens.slice(i, i + 100);
         const res = await fetch(URL_EXPO, {
@@ -88,5 +120,30 @@ export const pushService = {
       logger.error('No se pudo enviar la notificación push', { message: error.message, codigo });
       return 0;
     }
+  },
+
+  // Bandeja de la web: últimas notificaciones del usuario y cuántas no ha leído.
+  async bandeja(userId, limite = 30) {
+    const items = await sequelize.query(
+      'SELECT uuid, titulo, cuerpo, data, leida_at AS leidaAt, created_at AS createdAt FROM notificaciones WHERE user_id = :userId ORDER BY created_at DESC, id DESC LIMIT :limite',
+      { replacements: { userId, limite }, type: QueryTypes.SELECT },
+    );
+    const [{ n }] = await sequelize.query('SELECT COUNT(*) AS n FROM notificaciones WHERE user_id = :userId AND leida_at IS NULL', {
+      replacements: { userId },
+      type: QueryTypes.SELECT,
+    });
+    return {
+      items: items.map((i) => ({ ...i, data: typeof i.data === 'string' ? JSON.parse(i.data || '{}') : i.data || {}, leida: Boolean(i.leidaAt) })),
+      noLeidas: Number(n) || 0,
+    };
+  },
+
+  // Marca como leídas las indicadas (o todas si no se indica ninguna).
+  async marcarLeidas(userId, uuids = null) {
+    await sequelize.query(
+      `UPDATE notificaciones SET leida_at = NOW() WHERE user_id = :userId AND leida_at IS NULL ${uuids?.length ? 'AND uuid IN (:uuids)' : ''}`,
+      { replacements: { userId, uuids } },
+    );
+    return this.bandeja(userId);
   },
 };
