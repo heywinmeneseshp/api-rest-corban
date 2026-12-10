@@ -221,6 +221,7 @@ export const PERMISSIONS = {
   // móvil (Sanidad Vegetal › Evaluación de Labores). Antes reutilizaba
   // labor.ver (el maestro de Labores), lo que impedía asignarlo aparte.
   LABOR_EVALUACION_VER: 'labor_evaluacion.ver',
+  LABOR_EVALUACION_CREAR: 'labor_evaluacion.crear',
 
   PROGRAMACION_CORTE_VER: 'programacion_corte.ver',
   PROGRAMACION_CORTE_CREAR: 'programacion_corte.crear',
@@ -580,6 +581,7 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.LABOR_PROGRAMACION_ELIMINAR, nombre: 'Eliminar programaciones de labores' },
 
   { codigo: PERMISSIONS.LABOR_EVALUACION_VER, nombre: 'Ver evaluación de labores (visitas de sanidad/labor cultural)' },
+  { codigo: PERMISSIONS.LABOR_EVALUACION_CREAR, nombre: 'Registrar evaluaciones de labores (app móvil)' },
 
   { codigo: PERMISSIONS.PROGRAMACION_CORTE_VER, nombre: 'Ver programación de corte' },
   { codigo: PERMISSIONS.PROGRAMACION_CORTE_CREAR, nombre: 'Cargar programación de corte' },
