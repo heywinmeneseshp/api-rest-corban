@@ -780,7 +780,7 @@ export const mailService = {
           <p style="margin: 0 0 16px; color: #374151; font-size: 15px; line-height: 1.5;">Estimado(a),</p>
           <p style="margin: 0 0 20px; color: #374151; font-size: 14px; line-height: 1.5;">
             Le compartimos el comprobante <strong style="color: #166534;">${escaparHtml(numero)}</strong> de la aspersión realizada en la finca
-            <strong style="color: #166534;">${escaparHtml(fincaNombre)}</strong>${fechaEjecucion ? ` el <strong>${formatearFechaLarga(fechaEjecucion)}</strong>` : ''},
+            <strong style="color: #166534;">${escaparHtml(fincaNombre)}</strong>${fechaEjecucion ? `, con fecha de aplicación <strong>${formatearFechaLarga(fechaEjecucion)}</strong>` : ''},
             con la mezcla <strong>${escaparHtml(mezclaNombre)}</strong>${hectareas ? ` en <strong>${escaparHtml(String(Number(hectareas)))} hectáreas</strong>` : ''}.
           </p>
           <p style="margin: 0; color: #374151; font-size: 14px; line-height: 1.5;">

@@ -599,7 +599,8 @@ export const comprobanteAspersionService = {
       destinatarios,
       numero: comprobante.numero,
       fincaNombre: comprobante.aspersion?.finca?.nombre || '',
-      fechaEjecucion: comprobante.ejecutadoEn ? new Date(new Date(comprobante.ejecutadoEn).getTime() - 5 * 3600 * 1000).toISOString().slice(0, 10) : null,
+      // Fecha de aplicación = la fecha de la programación (no el día en que se ejecutó el comprobante).
+      fechaEjecucion: comprobante.aspersion?.fecha ? String(comprobante.aspersion.fecha).slice(0, 10) : null,
       mezclaNombre: comprobante.aspersion?.mezcla?.nombre || comprobante.aspersion?.mezcla?.codigo || '',
       hectareas: comprobante.hectareasAplicadas,
       pdfBuffer,
