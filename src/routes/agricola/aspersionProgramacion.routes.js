@@ -85,6 +85,7 @@ router.post('/:uuid/unir-ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONE
 router.post('/:uuid/separar-ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_EDITAR), validate(getAspersionSchema), aspersionProgramacionController.separarCiclo);
 // Dron: preparar y sellar la mezcla (sale de inventario), verificar el sello antes de asperjar, resolver novedades del sello.
 router.post('/:uuid/preparar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_PREPARAR), uploadFotoSello, validate(prepararAspersionSchema), aspersionProgramacionController.preparar);
+router.post('/:uuid/resellar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_PREPARAR), uploadFotoSello, validate(prepararAspersionSchema), aspersionProgramacionController.resellar);
 router.post('/:uuid/revertir-preparacion', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_PREPARAR), validate(revertirEjecucionSchema), aspersionProgramacionController.revertirPreparacion);
 router.post('/:uuid/verificar-sello', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VERIFICAR_SELLO), uploadFotoSello, validate(verificarSelloSchema), aspersionProgramacionController.verificarSello);
 router.post('/:uuid/resolver-novedad', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_RESOLVER_NOVEDAD), validate(resolverNovedadSchema), aspersionProgramacionController.resolverNovedad);

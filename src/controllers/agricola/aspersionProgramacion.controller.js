@@ -111,6 +111,11 @@ export const aspersionProgramacionController = {
     ApiResponse.send(res, { message: 'Mezcla preparada y sellada (salida de inventario generada)', data: r });
   }),
 
+  resellar: asyncHandler(async (req, res) => {
+    const data = await aspersionProgramacionService.resellar(req.params.uuid, req.body, req.files, req.user?.id, req.user);
+    ApiResponse.send(res, { message: 'Mezcla sellada de nuevo: verifica el sello nuevo antes de ejecutar', data });
+  }),
+
   revertirPreparacion: asyncHandler(async (req, res) => {
     const data = await aspersionProgramacionService.revertirPreparacion(req.params.uuid, req.body, req.user?.id, req.user);
     ApiResponse.send(res, { message: 'Preparación revertida: la mezcla volvió al inventario', data });

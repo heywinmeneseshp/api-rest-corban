@@ -668,7 +668,7 @@ async function infoSello(aspersion, { transaction } = {}) {
   });
   if (!sello) return null;
   const verificaciones = await AspersionSelloVerificacion.findAll({
-    where: { aspersionProgramacionId: aspersion.id },
+    where: { aspersionProgramacionId: aspersion.id, selloId: aspersion.selloId },
     include: [{ model: User, as: 'verificadoPor', attributes: ['uuid', 'nombre', 'apellido', 'usuario'] }],
     order: [['id', 'DESC']],
     transaction,
@@ -1438,6 +1438,41 @@ export const aspersionProgramacionService = {
     }
   },
 
+  // Volver a sellar la mezcla (se abrió el tanque, se cambió el sello…): sello nuevo enlazado al actual, sin mover inventario.
+  // Hay que verificar el sello nuevo antes de ejecutar.
+  async resellar(uuid, { serial, fechaSello, horaSello, metaFotos }, fotos, actorId, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    assertDron(aspersion);
+    assertProgramada(aspersion);
+    if (!aspersion.selloId) throw ApiError.badRequest('Esta aspersión todavía no tiene la mezcla preparada y sellada');
+    if (aspersion.bloqueadaSello) throw ApiError.badRequest('El sello tiene una novedad sin resolver: un supervisor debe resolverla primero');
+    const actual = await AspersionSello.findByPk(aspersion.selloId);
+    // Reintento desde la cola: el mismo sello ya quedó registrado.
+    if (actual && actual.serial === String(serial || '').trim() && String(actual.fechaSello).slice(0, 10) === fechaSello && actual.horaSello === horaSello) {
+      return this.getDetalle(uuid, user);
+    }
+    const archivos = validarFotosSello(fotos);
+    if (!String(serial || '').trim()) throw ApiError.badRequest('Escribe el serial del sello');
+    const [principal, ...extra] = await subirFotosSello(aspersion, 'sello', archivos, metaFotos, `Sello ${String(serial).trim()} (resellado)`);
+    await sequelize.transaction(async (t) => {
+      const sello = await AspersionSello.create(
+        {
+          aspersionProgramacionId: aspersion.id,
+          selloAnteriorId: aspersion.selloId,
+          serial: String(serial).trim().slice(0, 100),
+          fechaSello,
+          horaSello,
+          ...principal,
+          fotosExtra: extra.length ? extra : null,
+          createdBy: actorId,
+        },
+        { transaction: t },
+      );
+      await aspersionProgramacionRepository.update(aspersion, { selloId: sello.id, updatedBy: actorId }, { transaction: t });
+    });
+    return this.getDetalle(uuid, user);
+  },
+
   // Detalle dentro de una transacción (sin pasar por el chequeo de almacén, ya hecho).
   async getDetalleTx(uuid, transaction) {
     const a = await aspersionProgramacionRepository.findByUuid(uuid, { transaction });
@@ -1457,7 +1492,7 @@ export const aspersionProgramacionService = {
       throw ApiError.badRequest('Esta es la parte restante de una aspersión ya ejecutada: su mezcla se preparó antes y no se puede revertir aquí');
     }
     // Resellado de una parte restante: solo se quita el sello nuevo (la mezcla ya estaba descontada, no se devuelve nada).
-    if (sello.selloAnteriorId) {
+    if (sello.selloAnteriorId && !(await MovimientoInventario.findOne({ where: { documento: aspersion.numero, tipo: 'SALIDA' }, attributes: ['id'] }))) {
       await aspersionProgramacionRepository.update(aspersion, { selloId: null, preparadoPorId: null, preparadoEn: null, bloqueadaSello: false, updatedBy: actorId });
       return { aspersion: await this.getDetalle(uuid, user), devoluciones: 0 };
     }
