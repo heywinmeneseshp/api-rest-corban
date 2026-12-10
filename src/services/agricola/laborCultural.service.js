@@ -117,6 +117,12 @@ const ensureTable = async () => {
   } catch (err) {
     if (err.original?.errno !== 1060) throw err; // 1060 = la columna ya existe
   }
+  // Huella del contenido: si el celular reintenta un envío, la misma foto no se guarda dos veces.
+  try {
+    await sequelize.query(`ALTER TABLE ${TABLE_FOTOS} ADD COLUMN hash_sha256 CHAR(64) NULL`);
+  } catch (err) {
+    if (err.original?.errno !== 1060) throw err;
+  }
 
   await sequelize.query(`
     CREATE TABLE IF NOT EXISTS ${TABLE_REVISOR} (
@@ -748,15 +754,31 @@ export const laborCulturalService = {
     );
     if (!primero) throw ApiError.notFound('Visita no encontrada');
 
+    // Descarta las fotos que ya están en la visita (mismo contenido) y las repetidas dentro del mismo envío.
+    const existentes = await sequelize.query(`SELECT hash_sha256 AS h FROM ${TABLE_FOTOS} WHERE visita_uuid = :visitaUuid AND hash_sha256 IS NOT NULL`, {
+      replacements: { visitaUuid },
+      type: 'SELECT',
+    });
+    const vistos = new Set(existentes.map((r) => r.h));
+    const nuevos = [];
+    for (const archivo of archivos || []) {
+      if (!archivo?.buffer?.length) continue;
+      const hash = crypto.createHash('sha256').update(archivo.buffer).digest('hex');
+      if (vistos.has(hash)) continue;
+      vistos.add(hash);
+      nuevos.push({ archivo, hash });
+    }
+    if (nuevos.length === 0) return { visitaUuid, totalFotos: 0, carpetaUrl: null, fotos: [], repetidas: (archivos || []).length };
+
     const resultado = await cargarFotosLaborCultural(
       { fincaNombre: primero.finca_nombre, semanaCodigo: primero.semana_codigo, fecha: primero.fecha, visitaUuid },
-      archivos,
+      nuevos.map((n) => n.archivo),
     );
 
-    for (const foto of resultado.fotos) {
+    for (const [i, foto] of resultado.fotos.entries()) {
       await sequelize.query(
-        `INSERT INTO ${TABLE_FOTOS} (uuid, visita_uuid, id_drive, url_drive, nombre_original, usuario_uuid, created_at, lote_uuid)
-         VALUES (:uuid, :visitaUuid, :idDrive, :urlDrive, :nombreOriginal, :usuarioUuid, :createdAt, :loteUuid)`,
+        `INSERT INTO ${TABLE_FOTOS} (uuid, visita_uuid, id_drive, url_drive, nombre_original, usuario_uuid, created_at, lote_uuid, hash_sha256)
+         VALUES (:uuid, :visitaUuid, :idDrive, :urlDrive, :nombreOriginal, :usuarioUuid, :createdAt, :loteUuid, :hash)`,
         {
           replacements: {
             uuid: crypto.randomUUID(),
@@ -767,6 +789,7 @@ export const laborCulturalService = {
             usuarioUuid: actorId ? String(actorId) : null,
             createdAt: toMysqlDatetime(new Date().toISOString()),
             loteUuid: loteUuid || null,
+            hash: nuevos[i]?.hash || null,
           },
           type: 'INSERT',
         },
