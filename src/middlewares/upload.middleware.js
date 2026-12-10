@@ -34,7 +34,7 @@ export const uploadFotosLabor = multer({
     if (ALLOWED_IMAGE_MIME.includes(file.mimetype)) cb(null, true);
     else cb(Object.assign(new Error('Formato de imagen no soportado. Usa JPG, PNG, WEBP o HEIC'), { statusCode: 400 }));
   },
-}).array('fotos', 10);
+}).array('fotos', 60); // Una visita puede traer muchas fotos de varios lotes en un solo envío (más de 10 se rechazaban con «Unexpected field»).
 
 // Correo del comprobante de aspersión: el PDF (armado en el navegador, con el mapa) y el KMZ del recorrido.
 export const uploadCorreoComprobante = multer({
