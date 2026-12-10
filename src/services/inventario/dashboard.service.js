@@ -1,12 +1,18 @@
 import { Op } from 'sequelize';
 import { Articulo, Almacen, Equipo, ProgramacionMantenimiento, PlanMantenimiento, Proforma } from '../../database/associations.js';
 import { sequelize } from '../../database/connection.js';
+import { getAlmacenIdsPermitidas } from '../../utils/almacenScope.js';
 
 export const dashboardService = {
-  async getResumen() {
+  async getResumen(user) {
+    // Usuario con almacenes asignados: solo cuenta saldo y movimientos de esos almacenes.
+    const permitidos = getAlmacenIdsPermitidas(user);
+    const listaAlm = permitidos ? (permitidos.length ? permitidos.map(Number).join(',') : '-1') : null;
+    const filtroE = listaAlm ? ` AND e.almacen_id IN (${listaAlm})` : '';
+    const condM = listaAlm ? `m.almacen_id IN (${listaAlm})` : '';
     const [totalArticulos, totalAlmacenes, totalEquipos, totalProformas] = await Promise.all([
       Articulo.count(),
-      Almacen.count({ where: { estado: true } }),
+      Almacen.count({ where: { estado: true, ...(permitidos ? { id: { [Op.in]: permitidos.length ? permitidos : [-1] } } : {}) } }),
       Equipo.count(),
       Proforma.count(),
     ]);
@@ -17,7 +23,7 @@ export const dashboardService = {
       `SELECT a.uuid, a.codigo, a.nombre, a.costo_compra AS costo, a.stock_minimo AS minimo, u.simbolo AS unidad,
               COALESCE(SUM(e.saldo), 0) AS saldo
          FROM articulos a
-         LEFT JOIN existencias e ON e.articulo_id = a.id
+         LEFT JOIN existencias e ON e.articulo_id = a.id${filtroE}
          LEFT JOIN unidades_medida u ON u.id = a.unidad_medida_id
         WHERE a.deleted_at IS NULL AND a.estado = 1 AND a.maneja_inventario = 1
         GROUP BY a.id, a.uuid, a.codigo, a.nombre, a.costo_compra, a.stock_minimo, u.simbolo`,
@@ -46,13 +52,14 @@ export const dashboardService = {
          JOIN articulos a ON a.id = m.articulo_id
          JOIN almacenes al ON al.id = m.almacen_id
          LEFT JOIN unidades_medida u ON u.id = m.unidad_id
+        ${condM ? `WHERE ${condM}` : ''}
         ORDER BY m.fecha DESC, m.id DESC
         LIMIT 10`,
       { type: sequelize.QueryTypes.SELECT },
     );
     const movimientos30Dias = await sequelize.query(
-      `SELECT tipo, COUNT(*) AS cantidad FROM movimientos_inventario
-        WHERE fecha >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) GROUP BY tipo`,
+      `SELECT tipo, COUNT(*) AS cantidad FROM movimientos_inventario m
+        WHERE ${condM ? `${condM} AND ` : ''}fecha >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) GROUP BY tipo`,
       { type: sequelize.QueryTypes.SELECT },
     );
 

@@ -13,7 +13,7 @@ import {
   TIPOS_ENTRADA,
 } from './stock.helper.js';
 import { convertirACantidadBase } from '../../utils/unidadConversion.js';
-import { assertAlmacenPermitido } from '../../utils/almacenScope.js';
+import { assertAlmacenPermitido, getAlmacenIdsPermitidas } from '../../utils/almacenScope.js';
 import { ROLES } from '../../constants/roles.constants.js';
 
 // Convierte cantidad a unidad base del artículo — delega en
@@ -28,11 +28,12 @@ async function toBaseCantidad(articulo, unidadUuid, cantidad) {
 }
 
 export const movimientoService = {
-  async list(query) {
+  async list(query, user) {
     const { page, limit, offset } = getPagination(query);
     const { rows, count } = await movimientoRepository.findAndCountAll({
       limit,
       offset,
+      almacenIdsPermitidos: getAlmacenIdsPermitidas(user),
       almacenUuid: query.almacenUuid,
       articuloUuid: query.articuloUuid,
       tipo: query.tipo,
@@ -328,8 +329,8 @@ export const movimientoService = {
     });
   },
 
-  async getExistencias(query) {
-    const filtros = { almacenUuid: query.almacenUuid, articuloUuid: query.articuloUuid, categoriaUuid: query.categoriaUuid };
+  async getExistencias(query, user) {
+    const filtros = { almacenIdsPermitidos: getAlmacenIdsPermitidas(user), almacenUuid: query.almacenUuid, articuloUuid: query.articuloUuid, categoriaUuid: query.categoriaUuid };
     if (query.fecha) {
       const todas = await movimientoRepository.getExistenciasAFecha({ ...filtros, fecha: query.fecha });
       if (query.page === undefined && query.limit === undefined) return todas;
@@ -342,9 +343,10 @@ export const movimientoService = {
     return { items, meta: buildPaginationMeta({ page, limit, total }) };
   },
 
-  async getKardex(query) {
+  async getKardex(query, user) {
     if (!query.articuloUuid) throw ApiError.badRequest('articuloUuid es requerido para kardex');
     return movimientoRepository.getKardex({
+      almacenIdsPermitidos: getAlmacenIdsPermitidas(user),
       articuloUuid: query.articuloUuid,
       almacenUuid: query.almacenUuid,
       fechaDesde: query.fechaDesde,

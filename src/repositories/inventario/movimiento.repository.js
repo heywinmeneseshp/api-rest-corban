@@ -1,6 +1,16 @@
 import { Op, fn, literal } from 'sequelize';
 
 // Condición sobre articuloId a partir de un artículo puntual y/o una categoría (ambos opcionales). null = sin filtro.
+// Restringe where.almacenId a los almacenes permitidos del usuario (null = sin restriccion).
+function restringirAlmacenes(where, permitidos) {
+  if (!permitidos) return;
+  if (where.almacenId !== undefined) {
+    if (!permitidos.includes(where.almacenId)) where.almacenId = -1;
+  } else {
+    where.almacenId = { [Op.in]: permitidos.length ? permitidos : [-1] };
+  }
+}
+
 async function condicionArticulo({ articuloUuid, categoriaUuid }) {
   let ids = null;
   if (articuloUuid) {
@@ -26,7 +36,7 @@ const INCLUDE = [
 ];
 
 export const movimientoRepository = {
-  async findAndCountAll({ limit, offset, almacenUuid, articuloUuid, tipo, fechaDesde, fechaHasta, documento }) {
+  async findAndCountAll({ limit, offset, almacenIdsPermitidos, almacenUuid, articuloUuid, tipo, fechaDesde, fechaHasta, documento }) {
     const where = {};
     if (tipo) where.tipo = tipo;
     if (documento) where.documento = { [Op.like]: `%${documento}%` };
@@ -39,6 +49,7 @@ export const movimientoRepository = {
       const alm = await Almacen.findOne({ where: { uuid: almacenUuid } });
       where.almacenId = alm ? alm.id : -1;
     }
+    restringirAlmacenes(where, almacenIdsPermitidos);
     if (articuloUuid) {
       const prod = await Articulo.findOne({ where: { uuid: articuloUuid } });
       where.articuloId = prod ? prod.id : -1;
@@ -60,12 +71,13 @@ export const movimientoRepository = {
   // histórico de movimientos y no con el stock actual.
   // Saldo en una fecha pasada: se reconstruye desde el kárdex (movimientos hasta ese día, inclusive). Coincide con el cache `existencias`
   // porque cada movimiento lo actualiza en la misma transacción. Devuelve todas las filas ya ordenadas (almacén y artículo).
-  async getExistenciasAFecha({ almacenUuid, articuloUuid, categoriaUuid, fecha }) {
+  async getExistenciasAFecha({ almacenIdsPermitidos, almacenUuid, articuloUuid, categoriaUuid, fecha }) {
     const where = { fecha: { [Op.lte]: fecha } };
     if (almacenUuid) {
       const alm = await Almacen.findOne({ where: { uuid: almacenUuid } });
       where.almacenId = alm ? alm.id : -1;
     }
+    restringirAlmacenes(where, almacenIdsPermitidos);
     const condArt = await condicionArticulo({ articuloUuid, categoriaUuid });
     if (condArt) where.articuloId = condArt;
     const sumas = await MovimientoInventario.findAll({
@@ -104,8 +116,8 @@ export const movimientoRepository = {
       .sort((x, y) => String(x.almacen?.nombre).localeCompare(String(y.almacen?.nombre)) || String(x.articulo?.nombre).localeCompare(String(y.articulo?.nombre)));
   },
 
-  async getExistenciasPaginado({ almacenUuid, articuloUuid, categoriaUuid, limit, offset }) {
-    const { where, include } = await this._existenciasQuery({ almacenUuid, articuloUuid, categoriaUuid });
+  async getExistenciasPaginado({ almacenIdsPermitidos, almacenUuid, articuloUuid, categoriaUuid, limit, offset }) {
+    const { where, include } = await this._existenciasQuery({ almacenIdsPermitidos, almacenUuid, articuloUuid, categoriaUuid });
     const { rows, count } = await Existencia.findAndCountAll({
       where,
       include,
@@ -116,12 +128,13 @@ export const movimientoRepository = {
     return { items: this._existenciasFilas(rows), total: count };
   },
 
-  async _existenciasQuery({ almacenUuid, articuloUuid, categoriaUuid }) {
+  async _existenciasQuery({ almacenIdsPermitidos, almacenUuid, articuloUuid, categoriaUuid }) {
     const where = {};
     if (almacenUuid) {
       const alm = await Almacen.findOne({ where: { uuid: almacenUuid } });
       where.almacenId = alm ? alm.id : -1;
     }
+    restringirAlmacenes(where, almacenIdsPermitidos);
     const condArt = await condicionArticulo({ articuloUuid, categoriaUuid });
     if (condArt) where.articuloId = condArt;
     const include = [
@@ -140,12 +153,13 @@ export const movimientoRepository = {
     }));
   },
 
-  async getExistencias({ almacenUuid, articuloUuid, categoriaUuid }) {
+  async getExistencias({ almacenIdsPermitidos, almacenUuid, articuloUuid, categoriaUuid }) {
     const where = {};
     if (almacenUuid) {
       const alm = await Almacen.findOne({ where: { uuid: almacenUuid } });
       where.almacenId = alm ? alm.id : -1;
     }
+    restringirAlmacenes(where, almacenIdsPermitidos);
     const condArt = await condicionArticulo({ articuloUuid, categoriaUuid });
     if (condArt) where.articuloId = condArt;
 
@@ -167,7 +181,7 @@ export const movimientoRepository = {
   },
 
   // Kardex: todos los movimientos de un artículo (y opcional almacen) ordenados por fecha
-  async getKardex({ articuloUuid, almacenUuid, fechaDesde, fechaHasta }) {
+  async getKardex({ almacenIdsPermitidos, articuloUuid, almacenUuid, fechaDesde, fechaHasta }) {
     const where = {};
     const prod = await Articulo.findOne({ where: { uuid: articuloUuid } });
     if (!prod) return [];
@@ -177,6 +191,7 @@ export const movimientoRepository = {
       const alm = await Almacen.findOne({ where: { uuid: almacenUuid } });
       where.almacenId = alm ? alm.id : -1;
     }
+    restringirAlmacenes(where, almacenIdsPermitidos);
     if (fechaDesde || fechaHasta) {
       where.fecha = {};
       if (fechaDesde) where.fecha[Op.gte] = fechaDesde;

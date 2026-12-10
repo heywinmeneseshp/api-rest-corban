@@ -5,7 +5,7 @@ import { HTTP_STATUS } from '../../constants/httpStatus.constants.js';
 
 export const movimientoController = {
   list: asyncHandler(async (req, res) => {
-    const { items, meta } = await movimientoService.list(req.query);
+    const { items, meta } = await movimientoService.list(req.query, req.user);
     ApiResponse.send(res, { message: 'Movimientos obtenidos correctamente', data: { items, meta } });
   }),
 
@@ -29,12 +29,12 @@ export const movimientoController = {
   }),
 
   existencias: asyncHandler(async (req, res) => {
-    const data = await movimientoService.getExistencias(req.query);
+    const data = await movimientoService.getExistencias(req.query, req.user);
     ApiResponse.send(res, { message: 'Existencias obtenidas correctamente', data });
   }),
 
   kardex: asyncHandler(async (req, res) => {
-    const data = await movimientoService.getKardex(req.query);
+    const data = await movimientoService.getKardex(req.query, req.user);
     ApiResponse.send(res, { message: 'Kardex obtenido correctamente', data });
   }),
 };
