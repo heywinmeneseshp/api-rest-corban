@@ -30,6 +30,7 @@ export const CLAVE_ASISTENCIA_RADIO_FINCA = 'asistencia_radio_finca_metros';
 export const RADIO_FINCA_DEFAULT_M = 500;
 const CLAVE_ESTIMACION_LIMITE_AVISADO = 'estimacion_limite_avisado';
 const CLAVE_OBJETIVOS_AVISADO = 'objetivos_incumplidos_avisado';
+const CLAVE_OBJETIVOS_ACTIVOS = 'objetivos_evaluacion_activos';
 const CLAVE_OBJETIVOS_DESTINATARIOS = 'objetivos_destinatarios';
 const CLAVE_MANTENIMIENTO_DESTINATARIOS = 'mantenimiento_destinatarios';
 
@@ -482,6 +483,17 @@ export const configuracionService = {
   async setMantenimientoDestinatarios(destinatarios, actorId) {
     const config = await configuracionRepository.upsert(CLAVE_MANTENIMIENTO_DESTINATARIOS, JSON.stringify(normalizarMantenimientoAlertas(destinatarios)), actorId);
     return JSON.parse(config.valor);
+  },
+
+  // Interruptor general de los objetivos de evaluación. Apagado: la app móvil carga y sube sin restricción de estaciones, no se
+  // muestra el avance y no se envía el correo de incumplimiento. Por defecto encendido.
+  async getObjetivosActivos() {
+    return (await configuracionRepository.findByClave(CLAVE_OBJETIVOS_ACTIVOS))?.valor !== 'false';
+  },
+
+  async setObjetivosActivos(activos, actorId) {
+    await configuracionRepository.upsert(CLAVE_OBJETIVOS_ACTIVOS, activos ? 'true' : 'false', actorId);
+    return Boolean(activos);
   },
 
   // Última semana para la que ya se envió el correo de objetivos de evaluación sin cumplir: evita repetirlo.

@@ -1,6 +1,7 @@
 import { evaluacionService } from '../../services/agricola/evaluacion.service.js';
 import { objetivoEvaluacionService } from '../../services/agricola/objetivoEvaluacion.service.js';
 import { configuracionService } from '../../services/sistema/configuracion.service.js';
+import { ApiError } from '../../utils/ApiError.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { HTTP_STATUS } from '../../constants/httpStatus.constants.js';
@@ -116,6 +117,10 @@ export const evaluacionController = {
   }),
 
   listObjetivos: asyncHandler(async (req, res) => {
+    // Objetivos apagados: a la app móvil no se le mandan (así carga y sube sin restricción de estaciones).
+    if (req.get('X-Client-App') === 'movil' && !(await configuracionService.getObjetivosActivos())) {
+      return ApiResponse.send(res, { message: 'Objetivos desactivados', data: { items: [], meta: { page: 1, limit: 100, total: 0, totalPages: 0 } } });
+    }
     const { items, meta } = await objetivoEvaluacionService.listObjetivos(req.query, req.user);
     ApiResponse.send(res, { message: 'Objetivos de evaluación obtenidos correctamente', data: { items, meta } });
   }),
@@ -162,7 +167,19 @@ export const evaluacionController = {
     ApiResponse.send(res, { message: 'Destinatarios guardados correctamente', data: await configuracionService.setObjetivosDestinatarios(req.body, req.user?.id) });
   }),
 
+  getObjetivosActivos: asyncHandler(async (_req, res) => {
+    ApiResponse.send(res, { message: 'Estado de los objetivos', data: { activos: await configuracionService.getObjetivosActivos() } });
+  }),
+
+  setObjetivosActivos: asyncHandler(async (req, res) => {
+    if (typeof req.body?.activos !== 'boolean') throw ApiError.badRequest('activos debe ser true o false');
+    ApiResponse.send(res, { message: req.body.activos ? 'Objetivos activados' : 'Objetivos desactivados', data: { activos: await configuracionService.setObjetivosActivos(req.body.activos, req.user?.id) } });
+  }),
+
   progresoObjetivos: asyncHandler(async (req, res) => {
+    if (!(await configuracionService.getObjetivosActivos())) {
+      return ApiResponse.send(res, { message: 'Objetivos desactivados', data: { semana: null, objetivos: [] } });
+    }
     const data = await objetivoEvaluacionService.progreso(req.query, req.user);
     ApiResponse.send(res, { message: 'Progreso de objetivos obtenido correctamente', data });
   }),

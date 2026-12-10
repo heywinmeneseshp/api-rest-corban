@@ -334,6 +334,8 @@ router.put(
  *     responses:
  *       200: { description: OK }
  */
+router.get('/objetivos/activos', auth, evaluacionController.getObjetivosActivos);
+router.put('/objetivos/activos', auth, requireAdmin, evaluacionController.setObjetivosActivos);
 router.get('/objetivos/destinatarios', auth, requireAdmin, evaluacionController.getObjetivosDestinatarios);
 router.put('/objetivos/destinatarios', auth, requireAdmin, evaluacionController.setObjetivosDestinatarios);
 router.get(

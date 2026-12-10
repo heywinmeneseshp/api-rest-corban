@@ -458,6 +458,7 @@ export const objetivoEvaluacionService = {
   // las fincas que tiene asignadas (todas si no tiene ninguna, es Administrador o es un correo suelto). Una sola vez por semana (queda anotado
   // en la configuración); `forzar` lo repite.
   async avisarIncumplimientoSemana({ forzar = false } = {}) {
+    if (!(await configuracionService.getObjetivosActivos())) return { enviado: false };
     const hoy = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
     const semana = await semanaRepository.findByFecha(hoy);
     if (!semana) return { enviado: false };
