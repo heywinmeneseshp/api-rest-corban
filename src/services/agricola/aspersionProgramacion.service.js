@@ -437,10 +437,10 @@ async function dividirParteParcial(fresh, aplicadas, fechaRestante, actorId, { t
       revisadoEn: fresh.revisadoEn ?? null,
       correoEnviadoEn: fresh.correoEnviadoEn ?? null,
       insumosDescontados: Boolean(fresh.insumosDescontados || prepararTodo),
-      // Dron: la parte restante es la misma mezcla sellada; se vuelve a verificar el sello antes de reanudar.
-      selloId: fresh.selloId ?? null,
-      preparadoPorId: fresh.preparadoPorId ?? null,
-      preparadoEn: fresh.preparadoEn ?? null,
+      // Dron: lo que queda en el tanque se vuelve a sellar (sello nuevo, sin descontar otra vez), luego se verifica y se ejecuta.
+      selloId: esDron(fresh) ? null : (fresh.selloId ?? null),
+      preparadoPorId: esDron(fresh) ? null : (fresh.preparadoPorId ?? null),
+      preparadoEn: esDron(fresh) ? null : (fresh.preparadoEn ?? null),
       comprobanteParcialId: fresh.comprobanteParcialId ?? null,
       representanteCorbanaNombre: fresh.representanteCorbanaNombre,
       administradorFincaNombre: fresh.administradorFincaNombre,
@@ -1399,10 +1399,23 @@ export const aspersionProgramacionService = {
         }
         if (advertencias.length > 0 && !forzarSaldoNegativo) throw new RequiereConfirmacionStockError(advertencias);
 
+        // Parte restante (mezcla ya descontada): el sello nuevo se enlaza con el último sello del mismo ciclo.
+        let selloAnteriorId = null;
+        if (fresh.insumosDescontados) {
+          const cicloUuid = fresh.cicloUuid || fresh.uuid;
+          const previa = await AspersionProgramacion.findOne({
+            where: { [Op.or]: [{ cicloUuid }, { uuid: cicloUuid }], selloId: { [Op.ne]: null }, id: { [Op.ne]: fresh.id } },
+            order: [['id', 'DESC']],
+            attributes: ['selloId'],
+            transaction: t,
+          });
+          selloAnteriorId = previa?.selloId ?? null;
+        }
         const [principal, ...extra] = await subirFotosSello(fresh, 'sello', archivos, metaFotos, `Sello ${String(serial).trim()}`);
         const sello = await AspersionSello.create(
           {
             aspersionProgramacionId: fresh.id,
+            selloAnteriorId,
             serial: String(serial).trim().slice(0, 100),
             fechaSello,
             horaSello,
@@ -1442,6 +1455,11 @@ export const aspersionProgramacionService = {
     const sello = await AspersionSello.findByPk(aspersion.selloId);
     if (sello.aspersionProgramacionId !== aspersion.id) {
       throw ApiError.badRequest('Esta es la parte restante de una aspersión ya ejecutada: su mezcla se preparó antes y no se puede revertir aquí');
+    }
+    // Resellado de una parte restante: solo se quita el sello nuevo (la mezcla ya estaba descontada, no se devuelve nada).
+    if (sello.selloAnteriorId) {
+      await aspersionProgramacionRepository.update(aspersion, { selloId: null, preparadoPorId: null, preparadoEn: null, bloqueadaSello: false, updatedBy: actorId });
+      return { aspersion: await this.getDetalle(uuid, user), devoluciones: 0 };
     }
     return sequelize.transaction(async (t) => {
       const ejecutadas = await AspersionProgramacion.count({ where: { selloId: sello.id, estado: 'EJECUTADA' }, transaction: t });
@@ -1876,9 +1894,14 @@ export const aspersionProgramacionService = {
         // Dron con la mezcla preparada: sale del inventario la mezcla de esta parte (solo si la preparación le dio entrada; las
         // preparadas antes de este cambio no tienen stock de mezcla).
         if (esDron(fresh) && fresh.selloId) {
-          const sello = await AspersionSello.findByPk(fresh.selloId, { attributes: ['aspersionProgramacionId'], transaction: t });
-          const original = sello ? await AspersionProgramacion.findByPk(sello.aspersionProgramacionId, { attributes: ['numero'], transaction: t }) : null;
-          const entrada = original ? await MovimientoInventario.findOne({ where: { documento: docMezcla(original.numero), tipo: 'ENTRADA' }, transaction: t }) : null;
+          // La entrada de la mezcla está en la aspersión que se preparó; si el tanque se reselló, se sigue la cadena de sellos.
+          let entrada = null;
+          let sello = await AspersionSello.findByPk(fresh.selloId, { attributes: ['aspersionProgramacionId', 'selloAnteriorId'], transaction: t });
+          for (let vueltas = 0; sello && !entrada && vueltas < 20; vueltas++) {
+            const original = await AspersionProgramacion.findByPk(sello.aspersionProgramacionId, { attributes: ['numero'], transaction: t });
+            entrada = original ? await MovimientoInventario.findOne({ where: { documento: docMezcla(original.numero), tipo: 'ENTRADA' }, transaction: t }) : null;
+            sello = !entrada && sello.selloAnteriorId ? await AspersionSello.findByPk(sello.selloAnteriorId, { attributes: ['aspersionProgramacionId', 'selloAnteriorId'], transaction: t }) : null;
+          }
           if (entrada) {
             const { mezcla, articulo } = await articuloDeMezcla(fresh, t);
             if (articulo && articulo.id === entrada.articuloId) {

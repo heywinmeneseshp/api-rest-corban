@@ -17,6 +17,8 @@ AspersionSello.init(
     nombreDrive: { type: DataTypes.STRING(255), allowNull: true, field: 'nombre_drive' },
     // Fotos adicionales (hasta 2 más): [{ idDrive, urlDrive, nombreDrive }].
     fotosExtra: { type: DataTypes.JSON, allowNull: true, field: 'fotos_extra' },
+    // Resellado de una parte restante: sello del que viene la mezcla.
+    selloAnteriorId: { type: DataTypes.INTEGER, allowNull: true, field: 'sello_anterior_id' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
   },
   { sequelize, modelName: 'AspersionSello', tableName: 'aspersion_sellos', underscored: true, timestamps: true, createdAt: 'created_at', updatedAt: false },
