@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, fn, col } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
 import { Equipo, EquipoTipo, LecturaEquipo, PlanMantenimiento, ProgramacionMantenimiento, User } from '../../database/associations.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -245,6 +245,16 @@ export const lecturaEquipoService = {
       ],
       order: [['nombre', 'ASC']],
     });
+    // Fecha de la última lectura de cada equipo (para mostrarla junto a los valores).
+    const ultimas = equipos.length
+      ? await LecturaEquipo.findAll({
+          where: { equipoId: equipos.map((e) => e.id) },
+          attributes: ['equipoId', [fn('MAX', col('fecha_hora')), 'ultima']],
+          group: ['equipoId'],
+          raw: true,
+        })
+      : [];
+    const ultimaDe = new Map(ultimas.map((u) => [u.equipoId, u.ultima]));
     return equipos.map((e) => {
       const usadas = new Set((e.planesMantenimiento || []).map((p) => campoDeUnidad(p.periodicidadUnidad)).filter(Boolean));
       return {
@@ -255,6 +265,7 @@ export const lecturaEquipoService = {
         kilometraje: num(e.kilometraje),
         horometro: num(e.horometro),
         pide: usadas.size ? [...usadas] : ['kilometraje', 'horometro'],
+        ultimaLecturaEn: ultimaDe.get(e.id) ? new Date(ultimaDe.get(e.id)).toISOString() : null,
       };
     });
   },
