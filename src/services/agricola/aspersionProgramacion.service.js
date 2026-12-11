@@ -1247,7 +1247,6 @@ export const aspersionProgramacionService = {
     assertProgramada(aspersion);
     const fechaAnterior = String(aspersion.fecha).slice(0, 10);
     const nueva = String(fecha).slice(0, 10);
-    if (nueva === fechaAnterior) throw ApiError.badRequest('Elige una fecha distinta a la programada');
     const semana = await semanaRepository.findByFecha(nueva);
     await aspersionProgramacionRepository.update(aspersion, { fecha: nueva, semanaId: semana?.id || null, updatedBy: actorId });
     const actualizada = await aspersionProgramacionRepository.findByUuid(uuid);
