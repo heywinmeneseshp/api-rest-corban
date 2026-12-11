@@ -122,7 +122,16 @@ async function calcular(query, user) {
   };
 
   // Semanal: las 4 últimas semanas reales y las próximas `semanasProyectar`.
-  const semanal = semanas.slice(Math.max(0, hoyIdx - 3), hoyIdx + 1 + semanasProyectar).map(fila);
+  const semanasVista = semanas.slice(Math.max(0, hoyIdx - 3), hoyIdx + 1 + semanasProyectar);
+  const semanal = semanasVista.map(fila);
+  // Por finca: cada finca con su embolse por semana (real si esa semana ya tiene embolse cargado; si no, proyectado).
+  const porFinca = fincas.map((f) => {
+    const valores = semanasVista.map((s) => {
+      const real = esReal(s) && tieneEmbolse(s);
+      return { semanaUuid: s.uuid, tipo: real ? 'REAL' : 'PROYECTADO', embolse: real ? embolse(f.id, s) : Math.round(estimado(f.id, s)), hectareas: Math.round(ha(f.id, s) * 100) / 100 };
+    });
+    return { fincaUuid: f.uuid, finca: f.nombre, valores, total: valores.reduce((a, v) => a + v.embolse, 0) };
+  }).filter((f) => f.total > 0);
 
   // Mensual del año elegido: cada semana cuenta en el mes de su jueves (así la semana 1 que empieza en diciembre no cae en diciembre).
   const jueves = (s) => new Date(new Date(`${s.fechaInicio}T00:00:00Z`).getTime() + 3 * 24 * 60 * 60 * 1000);
@@ -138,7 +147,7 @@ async function calcular(query, user) {
   }
   const mensual = meses.map((m) => ({ ...m, total: m.real + m.proyectado, diferencia: m.anioAnterior > 0 ? m.real + m.proyectado - m.anioAnterior : null }));
 
-  return { anio, fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre })), semanal, mensual };
+  return { anio, fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre })), semanal, porFinca, mensual };
 }
 
 export const proyeccionEmbolseService = { calcular };
