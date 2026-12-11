@@ -44,6 +44,16 @@ export const configuracionController = {
     });
   }),
 
+  getPasswordVigencia: asyncHandler(async (req, res) => {
+    const meses = await configuracionService.getPasswordVigenciaMeses();
+    ApiResponse.send(res, { message: 'Configuración obtenida correctamente', data: { meses } });
+  }),
+
+  updatePasswordVigencia: asyncHandler(async (req, res) => {
+    const meses = await configuracionService.setPasswordVigenciaMeses(req.body.meses, req.user?.id);
+    ApiResponse.send(res, { message: 'Periodicidad de contraseñas actualizada', data: { meses } });
+  }),
+
   getTasaConversion: asyncHandler(async (req, res) => {
     const peso = await configuracionService.getTasaConversion();
     ApiResponse.send(res, { message: 'Configuración obtenida correctamente', data: { peso } });

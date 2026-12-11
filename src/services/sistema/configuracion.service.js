@@ -9,6 +9,8 @@ export const CLAVE_APP_VERSION_INFO = 'app_version_info';
 export const CLAVE_APP_VERSION_FINCA = 'app_finca_version_info';
 const claveAppVersion = (app) => (app === 'finca' ? CLAVE_APP_VERSION_FINCA : CLAVE_APP_VERSION_INFO);
 export const CLAVE_TASA_CONVERSION = 'tasa_conversion';
+// Cada cuántos meses se pide actualizar la contraseña (vacío = nunca).
+export const CLAVE_PASSWORD_VIGENCIA_MESES = 'password_vigencia_meses';
 export const CLAVE_PRIMERA_SEMANA_PROGRAMACION = 'primera_semana_programacion_id';
 export const CLAVE_MARCA_APP = 'marca_app';
 export const CLAVE_LABOR_REVISOR_CC = 'sanidad_vegetal_revisor_cc';
@@ -162,6 +164,19 @@ export const configuracionService = {
     const config = await configuracionRepository.findByClave(CLAVE_TASA_CONVERSION);
     const valor = config?.valor ? Number(config.valor) : NaN;
     return Number.isFinite(valor) && valor > 0 ? valor : TASA_CONVERSION_DEFAULT;
+  },
+
+  // Periodicidad (meses) del cambio obligatorio de contraseña; null = no se pide.
+  async getPasswordVigenciaMeses() {
+    const config = await configuracionRepository.findByClave(CLAVE_PASSWORD_VIGENCIA_MESES);
+    const v = Number(config?.valor);
+    return Number.isInteger(v) && v > 0 ? v : null;
+  },
+
+  async setPasswordVigenciaMeses(meses, actorId) {
+    const v = meses === null || meses === '' || meses === undefined ? '' : String(Math.trunc(Number(meses)));
+    await configuracionRepository.upsert(CLAVE_PASSWORD_VIGENCIA_MESES, v, actorId);
+    return this.getPasswordVigenciaMeses();
   },
 
   async setTasaConversion(peso, actorId) {

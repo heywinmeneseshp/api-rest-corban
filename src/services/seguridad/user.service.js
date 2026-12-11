@@ -110,6 +110,8 @@ export const userService = {
     if (payload.cargo !== undefined) Object.assign(data, await resolverCargo(payload.cargo));
     if (payload.password) {
       data.password = await bcrypt.hash(payload.password, SALT_ROUNDS);
+      // La asignó otra persona: si hay periodicidad configurada, se le pide cambiarla al entrar.
+      data.passwordActualizadaEn = null;
     }
 
     const updated = await userRepository.update(user, data);
@@ -137,7 +139,7 @@ export const userService = {
     for (const user of users) {
       const newPassword = crypto.randomBytes(4).toString('hex');
       const hashedPassword = await bcrypt.hash(newPassword, SALT_ROUNDS);
-      await user.update({ password: hashedPassword });
+      await user.update({ password: hashedPassword, passwordActualizadaEn: null });
       try {
         await mailService.sendPasswordReset(user.toSafeJSON(), newPassword);
         results.push({ uuid: user.uuid, usuario: user.usuario, email: user.email, ok: true });

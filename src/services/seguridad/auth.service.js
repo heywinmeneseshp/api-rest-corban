@@ -10,6 +10,17 @@ import { mailService } from '../sistema/mail.service.js';
 import { cargarFirmaUsuario, eliminarFotoDeDrive, descargarArchivoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { logger } from '../../utils/logger.js';
+import { configuracionService } from '../sistema/configuracion.service.js';
+
+// ¿Le toca actualizar la contraseña? Solo si hay periodicidad configurada: la contraseña nunca la cambió él (null) o ya pasó el plazo.
+async function debeCambiarPassword(user) {
+  const meses = await configuracionService.getPasswordVigenciaMeses();
+  if (!meses) return false;
+  if (!user.passwordActualizadaEn) return true;
+  const vence = new Date(user.passwordActualizadaEn);
+  vence.setMonth(vence.getMonth() + meses);
+  return vence <= new Date();
+}
 import { ROLES } from '../../constants/roles.constants.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import {
@@ -85,7 +96,16 @@ const buildTokenPair = async (user, { impersonatedBy } = {}) => {
   return {
     accessToken,
     refreshToken: refreshTokenPlain,
-    user: { ...user.toSafeJSON(), roles: roleNames, permissions, fincaIds, almacenIds, lugarIds },
+    user: {
+      ...user.toSafeJSON(),
+      roles: roleNames,
+      permissions,
+      fincaIds,
+      almacenIds,
+      lugarIds,
+      // En «ver como» no se le pide al admin cambiar la contraseña de otro.
+      debeCambiarPassword: impersonatedBy ? false : await debeCambiarPassword(user),
+    },
   };
 };
 
@@ -191,7 +211,7 @@ export const authService = {
     const almacenIds = esAdmin ? null : await userRepository.findAlmacenIdsByUserId(fullUser.id);
     const lugarIds = esAdmin ? null : await userRepository.findLugarIdsByUserId(fullUser.id);
 
-    return { ...fullUser.toSafeJSON(), roles: roleNames, permissions, fincaIds, almacenIds, lugarIds };
+    return { ...fullUser.toSafeJSON(), roles: roleNames, permissions, fincaIds, almacenIds, lugarIds, debeCambiarPassword: await debeCambiarPassword(fullUser) };
   },
 
   async updateProfile(userId, payload) {
@@ -248,8 +268,11 @@ export const authService = {
       throw ApiError.badRequest('La contraseña actual es incorrecta');
     }
 
+    if (await fullUser.comparePassword(newPassword)) {
+      throw ApiError.badRequest('La contraseña nueva debe ser distinta a la actual');
+    }
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await userRepository.update(fullUser, { password: hashedPassword });
+    await userRepository.update(fullUser, { password: hashedPassword, passwordActualizadaEn: new Date() });
   },
 
   // Sin importar si el usuario/email existe, esta función nunca lanza error
@@ -266,7 +289,8 @@ export const authService = {
 
     const newPassword = crypto.randomBytes(4).toString('hex');
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await userRepository.update(user, { password: hashedPassword });
+    // Contraseña temporal: si hay periodicidad configurada, se pide cambiarla al entrar.
+    await userRepository.update(user, { password: hashedPassword, passwordActualizadaEn: null });
 
     try {
       await mailService.sendPasswordReset(user.toSafeJSON(), newPassword);

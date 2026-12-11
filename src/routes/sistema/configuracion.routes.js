@@ -8,6 +8,7 @@ import {
   updateBanaricaUrlSchema,
   updateLogisticaSchema,
   updateTasaConversionSchema,
+  passwordVigenciaSchema,
   updateAppVersionInfoSchema,
   updateMarcaAppSchema,
 } from '../../validators/sistema/configuracion.validator.js';
@@ -80,6 +81,10 @@ router.put(
  *     responses:
  *       200: { description: OK }
  */
+// Cada cuántos meses se pide actualizar la contraseña (vacío = nunca).
+router.get('/password-vigencia', auth, requireAdmin, configuracionController.getPasswordVigencia);
+router.put('/password-vigencia', auth, requireAdmin, validate(passwordVigenciaSchema), configuracionController.updatePasswordVigencia);
+
 router.get('/tasa-conversion', auth, configuracionController.getTasaConversion);
 router.put(
   '/tasa-conversion',

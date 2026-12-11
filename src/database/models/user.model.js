@@ -82,6 +82,12 @@ User.init(
       allowNull: true,
       field: 'firma_actualizada_en',
     },
+    // Último cambio de contraseña (null = asignada por otro: se pide cambiarla si hay periodicidad configurada).
+    passwordActualizadaEn: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      field: 'password_actualizada_en',
+    },
     createdBy: {
       type: DataTypes.INTEGER,
       allowNull: true,

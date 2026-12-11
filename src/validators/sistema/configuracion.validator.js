@@ -51,3 +51,12 @@ export const updateMarcaAppSchema = Joi.object({
   params: Joi.object({}),
   query: Joi.object({}),
 });
+
+// Meses entre cambios obligatorios de contraseña; null o vacío = no se pide.
+export const passwordVigenciaSchema = Joi.object({
+  body: Joi.object({
+    meses: Joi.number().integer().min(1).max(60).allow(null, ''),
+  }),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
