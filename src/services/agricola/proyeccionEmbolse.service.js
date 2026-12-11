@@ -53,8 +53,11 @@ async function calcular(query, user) {
     raw: true,
   });
   const fincaIds = fincas.map((f) => f.id);
-  const embolseMap = await racimoMovimientoRepository.getEmbolsePorFincaYSemana({ fincaIds, semanaEmbolseIds: semanas.map((s) => s.id) });
-  const haMap = await hectareasPorFincaYSemana(fincaIds, semanas);
+  // El comportamiento global (respaldo de fincas sin historial propio) sale de todas las fincas activas que el usuario puede ver.
+  const todas = await resolverFincas('', user);
+  const idsGlobal = todas.map((f) => f.id);
+  const embolseMap = await racimoMovimientoRepository.getEmbolsePorFincaYSemana({ fincaIds: idsGlobal, semanaEmbolseIds: semanas.map((s) => s.id) });
+  const haMap = await hectareasPorFincaYSemana(idsGlobal, semanas);
   const embolse = (fid, s) => embolseMap.get(`${fid}-${s.id}`) || 0;
   const ha = (fid, s) => haMap.get(fid)?.get(s.id) || 0;
   const esReal = (s) => String(s.fechaInicio) <= String(hoy.fechaInicio);
@@ -81,11 +84,17 @@ async function calcular(query, user) {
     estimadores.set(clave, est);
     return est;
   };
+  // Finca sin historial propio (o sin dato para esa semana del año): usa el embolse por hectárea global × sus hectáreas productivas.
   const estimado = (fid, s) => {
     const h = ha(fid, s);
-    const est = estimador(`f${fid}`, [fid]) || estimador('global', fincaIds);
-    const porHa = est ? est.estimar(s.numeroSemana) : null;
-    return h > 0 && porHa !== null ? h * porHa : 0;
+    if (!(h > 0)) return 0;
+    const propio = estimador(`f${fid}`, [fid]);
+    let porHa = propio ? propio.estimar(s.numeroSemana) : null;
+    if (porHa === null) {
+      const global = estimador('global', idsGlobal);
+      porHa = global ? global.estimar(s.numeroSemana) : null;
+    }
+    return porHa !== null ? h * porHa : 0;
   };
   // Mismo número de semana del año anterior (para comparar).
   const porAnioNumero = new Map(semanas.map((s) => [`${s.anio}-${s.numeroSemana}`, s]));
