@@ -3,6 +3,7 @@ import { configuracionService } from '../../services/sistema/configuracion.servi
 import { HTTP_STATUS } from '../../constants/httpStatus.constants.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { asegurarFirmaUsuario } from '../../utils/firmaDataUrl.js';
 
 export const laborCulturalController = {
   async create(req, res, next) {
@@ -146,6 +147,8 @@ export const laborCulturalController = {
 
   async marcarRevisada(req, res, next) {
     try {
+      // La primera vez que aprueba (sin firma en su perfil) se exige la firma dibujada y queda guardada, igual que en la app.
+      await asegurarFirmaUsuario(req.user?.id, req.body?.firma, 'Es la primera vez que apruebas: dibuja tu firma (quedará guardada en tu perfil)');
       const result = await laborCulturalService.marcarRevisada(req.params.visitaUuid, req.user);
       ApiResponse.send(res, {
         statusCode: HTTP_STATUS.OK,

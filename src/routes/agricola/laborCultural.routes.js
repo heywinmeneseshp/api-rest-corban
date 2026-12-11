@@ -13,6 +13,7 @@ import {
   revisorCcSchema,
   terceraFirmaSchema,
   revisarConCredencialesSchema,
+  revisarVisitaSchema,
 } from '../../validators/agricola/laborCultural.validator.js';
 
 const router = Router();
@@ -64,7 +65,7 @@ router.put(
 router.put(
   '/visitas/:visitaUuid/revisar',
   auth,
-  validate(visitaUuidParamSchema),
+  validate(revisarVisitaSchema),
   laborCulturalController.marcarRevisada,
 );
 

@@ -14,6 +14,15 @@ export const revisarConCredencialesSchema = Joi.object({
   query: Joi.object({}),
 });
 
+export const revisarVisitaSchema = Joi.object({
+  // Firma (data URL PNG) de quien aprueba, solo la primera vez (si no tiene firma en su perfil).
+  body: Joi.object({ firma: Joi.string().max(1500000).allow(null, '') }),
+  params: Joi.object({
+    visitaUuid: Joi.string().uuid().required(),
+  }),
+  query: Joi.object({}),
+});
+
 export const visitaUuidParamSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({
