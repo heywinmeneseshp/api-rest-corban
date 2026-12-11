@@ -10,6 +10,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { transportadoraService } from '../../services/agricola/transportadora.service.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { getPronosticoSchema, exportarPronosticoSchema, guardarRatioManualSchema, guardarPatronManualSchema, enviarPronosticoSchema, destinatariosEnvioSchema, guardarVersionSchema, ajusteProductoSchema, historialAjusteSchema, abreviaturaProductoSchema, asignarTransportadoraSchema, corregirProductoFincaSchema, correosTransportadoraSchema, enviarTransportadorasSchema, configEnvioTransportadorasSchema, guardarCajasAdicionalesSchema, guardarProductosSemanalSchema } from '../../validators/agricola/pronostico.validator.js';
+import { proyeccionEmbolseService } from '../../services/agricola/proyeccionEmbolse.service.js';
 
 const router = Router();
 
@@ -24,6 +25,12 @@ const router = Router();
  *       200: { description: OK }
  */
 router.get('/', auth, permission(PERMISSIONS.PRONOSTICO_VER), validate(getPronosticoSchema), pronosticoController.get);
+
+// Proyección de embolses (semanal y mensual): hectáreas productivas × comportamiento de años pasados.
+router.get('/embolses', auth, permission(PERMISSIONS.PRONOSTICO_VER), asyncHandler(async (req, res) => {
+  const data = await proyeccionEmbolseService.calcular(req.query, req.user);
+  ApiResponse.send(res, { message: 'Proyección de embolses', data });
+}));
 
 /**
  * @openapi
