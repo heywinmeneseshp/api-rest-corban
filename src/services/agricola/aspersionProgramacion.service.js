@@ -1268,7 +1268,8 @@ export const aspersionProgramacionService = {
       ? [...new Set(correosDePista(actualizada.pista).map((c) => String(c || '').trim().toLowerCase()).filter(Boolean))]
       : [];
     try {
-      const destinatarios = (await this.destinatariosCancelacion(actualizada)).filter((c) => !correosPista.includes(c));
+      // Quien está en las dos listas recibe los dos correos (el de la finca y el de la pista).
+      const destinatarios = await this.destinatariosCancelacion(actualizada);
       if (destinatarios.length) {
         await mailService.sendReprogramacionAspersion({ ...base, destinatarios, adjuntos: adjunto(pdf) });
         correoEnviado = true;
