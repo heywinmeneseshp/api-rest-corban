@@ -1252,26 +1252,37 @@ export const aspersionProgramacionService = {
     const actualizada = await aspersionProgramacionRepository.findByUuid(uuid);
 
     let correoEnviado = false;
+    const base = {
+      numero: actualizada.numero,
+      fincaNombre: actualizada.finca?.nombre || '',
+      fechaAnterior,
+      fecha: nueva,
+      semanaCodigo: actualizada.semana?.codigo || '—',
+      tipo: actualizada.tipo,
+      mezclaNombre: actualizada.mezcla?.nombre || actualizada.mezcla?.codigo || '',
+      motivo: motivo?.trim() || null,
+    };
+    const adjunto = (f) => (f ? [{ filename: f.originalname, content: f.buffer, contentType: 'application/pdf' }] : []);
+    // Por separado: la finca (y quienes programaron/revisaron) con su aviso, y la pista con el suyo (solo si el aviso ya se había enviado).
+    const correosPista = actualizada.correoEnviadoEn
+      ? [...new Set(correosDePista(actualizada.pista).map((c) => String(c || '').trim().toLowerCase()).filter(Boolean))]
+      : [];
     try {
-      const destinatarios = await this.destinatariosCancelacion(actualizada);
+      const destinatarios = (await this.destinatariosCancelacion(actualizada)).filter((c) => !correosPista.includes(c));
       if (destinatarios.length) {
-        await mailService.sendReprogramacionAspersion({
-          destinatarios,
-          numero: actualizada.numero,
-          fincaNombre: actualizada.finca?.nombre || '',
-          fechaAnterior,
-          fecha: nueva,
-          semanaCodigo: actualizada.semana?.codigo || '—',
-          tipo: actualizada.tipo,
-          mezclaNombre: actualizada.mezcla?.nombre || actualizada.mezcla?.codigo || '',
-          motivo: motivo?.trim() || null,
-          // El aviso actualizado (con la fecha nueva) que arma la web; el de la pista solo si se envía a la pista.
-          adjuntos: [pdf, pdfPista].filter(Boolean).map((f) => ({ filename: f.originalname, content: f.buffer, contentType: 'application/pdf' })),
-        });
+        await mailService.sendReprogramacionAspersion({ ...base, destinatarios, adjuntos: adjunto(pdf) });
         correoEnviado = true;
       }
     } catch (err) {
       console.error('No se pudo enviar el correo de reprogramación de aspersión:', err.message);
+    }
+    try {
+      if (correosPista.length) {
+        await mailService.sendReprogramacionAspersion({ ...base, destinatarios: correosPista, adjuntos: adjunto(pdfPista || pdf) });
+        correoEnviado = true;
+      }
+    } catch (err) {
+      console.error('No se pudo enviar el correo de reprogramación a la pista:', err.message);
     }
     return { aspersion: actualizada, correoEnviado };
   },
