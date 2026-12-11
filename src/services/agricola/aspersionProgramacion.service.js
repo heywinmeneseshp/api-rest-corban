@@ -1242,7 +1242,7 @@ export const aspersionProgramacionService = {
   // Cambia la fecha (y la semana) de una aspersión programada, aunque ya esté revisada o enviada: conserva su estado y anuncia la
   // reprogramación por correo a los mismos destinatarios que una cancelación (finca y pista solo si el aviso ya se había enviado).
   // Si el correo falla, la fecha queda cambiada (igual que al cancelar). Devuelve la aspersión y si el correo salió.
-  async reprogramar(uuid, { fecha, motivo = null }, actorId, user) {
+  async reprogramar(uuid, { fecha, motivo = null, pdf = null, pdfPista = null }, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     assertProgramada(aspersion);
     const fechaAnterior = String(aspersion.fecha).slice(0, 10);
@@ -1265,6 +1265,8 @@ export const aspersionProgramacionService = {
           tipo: actualizada.tipo,
           mezclaNombre: actualizada.mezcla?.nombre || actualizada.mezcla?.codigo || '',
           motivo: motivo?.trim() || null,
+          // El aviso actualizado (con la fecha nueva) que arma la web; el de la pista solo si se envía a la pista.
+          adjuntos: [pdf, pdfPista].filter(Boolean).map((f) => ({ filename: f.originalname, content: f.buffer, contentType: 'application/pdf' })),
         });
         correoEnviado = true;
       }

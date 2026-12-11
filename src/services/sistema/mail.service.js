@@ -820,7 +820,7 @@ export const mailService = {
   // de Aspersiones tenga configurados para esta finca (ver
   // aspersionProgramacion.service.js#resolverDestinatariosConfigurados).
   // Anuncia que una aspersión cambió de fecha.
-  async sendReprogramacionAspersion({ destinatarios, fincaNombre, fechaAnterior, fecha, semanaCodigo, tipo, mezclaNombre, numero, motivo = null }) {
+  async sendReprogramacionAspersion({ destinatarios, fincaNombre, fechaAnterior, fecha, semanaCodigo, tipo, mezclaNombre, numero, motivo = null, adjuntos = [] }) {
     if (!destinatarios?.length) return;
 
     const TIPO_LABEL = { SIGATOKA_NEGRA: 'Sigatoka Negra', DEFOLIADOR: 'Defoliador', FERTILIZACION: 'Fertilización' };
@@ -865,6 +865,7 @@ export const mailService = {
       to: destinatarios,
       subject: `${marca} — Reprogramación de aspersión: ${fincaNombre} (${fechaLegible})`,
       html,
+      attachments: adjuntos,
     });
   },
 

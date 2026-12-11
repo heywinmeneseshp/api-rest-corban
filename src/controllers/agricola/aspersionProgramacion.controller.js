@@ -65,7 +65,12 @@ export const aspersionProgramacionController = {
   }),
 
   reprogramar: asyncHandler(async (req, res) => {
-    const data = await aspersionProgramacionService.reprogramar(req.params.uuid, req.body, req.user?.id, req.user);
+    const data = await aspersionProgramacionService.reprogramar(
+      req.params.uuid,
+      { ...req.body, pdf: req.files?.pdf?.[0] ?? null, pdfPista: req.files?.pdfPista?.[0] ?? null },
+      req.user?.id,
+      req.user,
+    );
     ApiResponse.send(res, { message: 'Aspersión reprogramada correctamente', data });
   }),
 
