@@ -1268,8 +1268,11 @@ export const aspersionProgramacionService = {
       ? [...new Set(correosDePista(actualizada.pista).map((c) => String(c || '').trim().toLowerCase()).filter(Boolean))]
       : [];
     try {
-      // Quien está en las dos listas recibe los dos correos (el de la finca y el de la pista).
-      const destinatarios = await this.destinatariosCancelacion(actualizada);
+      // Lista de la finca SIN los correos de la pista; quien esté configurado en las dos listas recibe los dos correos.
+      const configurados = await this.resolverDestinatariosConfigurados(actualizada.fincaId, { sinFinca: !actualizada.correoEnviadoEn });
+      const ids = [actualizada.usuarioId, actualizada.revisadoPorId].filter(Boolean);
+      const participantes = ids.length ? await User.findAll({ where: { id: ids, estado: true }, attributes: ['email'] }) : [];
+      const destinatarios = [...new Set([...configurados, ...participantes.map((u) => u.email)].map((c) => String(c || '').trim().toLowerCase()).filter(Boolean))];
       if (destinatarios.length) {
         await mailService.sendReprogramacionAspersion({ ...base, destinatarios, adjuntos: adjunto(pdf) });
         correoEnviado = true;
