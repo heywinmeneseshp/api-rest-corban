@@ -493,6 +493,30 @@ async function pedirBackfillRechazosBanarica(semanaCodigo) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
 }
 
+// Trae los rechazos de la semana DIRECTO de Logística (GET /rechazo/corbana) y los guarda en esta base. Así funciona
+// también en una instalación local (el reenvío de Logística siempre llega a la Corbana de producción) y quedan listos al
+// terminar la sincronización. Si esa Logística todavía no tiene la consulta (404), se pide el reenvío como antes.
+async function traerRechazosLogistica(semanaCodigo) {
+  const [baseUrl, apiKey] = await Promise.all([
+    configuracionService.getBanaricaApiUrl(),
+    configuracionService.getBanaricaApiKey(),
+  ]);
+  if (!apiKey) return null;
+  const response = await fetch(`${baseUrl.replace(/\/$/, '')}/api/v1/rechazo/corbana?semana=${encodeURIComponent(semanaCodigo)}`, {
+    headers: { api: apiKey },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (response.status === 404) {
+    await pedirBackfillRechazosBanarica(semanaCodigo);
+    return { reenvio: true };
+  }
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const { rechazos } = await response.json();
+  if (!Array.isArray(rechazos)) throw new Error('Respuesta inesperada de Logística');
+  const { rechazoCorteService } = await import('./rechazoCorte.service.js');
+  return rechazoCorteService.syncSemanaWebhook(semanaCodigo, rechazos);
+}
+
 export const programacionCorteService = {
   async listProgramacion(query, user) {
     const page = Math.max(1, Number(query.page) || 1);
@@ -644,23 +668,22 @@ export const programacionCorteService = {
         cajasprogramadas: r.cajas,
       }));
 
-    pedirBackfillRechazosBanarica(semana.codigo).catch((error) => {
-      logger.error('No se pudo pedir a Logística el backfill de Rechazos', { message: error.message, semana: semana.codigo });
-    });
+    const resultado = filas.length === 0
+      ? { totalFilas: 0, creados: 0, borrados: 0, errores: undefined }
+      : await reemplazarFilasSemana(filas, actorId, user, semana.id);
 
-    if (filas.length === 0) {
-      return {
-        totalFilas: 0,
-        creados: 0,
-        borrados: 0,
-        errores: undefined,
-        advertencias: advertenciaSinSemana.length > 0 ? advertenciaSinSemana : undefined,
-      };
+    // Rechazos después de la programación: así el recálculo de producción (exportadas + rechazadas) usa ambas.
+    let rechazos;
+    try {
+      const r = await traerRechazosLogistica(semana.codigo);
+      rechazos = r?.reenvio ? { reenvio: true } : r?.aplicado ? { creados: r.creados } : undefined;
+    } catch (error) {
+      logger.error('No se pudieron traer los rechazos de Logística', { message: error.message, semana: semana.codigo });
+      rechazos = { error: 'No se pudieron traer los rechazos de Logística' };
     }
 
-    const resultado = await reemplazarFilasSemana(filas, actorId, user, semana.id);
     const advertencias = [...(resultado.advertencias || []), ...advertenciaSinSemana];
-    return { ...resultado, advertencias: advertencias.length > 0 ? advertencias : undefined };
+    return { ...resultado, rechazos, advertencias: advertencias.length > 0 ? advertencias : undefined };
   },
 
   // Igual que syncFromBanarica, pero llamado por el propio api-rest-banarica
