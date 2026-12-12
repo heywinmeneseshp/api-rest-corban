@@ -520,10 +520,12 @@ export const programacionCorteService = {
     {
       const u = await ProgramacionCorte.findOne({
         where: { ...(semanaId ? { semanaId } : {}), ...(fincaId || fincaIds ? { fincaId: fincaIds } : {}) },
-        attributes: ['updatedAt', 'updatedBy', 'semanaId'],
+        attributes: ['updatedAt', 'updatedBy', 'createdBy', 'semanaId'],
         order: [['updatedAt', 'DESC']],
       });
-      const actor = u?.updatedBy ? await User.findByPk(u.updatedBy, { attributes: ['nombre', 'apellido'] }) : null;
+      // Cada carga borra y vuelve a crear la semana: quien la cargó queda en createdBy (updatedBy solo si se editó después).
+      const actorId = u?.updatedBy || u?.createdBy;
+      const actor = actorId ? await User.findByPk(actorId, { attributes: ['nombre', 'apellido'] }) : null;
       if (u) ultimaActualizacion = { fecha: typeof u.updatedAt === 'string' ? `${u.updatedAt.replace(' ', 'T')}Z` : u.updatedAt, usuario: actor ? [actor.nombre, actor.apellido].filter(Boolean).join(' ') : null, semana: (await Semana.findByPk(u.semanaId, { attributes: ['codigo'] }))?.codigo || null };
     }
 
