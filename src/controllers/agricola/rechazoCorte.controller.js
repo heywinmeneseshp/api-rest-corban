@@ -11,6 +11,11 @@ export const rechazoCorteController = {
     ApiResponse.send(res, { message: 'Sincronización de rechazos completada', data: resultado });
   }),
 
+  cambiarFinca: asyncHandler(async (req, res) => {
+    const data = await rechazoCorteService.cambiarFinca(req.params.uuid, req.body.fincaUuid, req.user?.id);
+    ApiResponse.send(res, { message: 'Finca del rechazo actualizada', data });
+  }),
+
   resumenPorSemana: asyncHandler(async (req, res) => {
     const data = await rechazoCorteService.getResumenPorSemana(req.query.semanaUuid);
     ApiResponse.send(res, { message: 'Resumen de rechazos obtenido correctamente', data });

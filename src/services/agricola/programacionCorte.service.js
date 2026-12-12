@@ -568,8 +568,10 @@ export const programacionCorteService = {
     if (query.fechaHasta) { condSR.push('COALESCE(rc.fecha_corte, rc.fecha_rechazo) <= :hasta'); repSR.hasta = query.fechaHasta; }
     const soloRechazo = (await sequelize.query(
       `SELECT rc.uuid, COALESCE(rc.fecha_corte, rc.fecha_rechazo) AS fecha, rc.fecha_corte AS fechaCorte, rc.cajas, rc.motivo,
-              f.codigo AS fincaCodigo, f.nombre AS fincaNombre, s.codigo AS semanaCodigo, p.nombre AS productoNombre
+              f.codigo AS fincaCodigo, f.nombre AS fincaNombre, s.codigo AS semanaCodigo, p.nombre AS productoNombre,
+              fo.nombre AS fincaOriginalNombre
          FROM rechazos_corte rc JOIN fincas f ON f.id = rc.finca_id JOIN semanas s ON s.id = rc.semana_id
+         LEFT JOIN fincas fo ON fo.id = rc.finca_original_id
          LEFT JOIN productos p ON p.id = rc.producto_id
         WHERE ${condSR.join(' AND ')}
         ORDER BY fecha DESC, f.codigo LIMIT 500`,
@@ -586,6 +588,7 @@ export const programacionCorteService = {
       cajasProgramadas: 0,
       cajasRechazadas: Number(x.cajas) || 0,
       motivo: x.motivo,
+      fincaOriginal: x.fincaOriginalNombre || null,
     }));
 
     // Sin semana: la última carga de toda la programación (la que se ve arriba en la tabla), con su semana.

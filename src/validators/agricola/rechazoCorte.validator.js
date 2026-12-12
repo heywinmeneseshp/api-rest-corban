@@ -29,3 +29,10 @@ export const resumenRechazoSchema = Joi.object({
     semanaUuid: Joi.string().guid({ version: 'uuidv4' }).required(),
   }),
 });
+
+// Cambio manual de la finca de un rechazo.
+export const cambiarFincaRechazoSchema = Joi.object({
+  body: Joi.object({ fincaUuid: Joi.string().guid().required() }),
+  params: Joi.object({ uuid: Joi.string().guid().required() }),
+  query: Joi.object({}),
+});

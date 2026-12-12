@@ -18,6 +18,8 @@ RechazoCorte.init(
     // (cuándo se detectó/registró el rechazo, que puede ser días después).
     fechaCorte: { type: DataTypes.DATEONLY, allowNull: true, field: 'fecha_corte' },
     fincaId: { type: DataTypes.INTEGER, allowNull: false, field: 'finca_id' },
+    // Finca con la que llegó de Logística cuando se cambió a mano (ver rechazo_corte_ajustes); null = sin ajuste.
+    fincaOriginalId: { type: DataTypes.INTEGER, allowNull: true, field: 'finca_original_id' },
     semanaId: { type: DataTypes.INTEGER, allowNull: false, field: 'semana_id' },
     productoId: { type: DataTypes.INTEGER, allowNull: true, field: 'producto_id' },
     cajas: { type: DataTypes.INTEGER, allowNull: false },

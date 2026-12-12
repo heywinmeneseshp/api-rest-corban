@@ -5,7 +5,7 @@ import { permission } from '../../middlewares/permission.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import { requireApiKey } from '../../middlewares/requireApiKey.middleware.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
-import { webhookSyncRechazoSchema, resumenRechazoSchema } from '../../validators/agricola/rechazoCorte.validator.js';
+import { webhookSyncRechazoSchema, resumenRechazoSchema, cambiarFincaRechazoSchema } from '../../validators/agricola/rechazoCorte.validator.js';
 
 const router = Router();
 
@@ -41,6 +41,15 @@ router.get(
   permission(PERMISSIONS.PROGRAMACION_CORTE_VER),
   validate(resumenRechazoSchema),
   rechazoCorteController.resumenPorSemana,
+);
+
+// Cambio manual de la finca de un rechazo (queda como ajuste: la sincronización lo respeta).
+router.patch(
+  '/:uuid/finca',
+  auth,
+  permission(PERMISSIONS.PROGRAMACION_CORTE_CREAR),
+  validate(cambiarFincaRechazoSchema),
+  rechazoCorteController.cambiarFinca,
 );
 
 export default router;
