@@ -569,6 +569,7 @@ export const programacionCorteService = {
     const soloRechazo = (await sequelize.query(
       `SELECT rc.uuid, COALESCE(rc.fecha_corte, rc.fecha_rechazo) AS fecha, rc.fecha_corte AS fechaCorte, rc.cajas, rc.motivo,
               f.codigo AS fincaCodigo, f.nombre AS fincaNombre, s.codigo AS semanaCodigo, p.nombre AS productoNombre,
+              s.anio AS semanaAnio, s.numero_semana AS semanaNumero, s.fecha_inicio AS semanaInicio, p.uuid AS productoUuid, p.peso_neto AS productoPeso,
               fo.nombre AS fincaOriginalNombre
          FROM rechazos_corte rc JOIN fincas f ON f.id = rc.finca_id JOIN semanas s ON s.id = rc.semana_id
          LEFT JOIN fincas fo ON fo.id = rc.finca_original_id
@@ -582,8 +583,8 @@ export const programacionCorteService = {
       sinFechaLlenado: !x.fechaCorte,
       fecha: x.fecha,
       finca: { codigo: x.fincaCodigo, nombre: x.fincaNombre },
-      semana: { codigo: x.semanaCodigo },
-      producto: x.productoNombre ? { nombre: x.productoNombre } : null,
+      semana: { codigo: x.semanaCodigo, anio: x.semanaAnio, numeroSemana: x.semanaNumero, fechaInicio: x.semanaInicio },
+      producto: x.productoNombre ? { uuid: x.productoUuid, nombre: x.productoNombre, pesoNeto: x.productoPeso } : null,
       procesoEmpaque: null,
       cajasProgramadas: 0,
       cajasRechazadas: Number(x.cajas) || 0,
