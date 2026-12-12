@@ -50,7 +50,7 @@ async function syncSemanaWebhook(semanaCodigo, rechazos) {
   }
 
   const nombresProducto = [...new Set(filasValidas.map((f) => String(f.productoNombre || '').trim()).filter(Boolean))];
-  const productoPorNombre = await resolverProductosPorNombre(nombresProducto, null);
+  const { porNombre: productoPorNombre } = await resolverProductosPorNombre(nombresProducto, null);
 
   const aInsertar = filasValidas
     .filter((f) => !Number.isNaN(new Date(f.fechaRechazo).getTime()))
