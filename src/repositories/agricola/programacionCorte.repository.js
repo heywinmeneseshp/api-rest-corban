@@ -9,11 +9,19 @@ const listIncludes = [
 ];
 
 export const programacionCorteRepository = {
-  async findAndCountAll({ limit, offset, fincaId, fincaIds, semanaId, fechaDesde, fechaHasta }) {
+  async findAndCountAll({ limit, offset, fincaId, fincaIds, semanaId, fechaDesde, fechaHasta, soloRechazos }) {
     const where = {
       ...(fincaId ? { fincaId } : fincaIds ? { fincaId: { [Op.in]: fincaIds } } : {}),
       ...(semanaId ? { semanaId } : {}),
     };
+    // Solo filas con cajas rechazadas (misma fecha de corte, finca y producto en rechazos_corte).
+    if (soloRechazos) {
+      where[Op.and] = [
+        sequelize.literal(
+          'EXISTS (SELECT 1 FROM rechazos_corte rc WHERE rc.fecha_corte = `ProgramacionCorte`.`fecha` AND rc.finca_id = `ProgramacionCorte`.`finca_id` AND rc.producto_id <=> `ProgramacionCorte`.`producto_id`)',
+        ),
+      ];
+    }
     if (fechaDesde || fechaHasta) {
       where.fecha = {};
       if (fechaDesde) where.fecha[Op.gte] = fechaDesde;

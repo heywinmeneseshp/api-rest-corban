@@ -512,6 +512,7 @@ export const programacionCorteService = {
       limit, offset, fincaId, fincaIds, semanaId,
       fechaDesde: query.fechaDesde || undefined,
       fechaHasta: query.fechaHasta || undefined,
+      soloRechazos: query.soloRechazos === 'true' || query.soloRechazos === '1',
     });
 
     // Con una semana elegida: cuándo y quién actualizó por última vez esa programación (sin usuario = sincronización automática).
