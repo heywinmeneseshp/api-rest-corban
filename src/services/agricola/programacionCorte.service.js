@@ -516,14 +516,15 @@ export const programacionCorteService = {
 
     // Con una semana elegida: cuándo y quién actualizó por última vez esa programación (sin usuario = sincronización automática).
     let ultimaActualizacion = null;
-    if (semanaId) {
+    // Sin semana: la última carga de toda la programación (la que se ve arriba en la tabla), con su semana.
+    {
       const u = await ProgramacionCorte.findOne({
-        where: { semanaId, ...(fincaIds ? { fincaId: fincaIds } : {}) },
-        attributes: ['updatedAt', 'updatedBy'],
+        where: { ...(semanaId ? { semanaId } : {}), ...(fincaId || fincaIds ? { fincaId: fincaIds } : {}) },
+        attributes: ['updatedAt', 'updatedBy', 'semanaId'],
         order: [['updatedAt', 'DESC']],
       });
       const actor = u?.updatedBy ? await User.findByPk(u.updatedBy, { attributes: ['nombre', 'apellido'] }) : null;
-      if (u) ultimaActualizacion = { fecha: typeof u.updatedAt === 'string' ? `${u.updatedAt.replace(' ', 'T')}Z` : u.updatedAt, usuario: actor ? [actor.nombre, actor.apellido].filter(Boolean).join(' ') : null };
+      if (u) ultimaActualizacion = { fecha: typeof u.updatedAt === 'string' ? `${u.updatedAt.replace(' ', 'T')}Z` : u.updatedAt, usuario: actor ? [actor.nombre, actor.apellido].filter(Boolean).join(' ') : null, semana: (await Semana.findByPk(u.semanaId, { attributes: ['codigo'] }))?.codigo || null };
     }
 
     return {
