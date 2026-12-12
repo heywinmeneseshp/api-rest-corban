@@ -67,7 +67,7 @@ async function syncSemanaWebhook(semanaCodigo, rechazos) {
       semanaId: semana.id,
       productoId: productoPorNombre.get(String(f.productoNombre || '').trim()) || null,
       cajas: Math.round(Number(f.cajas) || 0),
-      motivo: f.motivo || null,
+      motivo: f.motivo ? String(f.motivo).slice(0, 150) : null, // la columna es de 150
     }));
 
   // Fincas con rechazos antes del reemplazo: también se recalculan (si ya no traen rechazo, su producción baja).
