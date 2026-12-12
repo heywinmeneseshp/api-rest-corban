@@ -484,7 +484,7 @@ async function pedirBackfillRechazosBanarica(semanaCodigo) {
   ]);
   if (!apiKey) return;
 
-  const response = await fetch(`${baseUrl.replace(/\/$/, '')}/api/v1/rechazos/backfill`, {
+  const response = await fetch(`${baseUrl.replace(/\/$/, '')}/api/v1/rechazo/backfill`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', api: apiKey },
     body: JSON.stringify({ semana: semanaCodigo }),
