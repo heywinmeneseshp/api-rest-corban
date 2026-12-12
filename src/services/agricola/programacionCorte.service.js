@@ -534,6 +534,36 @@ export const programacionCorteService = {
       }
     }
 
+    // Rechazos sin fila de exportadas (ninguna fila con su fecha de llenado, finca y producto, o llegaron sin fecha):
+    // se devuelven aparte como filas «solo rechazo» para que la tabla cuadre con la producción semanal.
+    const condSR = ['NOT EXISTS (SELECT 1 FROM programacion_corte pc WHERE pc.deleted_at IS NULL AND pc.fecha = rc.fecha_corte AND pc.finca_id = rc.finca_id AND pc.producto_id <=> rc.producto_id)'];
+    const repSR = {};
+    if (semanaId) { condSR.push('rc.semana_id = :semanaId'); repSR.semanaId = semanaId; }
+    if (fincaIds) { condSR.push('rc.finca_id IN (:fincaIds)'); repSR.fincaIds = fincaIds.length ? fincaIds : [0]; }
+    if (query.fechaDesde) { condSR.push('COALESCE(rc.fecha_corte, rc.fecha_rechazo) >= :desde'); repSR.desde = query.fechaDesde; }
+    if (query.fechaHasta) { condSR.push('COALESCE(rc.fecha_corte, rc.fecha_rechazo) <= :hasta'); repSR.hasta = query.fechaHasta; }
+    const soloRechazo = (await sequelize.query(
+      `SELECT rc.uuid, COALESCE(rc.fecha_corte, rc.fecha_rechazo) AS fecha, rc.fecha_corte AS fechaCorte, rc.cajas, rc.motivo,
+              f.codigo AS fincaCodigo, f.nombre AS fincaNombre, s.codigo AS semanaCodigo, p.nombre AS productoNombre
+         FROM rechazos_corte rc JOIN fincas f ON f.id = rc.finca_id JOIN semanas s ON s.id = rc.semana_id
+         LEFT JOIN productos p ON p.id = rc.producto_id
+        WHERE ${condSR.join(' AND ')}
+        ORDER BY fecha DESC, f.codigo LIMIT 500`,
+      { replacements: repSR, type: 'SELECT' },
+    )).map((x) => ({
+      uuid: x.uuid,
+      soloRechazo: true,
+      sinFechaLlenado: !x.fechaCorte,
+      fecha: x.fecha,
+      finca: { codigo: x.fincaCodigo, nombre: x.fincaNombre },
+      semana: { codigo: x.semanaCodigo },
+      producto: x.productoNombre ? { nombre: x.productoNombre } : null,
+      procesoEmpaque: null,
+      cajasProgramadas: 0,
+      cajasRechazadas: Number(x.cajas) || 0,
+      motivo: x.motivo,
+    }));
+
     // Sin semana: la última carga de toda la programación (la que se ve arriba en la tabla), con su semana.
     {
       const u = await ProgramacionCorte.findOne({
@@ -551,6 +581,7 @@ export const programacionCorteService = {
       items,
       page, limit, total: count, totalPages: Math.ceil(count / limit),
       ultimaActualizacion,
+      soloRechazo,
     };
   },
 
