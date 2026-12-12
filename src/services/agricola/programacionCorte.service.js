@@ -3,7 +3,7 @@ import { programacionCorteRepository } from '../../repositories/agricola/program
 import { productoRepository } from '../../repositories/agricola/producto.repository.js';
 import { produccionSemanalRepository } from '../../repositories/agricola/produccionSemanal.repository.js';
 import { productoService } from './producto.service.js';
-import { Finca, Semana } from '../../database/associations.js';
+import { Finca, Semana, ProgramacionCorte, User } from '../../database/associations.js';
 import { sequelize } from '../../database/connection.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getFincaIdsPermitidas, assertFincaPermitida, expandirFincaIds } from '../../utils/fincaScope.js';
@@ -514,9 +514,22 @@ export const programacionCorteService = {
       fechaHasta: query.fechaHasta || undefined,
     });
 
+    // Con una semana elegida: cuándo y quién actualizó por última vez esa programación (sin usuario = sincronización automática).
+    let ultimaActualizacion = null;
+    if (semanaId) {
+      const u = await ProgramacionCorte.findOne({
+        where: { semanaId, ...(fincaIds ? { fincaId: fincaIds } : {}) },
+        attributes: ['updatedAt', 'updatedBy'],
+        order: [['updatedAt', 'DESC']],
+      });
+      const actor = u?.updatedBy ? await User.findByPk(u.updatedBy, { attributes: ['nombre', 'apellido'] }) : null;
+      if (u) ultimaActualizacion = { fecha: typeof u.updatedAt === 'string' ? `${u.updatedAt.replace(' ', 'T')}Z` : u.updatedAt, usuario: actor ? [actor.nombre, actor.apellido].filter(Boolean).join(' ') : null };
+    }
+
     return {
       items: rows,
       page, limit, total: count, totalPages: Math.ceil(count / limit),
+      ultimaActualizacion,
     };
   },
 
