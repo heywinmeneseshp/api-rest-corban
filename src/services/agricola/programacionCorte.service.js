@@ -516,6 +516,23 @@ export const programacionCorteService = {
 
     // Con una semana elegida: cuándo y quién actualizó por última vez esa programación (sin usuario = sincronización automática).
     let ultimaActualizacion = null;
+    // Cajas rechazadas (sincronizadas desde Logística) de cada fila: por fecha de corte + finca + producto. Rechazos no
+    // distinguen proceso, así que si hay varias filas con la misma clave se ponen en la primera para no sumarlas dos veces.
+    const items = rows.map((r) => (typeof r.toJSON === 'function' ? r.toJSON() : r));
+    if (items.length) {
+      const rech = await sequelize.query(
+        `SELECT fecha_corte AS fecha, finca_id AS fincaId, producto_id AS productoId, SUM(cajas) AS cajas
+           FROM rechazos_corte WHERE finca_id IN (:fincas) AND fecha_corte IN (:fechas) GROUP BY fecha_corte, finca_id, producto_id`,
+        { replacements: { fincas: [...new Set(items.map((i) => i.fincaId))], fechas: [...new Set(items.map((i) => i.fecha))] }, type: 'SELECT' },
+      );
+      const porClave = new Map(rech.map((x) => [`${x.fecha}|${x.fincaId}|${x.productoId}`, Number(x.cajas) || 0]));
+      for (const i of items) {
+        const k = `${i.fecha}|${i.fincaId}|${i.productoId}`;
+        i.cajasRechazadas = porClave.get(k) || 0;
+        porClave.delete(k);
+      }
+    }
+
     // Sin semana: la última carga de toda la programación (la que se ve arriba en la tabla), con su semana.
     {
       const u = await ProgramacionCorte.findOne({
@@ -530,7 +547,7 @@ export const programacionCorteService = {
     }
 
     return {
-      items: rows,
+      items,
       page, limit, total: count, totalPages: Math.ceil(count / limit),
       ultimaActualizacion,
     };
