@@ -1,5 +1,5 @@
 import { rechazoCorteRepository } from '../../repositories/agricola/rechazoCorte.repository.js';
-import { cargarCatalogos, resolverProductosPorNombre, esSemanaAnterior } from './programacionCorte.service.js';
+import { cargarCatalogos, resolverProductosPorNombre, esSemanaAnterior, recalcularProduccionSemanal } from './programacionCorte.service.js';
 import { Semana } from '../../database/associations.js';
 import { sequelize } from '../../database/connection.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -70,12 +70,18 @@ async function syncSemanaWebhook(semanaCodigo, rechazos) {
       motivo: f.motivo || null,
     }));
 
+  // Fincas con rechazos antes del reemplazo: también se recalculan (si ya no traen rechazo, su producción baja).
+  const [previas] = await sequelize.query('SELECT DISTINCT finca_id AS fincaId FROM rechazos_corte WHERE semana_id = :s', { replacements: { s: semana.id } });
   await sequelize.transaction(async (transaction) => {
     await rechazoCorteRepository.deleteBySemana(semana.id, { transaction });
     if (aInsertar.length > 0) {
       await rechazoCorteRepository.bulkCreate(aInsertar, { transaction });
     }
   });
+
+  // Producción semanal = programadas + rechazadas: se recalcula la semana para las fincas afectadas.
+  const fincas = new Set([...previas.map((x) => x.fincaId), ...aInsertar.map((x) => x.fincaId)]);
+  await recalcularProduccionSemanal([...fincas].map((fincaId) => ({ fincaId, semanaId: semana.id })), null);
 
   if (omitidas.length > 0) {
     logger.warn('Rechazos de Logística con finca no encontrada en Corbana', { semanaCodigo, omitidas });

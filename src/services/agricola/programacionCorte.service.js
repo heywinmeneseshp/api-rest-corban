@@ -234,7 +234,7 @@ async function procesarFilas(filas, actorId, user) {
 // bulkUpsert, sin importar cuántas filas de Programación de Corte existan.
 // Si un par ya no tiene ninguna caja programada, se borra su registro
 // calculado en vez de dejar un valor viejo dando vueltas.
-async function recalcularProduccionSemanal(pares, actorId) {
+export async function recalcularProduccionSemanal(pares, actorId) {
   if (!pares || pares.length === 0) return;
 
   const tasa = await configuracionService.getTasaConversion();

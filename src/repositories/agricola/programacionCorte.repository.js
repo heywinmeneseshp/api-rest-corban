@@ -85,24 +85,32 @@ export const programacionCorteRepository = {
   // sincroniza de una), pero "Producción Semanal"/"Cajas Producidas" debe
   // reflejar lo ya cortado, no lo programado a futuro que todavía no pasó.
   async sumarPesoPorFincaYSemana({ fincaId, semanaId } = {}) {
+    // Cajas producidas = programadas + rechazadas (fruta que se cortó y no se exportó, sincronizada desde Logística).
     const condiciones = ['pc.deleted_at IS NULL', 'pc.fecha < CURDATE()'];
+    const condRechazo = ['COALESCE(rc.fecha_corte, rc.fecha_rechazo) < CURDATE()'];
     const replacements = {};
     if (fincaId) {
       condiciones.push('pc.finca_id = :fincaId');
+      condRechazo.push('rc.finca_id = :fincaId');
       replacements.fincaId = fincaId;
     }
     if (semanaId) {
       condiciones.push('pc.semana_id = :semanaId');
+      condRechazo.push('rc.semana_id = :semanaId');
       replacements.semanaId = semanaId;
     }
 
     return sequelize.query(
-      `SELECT pc.finca_id AS fincaId, pc.semana_id AS semanaId,
-              SUM(pc.cajas_programadas * COALESCE(p.peso_neto, 0)) AS totalPeso
-       FROM programacion_corte pc
-       LEFT JOIN productos p ON p.id = pc.producto_id
-       WHERE ${condiciones.join(' AND ')}
-       GROUP BY pc.finca_id, pc.semana_id`,
+      `SELECT fincaId, semanaId, SUM(peso) AS totalPeso FROM (
+         SELECT pc.finca_id AS fincaId, pc.semana_id AS semanaId, pc.cajas_programadas * COALESCE(p.peso_neto, 0) AS peso
+           FROM programacion_corte pc LEFT JOIN productos p ON p.id = pc.producto_id
+          WHERE ${condiciones.join(' AND ')}
+         UNION ALL
+         SELECT rc.finca_id, rc.semana_id, rc.cajas * COALESCE(p.peso_neto, 0)
+           FROM rechazos_corte rc LEFT JOIN productos p ON p.id = rc.producto_id
+          WHERE ${condRechazo.join(' AND ')}
+       ) t
+       GROUP BY fincaId, semanaId`,
       { replacements, type: QueryTypes.SELECT },
     );
   },
