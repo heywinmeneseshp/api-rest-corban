@@ -793,9 +793,13 @@ export const dashboardService = {
     // Cajas por hectárea del año por finca: cajas de las semanas transcurridas ÷ promedio de sus hectáreas en producción.
     const semanasTranscurridas = semanasAnio.filter((s) => new Date(s.fechaInicio) <= hoy);
     const haFincaSemana = await hectareasPorFincaYSemana([...idsInternasFiltradasSet], semanasTranscurridas);
+    // Promedio de hectáreas de la finca sobre las MISMAS semanas que el promedio de la gráfica de Hectáreas (semanas transcurridas
+    // con área en la selección), contando 0 las semanas sin área: así Σ cajas ÷ Σ hectáreas de las fincas = cajas ÷ promedio
+    // de hectáreas de la gráfica.
+    const semanasConAreaSel = semanasTranscurridas.filter((x) => (hectareasMap.get(x.id) || 0) > 0);
     const cajasPorHaAnioDe = (fincaId) => {
-      const has = semanasTranscurridas.map((s) => haFincaSemana.get(fincaId)?.get(s.id) || 0).filter((v) => v > 0);
-      if (!has.length) return null;
+      const has = semanasConAreaSel.map((s) => haFincaSemana.get(fincaId)?.get(s.id) || 0);
+      if (!has.length || !has.some((v) => v > 0)) return null;
       const cajas = semanasTranscurridas.reduce((t, s) => t + (cajasPorSemanaYFinca.get(s.id)?.get(fincaId) || 0), 0);
       return Math.round((cajas / (has.reduce((t, v) => t + v, 0) / has.length)) * 100) / 100;
     };
@@ -942,6 +946,15 @@ export const dashboardService = {
       hectareasAnual,
       hectareasExternasAnio,
       rankingHectareas,
+      // Cajas por hectárea global de las propias en el año = cajas propias de las semanas con área ÷ promedio de hectáreas de
+      // la gráfica de Hectáreas (mismas semanas). Es el dato de la fila Total del ranking de Cajas producidas.
+      cajasPorHaGlobal: (() => {
+        const sem = semanasAnio.filter((x) => new Date(x.fechaInicio) <= hoy && (hectareasMap.get(x.id) || 0) > 0);
+        if (!sem.length) return null;
+        const cajas = sem.reduce((t, x) => t + (cajasAnualMap.get(x.id) || 0), 0);
+        const ha = sem.reduce((t, x) => t + (hectareasMap.get(x.id) || 0), 0) / sem.length;
+        return ha > 0 ? Math.round((cajas / ha) * 100) / 100 : null;
+      })(),
       aprovechamientoAnual,
       rankingCajasRatio,
       rankingAprovechamiento,
