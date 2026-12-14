@@ -126,7 +126,11 @@ export const cajaNacionalService = {
     const finca = await Finca.findOne({ where: { uuid: payload.fincaUuid } });
     if (!finca) throw ApiError.notFound('Finca no encontrada');
     assertFincaPermitida(user, finca.id);
-    const semana = await Semana.findOne({ where: { fechaInicio: { [Op.lte]: payload.fecha }, fechaFin: { [Op.gte]: payload.fecha } } });
+    // Semana elegida en el formulario; si no viene, la que contiene la fecha.
+    const semana = payload.semanaUuid
+      ? await Semana.findOne({ where: { uuid: payload.semanaUuid } })
+      : await Semana.findOne({ where: { fechaInicio: { [Op.lte]: payload.fecha }, fechaFin: { [Op.gte]: payload.fecha } } });
+    if (payload.semanaUuid && !semana) throw ApiError.notFound('Semana no encontrada');
     const filas = [];
     for (const [i, l] of payload.lineas.entries()) {
       const caja = await cajaPorUuid(l.cajaUuid);

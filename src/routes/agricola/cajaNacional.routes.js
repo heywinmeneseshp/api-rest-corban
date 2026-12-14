@@ -50,6 +50,7 @@ router.post(
     body: Joi.object({
       fincaUuid: uuid.required(),
       fecha: fechaYmd.required(),
+      semanaUuid: uuid,
       observacion: Joi.string().max(255).allow('', null),
       lineas: Joi.array()
         .items(Joi.object({ cajaUuid: uuid.required(), cantidad: Joi.number().integer().min(1).required(), observacion: Joi.string().max(255).allow('', null) }))
