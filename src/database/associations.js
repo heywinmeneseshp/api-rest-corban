@@ -70,6 +70,8 @@ import { UnidadConversion } from './models/unidadConversion.model.js';
 import { Almacen } from './models/almacen.model.js';
 import { AlmacenPrecintoEvento } from './models/almacenPrecintoEvento.model.js';
 import { Transportadora } from './models/transportadora.model.js';
+import { CajaNacional } from './models/cajaNacional.model.js';
+import { RegistroCajaNacional } from './models/registroCajaNacional.model.js';
 import { FincaProducto } from './models/fincaProducto.model.js';
 import { Motivo } from './models/motivo.model.js';
 import { MovimientoInventario } from './models/movimientoInventario.model.js';
@@ -267,6 +269,10 @@ export const setupAssociations = () => {
   GrupoFinca.hasMany(Finca, { foreignKey: 'grupoFincaId', as: 'fincas' });
   Finca.belongsTo(GrupoFinca, { foreignKey: 'grupoFincaId', as: 'grupoFinca' });
   Finca.belongsTo(Transportadora, { foreignKey: 'transportadoraId', as: 'transportadora' });
+  RegistroCajaNacional.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  RegistroCajaNacional.belongsTo(Semana, { foreignKey: 'semanaId', as: 'semana' });
+  RegistroCajaNacional.belongsTo(CajaNacional, { foreignKey: 'cajaNacionalId', as: 'caja' });
+  RegistroCajaNacional.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
   Transportadora.hasMany(Finca, { foreignKey: 'transportadoraId', as: 'fincas' });
   FincaProducto.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
   FincaProducto.belongsTo(Producto, { foreignKey: 'productoId', as: 'producto' });
@@ -915,6 +921,8 @@ export const setupAssociations = () => {
 export {
   User,
   Transportadora,
+  CajaNacional,
+  RegistroCajaNacional,
   FincaProducto,
   Role,
   Permiso,

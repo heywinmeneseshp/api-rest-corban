@@ -35,6 +35,7 @@ export const PERMISOS_CATALOGO = [
         ],
       },
       { nombre: 'Productos', acceso: 'menu.maestros.productos', filas: [crud('producto')] },
+      { nombre: 'Cajas nacionales', acceso: 'menu.maestros.cajas_nacionales', filas: [crud('caja_nacional')] },
       { nombre: 'Transportadoras', acceso: 'menu.maestros.transportadoras', filas: [crud('transportadora', ['ver'])], especiales: [especial('transportadora.sincronizar', 'Sincronizar con Logística')] },
       { nombre: 'Grupos de finca', acceso: 'menu.maestros.grupos_finca', filas: [crud('grupo_finca')] },
       { nombre: 'Zonas', acceso: 'menu.maestros.zonas', filas: [crud('zona')] },
@@ -258,6 +259,14 @@ export const PERMISOS_CATALOGO = [
     codigo: null,
     pantallas: [
       { nombre: 'Programación de Corte', acceso: 'menu.programacion_corte', filas: [crud('programacion_corte', ['ver', 'crear', 'eliminar'])] },
+    ],
+  },
+  {
+    id: 'caja_nacional',
+    nombre: 'Caja nacional',
+    codigo: null,
+    pantallas: [
+      { nombre: 'Registro de caja nacional', acceso: 'menu.caja_nacional', filas: [crud('registro_caja_nacional', ['ver', 'crear', 'eliminar'])] },
     ],
   },
   {
