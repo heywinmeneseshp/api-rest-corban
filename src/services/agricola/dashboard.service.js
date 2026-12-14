@@ -781,6 +781,9 @@ export const dashboardService = {
           codigo: f.codigo,
           nombre: f.nombre,
           aprovechamiento: embFinca > 0 ? Math.round((salFinca / embFinca) * 10000) / 100 : null,
+          // Base del porcentaje, para el aprovechamiento global del ranking (Σ salidas ÷ Σ embolsados).
+          embolsados: embFinca,
+          salidas: salFinca,
         };
       });
 
