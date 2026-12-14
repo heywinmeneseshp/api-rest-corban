@@ -800,16 +800,20 @@ export const dashboardService = {
     // externas estimadas con la misma regla de tres que la línea del gráfico, con las semanas en que cada una tiene cajas.
     const rankingHectareas = await (async () => {
       const ultima = semanasTranscurridas.at(-1);
+      const semanasConArea = semanasTranscurridas.filter((x) => (hectareasMap.get(x.id) || 0) > 0);
       const filas = fincasEnAlcance
         .filter((f) => idsInternasFiltradasSet.has(f.id))
         .map((f) => {
-          const has = semanasTranscurridas.map((s) => haFincaSemana.get(f.id)?.get(s.id) || 0).filter((v) => v > 0);
+          // Promedio sobre las MISMAS semanas que el promedio del gráfico (semanas transcurridas con área en la selección), contando
+          // 0 las semanas en que la finca no tuvo área: así la suma de las propias da el promedio anual del gráfico.
+          const has = semanasConArea.map((s) => haFincaSemana.get(f.id)?.get(s.id) || 0);
+          const suma = has.reduce((t, v) => t + v, 0);
           return {
             fincaId: f.id,
             codigo: f.codigo,
             nombre: f.nombre,
             externa: false,
-            hectareas: has.length ? Math.round((has.reduce((t, v) => t + v, 0) / has.length) * 100) / 100 : null,
+            hectareas: has.length && suma > 0 ? Math.round((suma / has.length) * 100) / 100 : null,
             hectareasUltimaSemana: ultima ? Math.round((haFincaSemana.get(f.id)?.get(ultima.id) || 0) * 100) / 100 || null : null,
           };
         });
