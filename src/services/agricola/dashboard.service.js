@@ -797,6 +797,17 @@ export const dashboardService = {
     // con área en la selección), contando 0 las semanas sin área: así Σ cajas ÷ Σ hectáreas de las fincas = cajas ÷ promedio
     // de hectáreas de la gráfica.
     const semanasConAreaSel = semanasTranscurridas.filter((x) => (hectareasMap.get(x.id) || 0) > 0);
+    // Cajas por semestre: 1.º = semanas 1–26, 2.º = semana 27 en adelante (semanas transcurridas del año).
+    const cajasSemestresDe = (cajasDeSemana) => {
+      let s1 = 0;
+      let s2 = 0;
+      for (const x of semanasTranscurridas) {
+        const c = Number(cajasDeSemana(x.id)) || 0;
+        if (x.numeroSemana <= 26) s1 += c;
+        else s2 += c;
+      }
+      return { cajasSemestre1: s1, cajasSemestre2: s2 };
+    };
     const cajasPorHaAnioDe = (fincaId) => {
       const has = semanasConAreaSel.map((s) => haFincaSemana.get(fincaId)?.get(s.id) || 0);
       if (!has.length || !has.some((v) => v > 0)) return null;
@@ -851,13 +862,18 @@ export const dashboardService = {
       .map((f) => {
         const cajasFinca = fincaCajasAnualTotal.get(f.id) || 0;
         const cortesFinca = fincaCortesAnualTotal.get(f.id) || 0;
+        const sem = cajasSemestresDe((sid) => cajasPorSemanaYFinca.get(sid)?.get(f.id) || 0);
         return {
           fincaId: f.id,
           codigo: f.codigo,
           nombre: f.nombre,
-          cajas: cajasFinca,
+          // Cajas producidas reales del año (todas las semanas, igual que la gráfica). El ratio usa solo las semanas en que la
+          // finca tiene cajas Y racimos cortados (cajasRatio).
+          cajas: sem.cajasSemestre1 + sem.cajasSemestre2,
+          cajasRatio: cajasFinca,
           ratio: cortesFinca > 0 ? Math.round((cajasFinca / cortesFinca) * 100) / 100 : null,
           cajasPorHaAnio: cajasPorHaAnioDe(f.id),
+          ...sem,
         };
       });
 
@@ -879,7 +895,16 @@ export const dashboardService = {
         const total = deF.reduce((t, x) => t + Number(x.total || 0), 0);
         if (!total) continue;
         const enSemana = (sid) => (sid ? Number(deF.find((x) => x.semanaId === sid)?.total || 0) : 0);
-        rankingCajasRatio.push({ fincaId: f.id, codigo: f.codigo, nombre: f.nombre, externa: true, cajas: total, ratio: null, cajasPorHaAnio: null });
+        rankingCajasRatio.push({
+          fincaId: f.id,
+          codigo: f.codigo,
+          nombre: f.nombre,
+          externa: true,
+          cajas: total,
+          ratio: null,
+          cajasPorHaAnio: null,
+          ...cajasSemestresDe((sid) => deF.find((x) => x.semanaId === sid)?.total || 0),
+        });
         const act = enSemana(ultimaSemana.id);
         const ant = enSemana(semanaAnterior?.id);
         rankingSemanal.fincas.push({
