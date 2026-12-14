@@ -96,6 +96,8 @@ export const createRacimoMovimientosEnLoteSchema = Joi.object({
           // del neto) o positiva (suma), pero nunca 0. Una línea normal
           // sigue exigiendo cantidad positiva, como siempre.
           esAjuste: Joi.boolean().default(false),
+          // Embolse prematuro: semanaEmbolseUuid es la semana en que se hizo (N); se registra con la cinta de N+1.
+          prematuro: Joi.boolean().default(false),
           cantidad: Joi.number()
             .integer()
             .when('esAjuste', { is: true, then: Joi.number().integer().invalid(0), otherwise: Joi.number().integer().min(1) })

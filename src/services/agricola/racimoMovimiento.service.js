@@ -121,6 +121,15 @@ const findSemanaByUuidOrFail = async (uuid) => {
   return semana;
 };
 
+// Semana siguiente (fechaInicio + 7 días): la cinta con la que se registra un embolse prematuro.
+const semanaSiguienteOrFail = async (semana) => {
+  const d = new Date(`${String(semana.fechaInicio).slice(0, 10)}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 7);
+  const siguiente = await Semana.findOne({ where: { fechaInicio: d.toISOString().slice(0, 10) } });
+  if (!siguiente) throw new Error(`No existe en el calendario la semana siguiente a ${semana.codigo} (necesaria para el embolse prematuro)`);
+  return siguiente;
+};
+
 const findUsuarioByUuidOrFail = async (uuid) => {
   const usuario = await User.findOne({ where: { uuid } });
   if (!usuario) throw ApiError.notFound('Usuario no encontrado');
@@ -545,7 +554,9 @@ export const racimoMovimientoService = {
           throw new Error(`Tipo inválido '${m.tipo}'`);
         }
         const lote = await findLoteByUuidOrFail(m.loteUuid);
-        const semanaEmbolse = await findSemanaByUuidOrFail(m.semanaEmbolseUuid);
+        let semanaEmbolse = await findSemanaByUuidOrFail(m.semanaEmbolseUuid);
+        const prematuro = m.prematuro === true && m.tipo === 'EMBOLSE';
+        if (prematuro) semanaEmbolse = await semanaSiguienteOrFail(semanaEmbolse);
         const { motivoRepiqueId, motivoRecuseId } = await resolveMotivos(m.tipo, m);
 
         const esAjuste = m.esAjuste === true;
@@ -618,6 +629,7 @@ export const racimoMovimientoService = {
           fecha,
           observacion: m.observacion,
           esAjuste,
+          prematuro,
           createdBy: actorId,
         });
       } catch (error) {

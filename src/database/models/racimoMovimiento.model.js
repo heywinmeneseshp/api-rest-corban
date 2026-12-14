@@ -24,6 +24,8 @@ RacimoMovimiento.init(
     // ya suman por tipo, así que un ajuste se refleja solo; este flag es
     // solo para distinguirlo en listados/auditoría (ver racimoMovimiento.service.js).
     esAjuste: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'es_ajuste' },
+    // Embolse prematuro: hecho en la semana de registro N, con la cinta/semana de embolse N+1.
+    prematuro: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },
