@@ -721,8 +721,30 @@ export const dashboardService = {
         hectareas: valido ? ha : null,
         embolsesPorHa: valido && emb > 0 ? redondear2(emb / ha) : null,
         cajasPorHa: valido && cajas > 0 ? redondear2(cajas / ha) : null,
+        // Fincas externas: no tienen área registrada; se estima con regla de tres sobre el rendimiento de las propias esa
+        // semana: cajas de las externas ÷ (cajas propias ÷ hectáreas propias).
+        hectareasExternas: valido && cajas > 0 && cajasExternasPorSemana.get(semana.id) ? redondear2((cajasExternasPorSemana.get(semana.id) * ha) / cajas) : null,
       };
     });
+    for (const h of hectareasAnual) h.hectareasTotal = h.hectareas != null ? Math.round((h.hectareas + (h.hectareasExternas || 0)) * 100) / 100 : null;
+    // Hectáreas de las externas en el año (dato anual): cajas de las externas ÷ cajas por hectárea de las propias en las MISMAS
+    // semanas en que las externas tienen cajas (Σ cajas propias ÷ promedio de hectáreas propias de esas semanas).
+    const hectareasExternasAnio = (() => {
+      let cajasExt = 0;
+      let cajasProp = 0;
+      const has = [];
+      for (const semana of semanasAnio) {
+        const ext = cajasExternasPorSemana.get(semana.id) || 0;
+        const ha = hectareasMap.get(semana.id) || 0;
+        if (!ext || !ha || new Date(semana.fechaInicio) > hoy) continue;
+        cajasExt += ext;
+        cajasProp += cajasAnualMap.get(semana.id) || 0;
+        has.push(ha);
+      }
+      if (!cajasExt || !cajasProp || !has.length) return null;
+      const haProm = has.reduce((t, v) => t + v, 0) / has.length;
+      return Math.round((cajasExt / (cajasProp / haProm)) * 100) / 100;
+    })();
 
     // Ranking de fincas del AÑO seleccionado (no de una semana puntual, a
     // diferencia de `fincasActivas`) — uno para Cajas/Ratio (cruzando cajas
@@ -821,6 +843,7 @@ export const dashboardService = {
       ratioAnual,
       embolseAnual,
       hectareasAnual,
+      hectareasExternasAnio,
       aprovechamientoAnual,
       rankingCajasRatio,
       rankingAprovechamiento,
