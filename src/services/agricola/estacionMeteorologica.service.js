@@ -20,6 +20,8 @@ const round2 = (n) => (n === null || n === undefined || Number.isNaN(n) ? null :
 
 // Fecha de "ayer" en America/Bogota, como AAAA-MM-DD — el cron corre una
 // vez al día y siempre sincroniza el día que recién cerró.
+const ymdIso = (v) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
+
 function fechaAyerBogota() {
   const ahora = new Date();
   const bogota = new Date(ahora.toLocaleString('en-US', { timeZone: 'America/Bogota' }));
@@ -60,13 +62,20 @@ const PAUSA_ENTRE_DIAS_MS = 400;
 // Open-Meteo de las fincas de esa estación y, la lluvia, con el promedio de lo que registraron las fincas (o Open-Meteo si
 // no registraron). Cada fila completada trae `fuentes` (campo → 'open-meteo' | 'fincas') para marcarla en pantalla.
 const CAMPOS_CLIMA = ['temperatura', 'temperaturaMaxima', 'temperaturaMinima', 'humedadRelativa', 'vientoVelocidad', 'vientoMax'];
-async function completarDiasSinLecturas(items, estacion) {
-  if (!items.length) return items;
+// Prioridad por campo: 1) estación; 2) Open-Meteo de sus fincas. Lluvia: 1) estación; 2) lluvia registrada por las fincas; 3) Open-Meteo.
+// El rango a completar va de `desde` (o la primera lectura) a `hasta` (o ayer), así también se cubren los días después de la última
+// lectura de la estación y los periodos en que la estación no tiene ninguna lectura.
+async function completarDiasSinLecturas(items, estacion, desde = null, hasta = null) {
   const ymd = (d) => String(d).slice(0, 10);
-  // Agrega los días que faltan entre la primera y la última fecha.
+  const ayer = fechaAyerBogota();
+  const inicio = desde ? ymd(desde) : items.length ? ymd(items[0].fecha) : null;
+  let fin = hasta ? ymd(hasta) : ayer;
+  if (fin > ayer) fin = ayer;
+  if (!inicio || inicio > fin) return items;
+  if ((Date.parse(fin) - Date.parse(inicio)) / 86400000 > 800) return items; // rangos enormes: sin completar
   const porFecha = new Map(items.map((x) => [ymd(x.fecha), x]));
   const todos = [];
-  for (let d = new Date(`${ymd(items[0].fecha)}T12:00:00Z`); ymd(d.toISOString()) <= ymd(items.at(-1).fecha); d.setUTCDate(d.getUTCDate() + 1)) {
+  for (let d = new Date(`${inicio}T12:00:00Z`); ymd(d.toISOString()) <= fin; d.setUTCDate(d.getUTCDate() + 1)) {
     const f = ymd(d.toISOString());
     todos.push(porFecha.get(f) || { uuid: `vacio-${f}`, estacion, fecha: f, mm: null, ...Object.fromEntries(CAMPOS_CLIMA.map((c) => [c, null])) });
   }
@@ -349,7 +358,7 @@ export const estacionMeteorologicaService = {
       if (fechaHasta) where.fecha[Op.lte] = fechaHasta;
     }
     const items = (await EstacionClimaDiaria.findAll({ where, order: [['fecha', 'ASC']] })).map((x) => x.toJSON());
-    return completarDiasSinLecturas(items, where.estacion);
+    return completarDiasSinLecturas(items, where.estacion, fechaDesde ? ymdIso(fechaDesde) : null, fechaHasta ? ymdIso(fechaHasta) : null);
   },
 };
 
