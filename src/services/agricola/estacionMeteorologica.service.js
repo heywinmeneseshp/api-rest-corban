@@ -1,6 +1,7 @@
 import { aplicarEstacionEnFechas } from './lluviaEstacion.service.js';
 import { Op } from 'sequelize';
 import { EstacionClimaDiaria } from '../../database/associations.js';
+import { sequelize } from '../../database/connection.js';
 import { weatherlinkClient } from './weatherlink.client.js';
 import { estacionValida, estacionesActivas, nombreEstacion } from './estacionCredenciales.service.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -54,6 +55,65 @@ const dormir = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // limite de requests/minuto, pero nada protege contra un burst si no se
 // espacian, asi que se espacian igual por las dudas.
 const PAUSA_ENTRE_DIAS_MS = 400;
+
+// Días sin lecturas de la estación (fila vacía o día que falta entre dos con datos): se completan con el promedio de
+// Open-Meteo de las fincas de esa estación y, la lluvia, con el promedio de lo que registraron las fincas (o Open-Meteo si
+// no registraron). Cada fila completada trae `fuentes` (campo → 'open-meteo' | 'fincas') para marcarla en pantalla.
+const CAMPOS_CLIMA = ['temperatura', 'temperaturaMaxima', 'temperaturaMinima', 'humedadRelativa', 'vientoVelocidad', 'vientoMax'];
+async function completarDiasSinLecturas(items, estacion) {
+  if (!items.length) return items;
+  const ymd = (d) => String(d).slice(0, 10);
+  // Agrega los días que faltan entre la primera y la última fecha.
+  const porFecha = new Map(items.map((x) => [ymd(x.fecha), x]));
+  const todos = [];
+  for (let d = new Date(`${ymd(items[0].fecha)}T12:00:00Z`); ymd(d.toISOString()) <= ymd(items.at(-1).fecha); d.setUTCDate(d.getUTCDate() + 1)) {
+    const f = ymd(d.toISOString());
+    todos.push(porFecha.get(f) || { uuid: `vacio-${f}`, estacion, fecha: f, mm: null, ...Object.fromEntries(CAMPOS_CLIMA.map((c) => [c, null])) });
+  }
+  const vacios = todos.filter((x) => x.mm == null || CAMPOS_CLIMA.some((c) => x[c] == null));
+  if (!vacios.length) return todos;
+
+  const fechas = vacios.map((x) => ymd(x.fecha));
+  const [asignadas] = await sequelize.query('SELECT finca_id AS fincaId FROM estacion_meteorologica_fincas WHERE estacion_id = :e', { replacements: { e: estacion } });
+  const fincaIds = asignadas.map((a) => a.fincaId);
+  const filtroFinca = fincaIds.length ? 'AND finca_id IN (:fincaIds)' : '';
+  const rep = { fechas, fincaIds };
+  const [om] = await sequelize.query(
+    `SELECT fecha, AVG(mm) mm, AVG(temperatura) temperatura, AVG(temperatura_maxima) temperaturaMaxima, AVG(temperatura_minima) temperaturaMinima,
+            AVG(humedad_relativa) humedadRelativa, AVG(viento_velocidad) vientoVelocidad, AVG(viento_max) vientoMax
+       FROM open_meteo_clima_diaria WHERE fecha IN (:fechas) ${filtroFinca} GROUP BY fecha`,
+    { replacements: rep },
+  );
+  const [lluvia] = await sequelize.query(
+    `SELECT fecha, AVG(mm) mm FROM precipitacion_diaria WHERE fecha IN (:fechas) ${filtroFinca} GROUP BY fecha`,
+    { replacements: rep },
+  );
+  const omPorFecha = new Map(om.map((x) => [ymd(x.fecha), x]));
+  const lluviaPorFecha = new Map(lluvia.map((x) => [ymd(x.fecha), x]));
+  const red = (v) => (v == null ? null : Math.round(Number(v) * 100) / 100);
+  for (const x of vacios) {
+    const f = ymd(x.fecha);
+    const o = omPorFecha.get(f);
+    const fuentes = {};
+    for (const c of CAMPOS_CLIMA) {
+      if (x[c] == null && o?.[c] != null) {
+        x[c] = red(o[c]);
+        fuentes[c] = 'open-meteo';
+      }
+    }
+    if (x.mm == null) {
+      if (lluviaPorFecha.get(f)?.mm != null) {
+        x.mm = red(lluviaPorFecha.get(f).mm);
+        fuentes.mm = 'fincas';
+      } else if (o?.mm != null) {
+        x.mm = red(o.mm);
+        fuentes.mm = 'open-meteo';
+      }
+    }
+    if (Object.keys(fuentes).length) x.fuentes = fuentes;
+  }
+  return todos;
+}
 
 export const estacionMeteorologicaService = {
   // Condiciones actuales — mapea el sensor exterior a campos simples, en
@@ -288,8 +348,8 @@ export const estacionMeteorologicaService = {
       if (fechaDesde) where.fecha[Op.gte] = fechaDesde;
       if (fechaHasta) where.fecha[Op.lte] = fechaHasta;
     }
-    const items = await EstacionClimaDiaria.findAll({ where, order: [['fecha', 'ASC']] });
-    return items;
+    const items = (await EstacionClimaDiaria.findAll({ where, order: [['fecha', 'ASC']] })).map((x) => x.toJSON());
+    return completarDiasSinLecturas(items, where.estacion);
   },
 };
 
