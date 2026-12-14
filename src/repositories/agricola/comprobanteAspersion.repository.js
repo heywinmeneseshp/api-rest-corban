@@ -87,7 +87,7 @@ const PARTICIPANTES_INCLUDE = {
 
 export const comprobanteAspersionRepository = {
   // `eliminados`: lista SOLO los comprobantes eliminados (borrado lógico), para restaurarlos.
-  async findAndCountAll({ limit, offset, estado, fincaUuid, semanaUuid, search, fechaDesde, fechaHasta, almacenIdsPermitidos, eliminados = false }) {
+  async findAndCountAll({ limit, offset, estado, fincaUuid, semanaUuid, search, fechaDesde, fechaHasta, fechaAspersionDesde, fechaAspersionHasta, almacenIdsPermitidos, eliminados = false }) {
     const where = {};
     if (eliminados) where.deletedAt = { [Op.ne]: null };
     if (estado) where.estado = estado;
@@ -131,6 +131,12 @@ export const comprobanteAspersionRepository = {
     }
 
     const aspersionWhere = {};
+    // Fecha de la aspersión (la programada, columna «Fecha» de la lista).
+    if (fechaAspersionDesde || fechaAspersionHasta) {
+      aspersionWhere.fecha = {};
+      if (fechaAspersionDesde) aspersionWhere.fecha[Op.gte] = fechaAspersionDesde;
+      if (fechaAspersionHasta) aspersionWhere.fecha[Op.lte] = fechaAspersionHasta;
+    }
     if (almacenIdsPermitidos !== null && almacenIdsPermitidos !== undefined) {
       aspersionWhere.almacenId = { [Op.in]: almacenIdsPermitidos };
     }

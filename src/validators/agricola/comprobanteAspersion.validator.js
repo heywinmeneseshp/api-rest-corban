@@ -27,6 +27,8 @@ export const listComprobanteAspersionSchema = Joi.object({
     search: Joi.string().allow('', null),
     fechaDesde: Joi.date().iso(),
     fechaHasta: Joi.date().iso(),
+    fechaAspersionDesde: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/),
+    fechaAspersionHasta: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/),
     eliminados: Joi.boolean(),
   }),
 });

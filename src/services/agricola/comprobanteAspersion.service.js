@@ -405,6 +405,8 @@ export const comprobanteAspersionService = {
       search: query.search,
       fechaDesde: query.fechaDesde,
       fechaHasta: query.fechaHasta,
+      fechaAspersionDesde: query.fechaAspersionDesde,
+      fechaAspersionHasta: query.fechaAspersionHasta,
       almacenIdsPermitidos: getAlmacenIdsPermitidas(user),
       eliminados: query.eliminados === true || query.eliminados === 'true',
     });
