@@ -741,12 +741,29 @@ export const dashboardService = {
       const haProm = has.reduce((t, v) => t + v, 0) / has.length;
       return Math.round((cajasExt / (cajasProp / haProm)) * 100) / 100;
     })();
-    // Para graficar, las externas llevan el MISMO estimado anual en las semanas en que sacaron cajas (no tienen área registrada
-    // y su aporte semanal variaría con los despachos); el Total = hectáreas propias de la semana + ese estimado.
+    // Para graficar, las externas llevan un mismo valor en las semanas en que sacaron cajas: sus hectáreas estimadas SOLO con esas
+    // semanas (Σ cajas externas ÷ (Σ cajas propias ÷ promedio de hectáreas propias) en esas mismas semanas), sin repartirlas en
+    // todo el año. El dato anual (hectareasExternasAnio) sí reparte en el año. Total = propias de la semana + ese valor.
+    const hectareasExternasPeriodo = (() => {
+      let ext = 0;
+      let prop = 0;
+      let sumaHa = 0;
+      let n = 0;
+      for (const semana of semanasAnio) {
+        const e = cajasExternasPorSemana.get(semana.id) || 0;
+        const ha = hectareasMap.get(semana.id) || 0;
+        if (!e || !ha || new Date(semana.fechaInicio) > hoy) continue;
+        ext += e;
+        prop += cajasAnualMap.get(semana.id) || 0;
+        sumaHa += ha;
+        n += 1;
+      }
+      return n && prop ? Math.round((ext / (prop / (sumaHa / n))) * 100) / 100 : null;
+    })();
     semanasAnio.forEach((semana, i) => {
       const h = hectareasAnual[i];
       const sacoCajas = (cajasExternasPorSemana.get(semana.id) || 0) > 0;
-      h.hectareasExternas = h.hectareas != null && hectareasExternasAnio != null && sacoCajas ? hectareasExternasAnio : null;
+      h.hectareasExternas = h.hectareas != null && hectareasExternasPeriodo != null && sacoCajas ? hectareasExternasPeriodo : null;
       h.hectareasTotal = h.hectareas != null ? Math.round((h.hectareas + (h.hectareasExternas || 0)) * 100) / 100 : null;
     });
 
