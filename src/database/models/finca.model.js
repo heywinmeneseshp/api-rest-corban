@@ -21,6 +21,8 @@ Finca.init(
     // seguimiento de labores, racimos, precipitación, etc. Se excluyen de
     // esos selectores vía fincaRepository/finca.service `soloOperativas`.
     esExterna: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'es_externa' },
+    // Debe registrar caja nacional cada semana para poder pasar a registrar racimos de la semana siguiente.
+    requiereCajaNacional: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'requiere_caja_nacional' },
     // Objetivos de evaluación: true = la cantidad es el total semanal de la finca (no se multiplica por estaciones).
     objetivosTotalFijo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'objetivos_total_fijo' },
     // ORGANICA | CONVENCIONAL: a una finca orgánica no se le programan mezclas convencionales.

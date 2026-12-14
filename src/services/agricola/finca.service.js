@@ -165,6 +165,7 @@ export const fincaService = {
       nombre: payload.nombre,
       estado: payload.estado ?? true,
       esExterna: payload.esExterna ?? false,
+      requiereCajaNacional: payload.requiereCajaNacional ?? false,
       tipoAgricultura: payload.tipoAgricultura || 'CONVENCIONAL',
       permiteAsistencia: payload.permiteAsistencia ?? true,
       grupoFincaId: await resolverGrupoFincaId(payload.grupoFincaUuid),

@@ -120,7 +120,7 @@ async function indicadoresSemana(fincaIds, semana) {
     // Cajas nacionales registradas en la semana (Fincas → Caja nacional) y sus kg netos.
     q(
       `SELECT COALESCE(SUM(cantidad), 0) AS cajas, COALESCE(SUM(cantidad * peso_neto), 0) AS kg FROM registros_caja_nacional
-        WHERE deleted_at IS NULL AND finca_id IN (:fincaIds) AND semana_id = :sid`,
+        WHERE finca_id IN (:fincaIds) AND semana_id = :sid`,
       rep,
     ),
   ]);

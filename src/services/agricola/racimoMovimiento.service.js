@@ -66,6 +66,23 @@ async function semanaQueFaltaLiquidar(fincaId, semanaRegistro, user) {
   return liquidada ? null : ultima;
 }
 
+// Fincas con caja nacional obligatoria: no pueden registrar racimos de una semana posterior a la última con registros si esa última semana
+// no tiene caja nacional registrada.
+async function assertCajaNacionalSemanaAnterior(finca, semanaRegistro, user) {
+  if (!finca.requiereCajaNacional || puedeIgnorarRestriccionSemana(user)) return;
+  const ultima = (await racimoMovimientoRepository.getUltimaSemanaRegistroPorFinca([finca.id])).get(finca.id);
+  if (!ultima || semanaRegistro.fechaInicio <= ultima.fechaInicio) return;
+  const [fila] = await sequelize.query(
+    'SELECT 1 AS hay FROM registros_caja_nacional WHERE finca_id = :f AND semana_id = :s LIMIT 1',
+    { replacements: { f: finca.id, s: ultima.id }, type: sequelize.QueryTypes.SELECT },
+  );
+  if (fila) return;
+  throw ApiError.badRequest(
+    `La finca ${finca.nombre} debe registrar la caja nacional de la semana ${ultima.codigo} antes de pasar a la semana siguiente (Fincas → Caja nacional).`,
+    [{ codigo: 'CAJA_NACIONAL_PENDIENTE', semanaCodigo: ultima.codigo }],
+  );
+}
+
 const TIPOS_VALIDOS = ['EMBOLSE', 'REPIQUE', 'RECUSE', 'PROCESADO'];
 
 // Un lote sin área en producción (0 ha) no puede embolsar: el área en producción es la que tiene racimos embolsados. Se exige actualizarla antes
@@ -449,6 +466,7 @@ export const racimoMovimientoService = {
       return { requiereLiquidarSemana: { uuid: semanaPendiente.uuid, codigo: semanaPendiente.codigo }, movimiento: null };
     }
     await assertSemanaNoLiquidada(finca.id, semanaRegistro.id, user);
+    await assertCajaNacionalSemanaAnterior(finca, semanaRegistro, user);
 
     if (payload.tipo === 'EMBOLSE') {
       try {
@@ -531,6 +549,7 @@ export const racimoMovimientoService = {
       };
     }
     await assertSemanaNoLiquidada(finca.id, semanaRegistro.id, user);
+    await assertCajaNacionalSemanaAnterior(finca, semanaRegistro, user);
 
     // Si el usuario tiene el permiso de forzar saldo negativo, una línea que
     // supera el saldo disponible no bloquea de una: se junta como
