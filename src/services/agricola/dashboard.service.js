@@ -381,6 +381,22 @@ export const dashboardService = {
       raw: true,
     }) : [];
 
+    // Cajas de las fincas externas por semana (aparte: no entran en el ratio ni en "cajas"), para la gráfica de Cajas producidas.
+    const idsExternasFiltradas = fincaIdsElegidas.length > 0
+      ? idsExternasEnAlcance.filter((id) => fincaIdsElegidas.includes(id))
+      : idsExternasEnAlcance;
+    const cajasExternasPorSemana = new Map(
+      (todasSemanaIds.length > 0 && idsExternasFiltradas.length > 0
+        ? await ProduccionSemanal.findAll({
+            where: { semanaId: { [Op.in]: todasSemanaIds }, fincaId: { [Op.in]: idsExternasFiltradas } },
+            attributes: ['semanaId', [fn('SUM', col('cajas_20kg')), 'total']],
+            group: ['semanaId'],
+            raw: true,
+          })
+        : []
+      ).map((x) => [x.semanaId, Number(x.total)]),
+    );
+
     // Sin agrupar en SQL (a diferencia de cajasAnualPorFinca) porque hace
     // falta `semanaEmbolseId` por fila para calcular la edad y filtrar por
     // el rango del ratio (8-12 semanas) antes de sumar.
@@ -667,6 +683,9 @@ export const dashboardService = {
         // Total real, sin cruzar con racimos — para la gráfica "Cajas
         // Producidas" (misma cifra que la tarjeta de arriba).
         cajas: esFutura || cajasSemTotal === 0 ? null : cajasSemTotal,
+        // Fincas externas (aparte) y la suma de propias + externas.
+        cajasExternas: esFutura || !cajasExternasPorSemana.get(semana.id) ? null : cajasExternasPorSemana.get(semana.id),
+        cajasTotal: esFutura || cajasSemTotal + (cajasExternasPorSemana.get(semana.id) || 0) === 0 ? null : cajasSemTotal + (cajasExternasPorSemana.get(semana.id) || 0),
         racimosCortados: esFutura || cortesSem === 0 ? null : cortesSem,
         // El ratio sí cruza cajas y racimos por finca (cajasSemRatio, no
         // cajasSemTotal) — sin racimos cortados no está definido (no es
