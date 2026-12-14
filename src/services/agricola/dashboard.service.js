@@ -857,6 +857,39 @@ export const dashboardService = {
         };
       });
 
+    // Fincas externas en el ranking de cajas (Reportes → Cajas producidas): cajas del año y de la semana actual/anterior. Sin
+    // ratio ni cajas por hectárea (no registran racimos ni área); el ranking de Ratio las excluye solo (ratio null).
+    if (idsExternasFiltradas.length) {
+      const semanaIdsAnio = semanasAnio.filter((x) => new Date(x.fechaInicio) <= hoy).map((x) => x.id);
+      const filasExt = semanaIdsAnio.length
+        ? await ProduccionSemanal.findAll({
+            where: { semanaId: { [Op.in]: semanaIdsAnio }, fincaId: { [Op.in]: idsExternasFiltradas } },
+            attributes: ['fincaId', 'semanaId', [fn('SUM', col('cajas_20kg')), 'total']],
+            group: ['fincaId', 'semanaId'],
+            raw: true,
+          })
+        : [];
+      const externas = await Finca.findAll({ where: { id: { [Op.in]: idsExternasFiltradas } }, attributes: ['id', 'codigo', 'nombre'] });
+      for (const f of externas) {
+        const deF = filasExt.filter((x) => x.fincaId === f.id);
+        const total = deF.reduce((t, x) => t + Number(x.total || 0), 0);
+        if (!total) continue;
+        const enSemana = (sid) => (sid ? Number(deF.find((x) => x.semanaId === sid)?.total || 0) : 0);
+        rankingCajasRatio.push({ fincaId: f.id, codigo: f.codigo, nombre: f.nombre, externa: true, cajas: total, ratio: null, cajasPorHaAnio: null });
+        const act = enSemana(ultimaSemana.id);
+        const ant = enSemana(semanaAnterior?.id);
+        rankingSemanal.fincas.push({
+          fincaId: f.id,
+          codigo: f.codigo,
+          nombre: f.nombre,
+          externa: true,
+          cajas: { actual: act, anterior: ant, variacionPct: variacionPct(act, ant) },
+          ratio: { actual: null, anterior: null, variacionPct: null },
+          aprovechamiento: { actual: null, anterior: null, variacionPct: null },
+        });
+      }
+    }
+
     const rankingAprovechamiento = fincasEnAlcance
       .filter((f) => idsInternasFiltradasSet.has(f.id))
       .map((f) => {
