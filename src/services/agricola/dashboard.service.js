@@ -721,11 +721,29 @@ export const dashboardService = {
         hectareas: valido ? ha : null,
         embolsesPorHa: valido && emb > 0 ? redondear2(emb / ha) : null,
         cajasPorHa: valido && cajas > 0 ? redondear2(cajas / ha) : null,
-        // Fincas externas: no tienen área registrada; se estima con regla de tres sobre el rendimiento de las propias esa
-        // semana: cajas de las externas ÷ (cajas propias ÷ hectáreas propias).
-        hectareasExternas: valido && cajas > 0 && cajasExternasPorSemana.get(semana.id) ? redondear2((cajasExternasPorSemana.get(semana.id) * ha) / cajas) : null,
       };
     });
+    // Fincas externas (sin área registrada): regla de tres con las cajas ACUMULADAS del año hasta cada semana:
+    // Σ cajas externas ÷ (Σ cajas propias ÷ promedio de hectáreas propias), contando solo las semanas en que las externas tienen
+    // cajas. La última semana da el dato anual (hectareasExternasAnio).
+    {
+      let cajasExt = 0;
+      let cajasProp = 0;
+      let sumaHa = 0;
+      let n = 0;
+      semanasAnio.forEach((semana, i) => {
+        const ext = cajasExternasPorSemana.get(semana.id) || 0;
+        const ha = hectareasMap.get(semana.id) || 0;
+        const esFutura = new Date(semana.fechaInicio) > hoy;
+        if (!esFutura && ext && ha) {
+          cajasExt += ext;
+          cajasProp += cajasAnualMap.get(semana.id) || 0;
+          sumaHa += ha;
+          n += 1;
+        }
+        hectareasAnual[i].hectareasExternas = !esFutura && n && cajasProp ? Math.round((cajasExt / (cajasProp / (sumaHa / n))) * 100) / 100 : null;
+      });
+    }
     for (const h of hectareasAnual) h.hectareasTotal = h.hectareas != null ? Math.round((h.hectareas + (h.hectareasExternas || 0)) * 100) / 100 : null;
     // Hectáreas de las externas en el año (dato anual): cajas de las externas ÷ cajas por hectárea de las propias en las MISMAS
     // semanas en que las externas tienen cajas (Σ cajas propias ÷ promedio de hectáreas propias de esas semanas).
