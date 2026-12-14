@@ -723,27 +723,16 @@ export const dashboardService = {
         cajasPorHa: valido && cajas > 0 ? redondear2(cajas / ha) : null,
       };
     });
-    // Fincas externas (sin área registrada): regla de tres con las cajas ACUMULADAS del año hasta cada semana:
-    // Σ cajas externas ÷ cajas por hectárea global de las propias (Σ cajas propias ÷ promedio de hectáreas propias), todo
-    // acumulado desde la primera semana del año. La última semana da el dato anual (hectareasExternasAnio).
-    {
-      let cajasExt = 0;
-      let cajasProp = 0;
-      let sumaHa = 0;
-      let n = 0;
-      semanasAnio.forEach((semana, i) => {
-        const ext = cajasExternasPorSemana.get(semana.id) || 0;
-        const ha = hectareasMap.get(semana.id) || 0;
-        const esFutura = new Date(semana.fechaInicio) > hoy;
-        if (!esFutura && ha) {
-          cajasExt += ext;
-          cajasProp += cajasAnualMap.get(semana.id) || 0;
-          sumaHa += ha;
-          n += 1;
-        }
-        hectareasAnual[i].hectareasExternas = !esFutura && n && cajasProp && cajasExt ? Math.round((cajasExt / (cajasProp / (sumaHa / n))) * 100) / 100 : null;
-      });
-    }
+    // Fincas externas (sin área registrada), línea semanal: regla de tres con el rendimiento de las propias ESA semana:
+    // cajas externas de la semana ÷ (cajas propias ÷ hectáreas propias de la semana). Sube y baja con las cajas de cada semana;
+    // el dato anual (hectareasExternasAnio) usa el total de cajas del año ÷ cajas por hectárea global de las propias.
+    semanasAnio.forEach((semana, i) => {
+      const ext = cajasExternasPorSemana.get(semana.id) || 0;
+      const ha = hectareasMap.get(semana.id) || 0;
+      const cajas = cajasAnualMap.get(semana.id) || 0;
+      const esFutura = new Date(semana.fechaInicio) > hoy;
+      hectareasAnual[i].hectareasExternas = !esFutura && ext && ha && cajas ? Math.round(((ext * ha) / cajas) * 100) / 100 : null;
+    });
     for (const h of hectareasAnual) h.hectareasTotal = h.hectareas != null ? Math.round((h.hectareas + (h.hectareasExternas || 0)) * 100) / 100 : null;
     // Hectáreas de las externas en el año (dato anual): total de cajas de las externas ÷ cajas por hectárea global de las propias
     // en el año (Σ cajas propias ÷ promedio de hectáreas propias de las semanas transcurridas con área).
