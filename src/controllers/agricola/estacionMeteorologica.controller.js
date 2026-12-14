@@ -70,6 +70,12 @@ export const estacionMeteorologicaController = {
     ApiResponse.send(res, { message: 'Condiciones actuales (Open-Meteo) obtenidas correctamente', data });
   }),
 
+  openMeteoSemanal: asyncHandler(async (req, res) => {
+    const anio = Number(req.query.anio) || new Date().getFullYear();
+    const base = req.query.base != null && req.query.base !== '' ? Number(req.query.base) : 14;
+    const fincaUuids = req.query.fincaUuids ? String(req.query.fincaUuids).split(',').filter(Boolean) : [];
+    ApiResponse.send(res, { message: 'Clima semanal obtenido', data: await openMeteoService.semanal({ anio, fincaUuids, base: Number.isFinite(base) ? base : 14 }, req.user) });
+  }),
   openMeteoListar: asyncHandler(async (req, res) => {
     const { fincaUuids, fechaDesde, fechaHasta } = req.query;
     const items = await openMeteoService.listar(

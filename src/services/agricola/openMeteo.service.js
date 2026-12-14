@@ -1,5 +1,6 @@
 import { Op, fn, col } from 'sequelize';
-import { Finca, OpenMeteoClimaDiaria } from '../../database/associations.js';
+import { Finca, OpenMeteoClimaDiaria, Semana } from '../../database/associations.js';
+import { sequelize } from '../../database/connection.js';
 import { openMeteoClient } from './openMeteo.client.js';
 import { configuracionService } from '../sistema/configuracion.service.js';
 import { getFincaIdsPermitidas } from '../../utils/fincaScope.js';
@@ -267,6 +268,77 @@ export const openMeteoService = {
       // Punto de malla del dato (2 decimales): la misma clave = mismo valor.
       celda: r.celdaLatitud !== null && r.celdaLongitud !== null ? `${Number(r.celdaLatitud).toFixed(2)},${Number(r.celdaLongitud).toFixed(2)}` : null,
     }));
+  },
+
+  // Clima Open-Meteo por semana del año (para Reportes → Gráficas correlacionadas), promedio de las fincas pedidas (o todas las
+  // permitidas, sin externas). Lluvia de cada finca y día: primero la que registró la finca (precipitación diaria) y, si no
+  // registró, la de Open-Meteo; luego se promedia entre fincas y se suma en la semana. UC: (Tmáx+Tmín)/2 − base, sumada en la semana.
+  async semanal({ anio, fincaUuids = [], base = 14 }, user) {
+    const permitidas = getFincaIdsPermitidas(user);
+    const whereFinca = { esExterna: false };
+    if (fincaUuids.length) whereFinca.uuid = { [Op.in]: fincaUuids };
+    if (permitidas) whereFinca.id = { [Op.in]: permitidas };
+    const fincas = await Finca.findAll({ where: whereFinca, attributes: ['id'] });
+    const semanas = await Semana.findAll({ where: { anio }, order: [['fechaInicio', 'ASC']] });
+    if (!fincas.length || !semanas.length) return [];
+    const rep = { ids: fincas.map((f) => f.id), d: semanas[0].fechaInicio, h: semanas.at(-1).fechaFin };
+    const [om] = await sequelize.query(
+      `SELECT finca_id fincaId, fecha, mm, temperatura, temperatura_maxima tMax, temperatura_minima tMin, humedad_relativa hum, viento_velocidad viento
+         FROM open_meteo_clima_diaria WHERE finca_id IN (:ids) AND fecha BETWEEN :d AND :h`,
+      { replacements: rep },
+    );
+    const [ll] = await sequelize.query(
+      'SELECT finca_id fincaId, fecha, AVG(mm) mm FROM precipitacion_diaria WHERE finca_id IN (:ids) AND fecha BETWEEN :d AND :h AND mm IS NOT NULL GROUP BY finca_id, fecha',
+      { replacements: rep },
+    );
+    const ymd = (v) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
+    const lluviaFinca = new Map(ll.map((x) => [`${x.fincaId}|${ymd(x.fecha)}`, Number(x.mm)]));
+    // Por día: listas de valores de cada finca.
+    const dias = new Map();
+    const dia = (f) => {
+      if (!dias.has(f)) dias.set(f, { mm: [], t: [], tMax: [], tMin: [], hum: [], viento: [], uc: [] });
+      return dias.get(f);
+    };
+    const num = (v) => (v == null ? null : Number(v));
+    const vistos = new Set();
+    for (const x of om) {
+      const f = ymd(x.fecha);
+      const k = `${x.fincaId}|${f}`;
+      vistos.add(k);
+      const d = dia(f);
+      const mm = lluviaFinca.has(k) ? lluviaFinca.get(k) : num(x.mm);
+      if (mm != null) d.mm.push(mm);
+      if (x.temperatura != null) d.t.push(num(x.temperatura));
+      if (x.tMax != null) d.tMax.push(num(x.tMax));
+      if (x.tMin != null) d.tMin.push(num(x.tMin));
+      if (x.hum != null) d.hum.push(num(x.hum));
+      if (x.viento != null) d.viento.push(num(x.viento));
+      if (x.tMax != null && x.tMin != null) d.uc.push((num(x.tMax) + num(x.tMin)) / 2 - base);
+    }
+    // Lluvia registrada por fincas en días sin fila de Open-Meteo.
+    for (const [k, mm] of lluviaFinca) if (!vistos.has(k)) dia(k.split('|')[1]).mm.push(mm);
+    const prom = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : null);
+    const r1 = (v) => (v == null ? null : Math.round(v * 10) / 10);
+    return semanas.map((s) => {
+      const ds = [...dias.entries()].filter(([f]) => f >= ymd(s.fechaInicio) && f <= ymd(s.fechaFin)).map(([, d]) => d);
+      if (!ds.length) return { numeroSemana: s.numeroSemana, codigo: s.codigo };
+      const sumaDias = (k) => {
+        const v = ds.map((d) => prom(d[k])).filter((x) => x != null);
+        return v.length ? r1(v.reduce((a, b) => a + b, 0)) : null;
+      };
+      const promDias = (k) => r1(prom(ds.map((d) => prom(d[k])).filter((x) => x != null)));
+      return {
+        numeroSemana: s.numeroSemana,
+        codigo: s.codigo,
+        uc: sumaDias('uc'),
+        lluvia: sumaDias('mm'),
+        tMedia: promDias('t'),
+        tMax: promDias('tMax'),
+        tMin: promDias('tMin'),
+        humedad: promDias('hum'),
+        viento: promDias('viento'),
+      };
+    });
   },
 
   // ¿Toca actualizar según la frecuencia configurada? (lo usa el job diario)

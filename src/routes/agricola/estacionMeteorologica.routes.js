@@ -40,6 +40,8 @@ router.get(
   validate(comparativaSchema),
   estacionMeteorologicaController.comparativaDatos,
 );
+// Clima Open-Meteo por semana del año (lluvia registrada por las fincas primero), para Gráficas correlacionadas.
+router.get('/open-meteo/semanal', auth, permission(PERMISSIONS.ESTACION_METEOROLOGICA_VER), estacionMeteorologicaController.openMeteoSemanal);
 router.get('/open-meteo/actuales', auth, permission(PERMISSIONS.ESTACION_METEOROLOGICA_VER), estacionMeteorologicaController.openMeteoActuales);
 router.get('/open-meteo/configuracion', auth, permission(PERMISSIONS.ESTACION_METEOROLOGICA_VER), estacionMeteorologicaController.openMeteoGetConfig);
 router.put('/open-meteo/configuracion', auth, requireAdmin, validate(openMeteoConfigSchema), estacionMeteorologicaController.openMeteoSetConfig);
