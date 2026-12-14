@@ -741,12 +741,14 @@ export const dashboardService = {
       const haProm = has.reduce((t, v) => t + v, 0) / has.length;
       return Math.round((cajasExt / (cajasProp / haProm)) * 100) / 100;
     })();
-    // Para graficar, las externas llevan el MISMO estimado anual en todas las semanas transcurridas (no tienen área registrada y
-    // su aporte semanal variaría con los despachos); el Total = hectáreas propias de la semana + ese estimado.
-    for (const h of hectareasAnual) {
-      h.hectareasExternas = h.hectareas != null && hectareasExternasAnio != null ? hectareasExternasAnio : null;
+    // Para graficar, las externas llevan el MISMO estimado anual en las semanas en que sacaron cajas (no tienen área registrada
+    // y su aporte semanal variaría con los despachos); el Total = hectáreas propias de la semana + ese estimado.
+    semanasAnio.forEach((semana, i) => {
+      const h = hectareasAnual[i];
+      const sacoCajas = (cajasExternasPorSemana.get(semana.id) || 0) > 0;
+      h.hectareasExternas = h.hectareas != null && hectareasExternasAnio != null && sacoCajas ? hectareasExternasAnio : null;
       h.hectareasTotal = h.hectareas != null ? Math.round((h.hectareas + (h.hectareasExternas || 0)) * 100) / 100 : null;
-    }
+    });
 
     // Ranking de fincas del AÑO seleccionado (no de una semana puntual, a
     // diferencia de `fincasActivas`) — uno para Cajas/Ratio (cruzando cajas
