@@ -59,6 +59,8 @@ export function informeSemanalHtml(data, movimientos) {
     ['Embolses por hectárea', n2(ind.embolsesPorHectarea), ''],
     ['Cajas producidas 20 kg', n0(ind.cajas), 'fuerte'],
     ['Cajas por hectárea', n2(ind.cajasPorHectarea), ''],
+    ['Cajas nacionales', n0(ind.cajasNacionales), ''],
+    ['Kg netos caja nacional', n2(ind.kgNetosNacionales), ''],
     ['Ratio', n2(ind.ratio), 'fuerte'],
   ];
   const fondo = (tipo) => (tipo === 'total' ? `background:#f1f5f9;font-weight:700;border-top:2px solid ${VERDE};` : tipo === 'fuerte' ? 'font-weight:700;' : '');

@@ -100,7 +100,7 @@ async function indicadoresAnio(fincaIds, semana) {
 // Indicadores de producción de una semana: racimos cortados, cajas, hectáreas en producción, embolses y ratio.
 async function indicadoresSemana(fincaIds, semana) {
   const rep = { fincaIds, sid: semana.id, f: semana.f };
-  const [movs, [cajasRow], ha] = await Promise.all([
+  const [movs, [cajasRow], ha, [nacRow]] = await Promise.all([
     q(
       `SELECT tipo, SUM(cantidad) AS total FROM racimo_movimientos
         WHERE deleted_at IS NULL AND finca_id IN (:fincaIds) AND semana_registro_id = :sid AND COALESCE(es_ajuste, 0) = 0 GROUP BY tipo`,
@@ -115,6 +115,12 @@ async function indicadoresSemana(fincaIds, semana) {
        WHERE l.finca_id IN (:fincaIds) AND s.fecha_inicio <= :f
          AND lap.id = (SELECT lap2.id FROM lote_area_produccion lap2 JOIN semanas s2 ON s2.id = lap2.semana_id
                         WHERE lap2.lote_id = lap.lote_id AND s2.fecha_inicio <= :f ORDER BY s2.fecha_inicio DESC, lap2.id DESC LIMIT 1)`,
+      rep,
+    ),
+    // Cajas nacionales registradas en la semana (Fincas → Caja nacional) y sus kg netos.
+    q(
+      `SELECT COALESCE(SUM(cantidad), 0) AS cajas, COALESCE(SUM(cantidad * peso_neto), 0) AS kg FROM registros_caja_nacional
+        WHERE deleted_at IS NULL AND finca_id IN (:fincaIds) AND semana_id = :sid`,
       rep,
     ),
   ]);
@@ -133,6 +139,8 @@ async function indicadoresSemana(fincaIds, semana) {
     embolsesPorHectarea: hectareas > 0 ? r2((tot.EMBOLSE || 0) / hectareas) : null,
     cajas: r2(cajas),
     cajasPorHectarea: hectareas > 0 ? r2(cajas / hectareas) : null,
+    cajasNacionales: Number(nacRow?.cajas || 0),
+    kgNetosNacionales: r2(Number(nacRow?.kg || 0)),
     ratio: cortados > 0 && cajas > 0 ? Math.round((cajas / cortados) * 1000) / 1000 : null,
     // No se registran en el sistema.
     pesoNetoRacimo: null,
