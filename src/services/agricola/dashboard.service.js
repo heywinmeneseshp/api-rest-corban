@@ -796,6 +796,49 @@ export const dashboardService = {
       const cajas = semanasTranscurridas.reduce((t, s) => t + (cajasPorSemanaYFinca.get(s.id)?.get(fincaId) || 0), 0);
       return Math.round((cajas / (has.reduce((t, v) => t + v, 0) / has.length)) * 100) / 100;
     };
+    // Hectáreas por finca (tabla de Reportes → Hectáreas): propias con su área real (promedio del año y última semana);
+    // externas estimadas con la misma regla de tres que la línea del gráfico, con las semanas en que cada una tiene cajas.
+    const rankingHectareas = await (async () => {
+      const ultima = semanasTranscurridas.at(-1);
+      const filas = fincasEnAlcance
+        .filter((f) => idsInternasFiltradasSet.has(f.id))
+        .map((f) => {
+          const has = semanasTranscurridas.map((s) => haFincaSemana.get(f.id)?.get(s.id) || 0).filter((v) => v > 0);
+          return {
+            fincaId: f.id,
+            codigo: f.codigo,
+            nombre: f.nombre,
+            externa: false,
+            hectareas: has.length ? Math.round((has.reduce((t, v) => t + v, 0) / has.length) * 100) / 100 : null,
+            hectareasUltimaSemana: ultima ? Math.round((haFincaSemana.get(f.id)?.get(ultima.id) || 0) * 100) / 100 || null : null,
+          };
+        });
+      if (idsExternasFiltradas.length && semanasTranscurridas.length) {
+        const prod = await ProduccionSemanal.findAll({
+          where: { semanaId: { [Op.in]: semanasTranscurridas.map((x) => x.id) }, fincaId: { [Op.in]: idsExternasFiltradas } },
+          attributes: ['fincaId', 'semanaId', [fn('SUM', col('cajas_20kg')), 'total']],
+          group: ['fincaId', 'semanaId'],
+          raw: true,
+        });
+        const externas = await Finca.findAll({ where: { id: { [Op.in]: idsExternasFiltradas } }, attributes: ['id', 'codigo', 'nombre'] });
+        for (const f of externas) {
+          let cajasExt = 0;
+          let cajasProp = 0;
+          const has = [];
+          for (const x of prod.filter((p) => p.fincaId === f.id && Number(p.total) > 0)) {
+            const ha = hectareasMap.get(x.semanaId) || 0;
+            if (!ha) continue;
+            cajasExt += Number(x.total);
+            cajasProp += cajasAnualMap.get(x.semanaId) || 0;
+            has.push(ha);
+          }
+          const est = cajasExt && cajasProp ? cajasExt / (cajasProp / (has.reduce((t, v) => t + v, 0) / has.length)) : null;
+          filas.push({ fincaId: f.id, codigo: f.codigo, nombre: f.nombre, externa: true, hectareas: est == null ? null : Math.round(est * 100) / 100, hectareasUltimaSemana: null, cajas: cajasExt, semanas: has.length });
+        }
+      }
+      return filas.filter((f) => f.hectareas != null).sort((a, b) => b.hectareas - a.hectareas);
+    })();
+
     const rankingCajasRatio = fincasEnAlcance
       .filter((f) => idsInternasFiltradasSet.has(f.id))
       .map((f) => {
@@ -862,6 +905,7 @@ export const dashboardService = {
       embolseAnual,
       hectareasAnual,
       hectareasExternasAnio,
+      rankingHectareas,
       aprovechamientoAnual,
       rankingCajasRatio,
       rankingAprovechamiento,
