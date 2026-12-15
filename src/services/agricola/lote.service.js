@@ -106,6 +106,28 @@ export const loteService = {
     const nombreDuplicado = await loteRepository.findByFincaAndNombre(finca.id, payload.nombre);
     if (nombreDuplicado) throw ApiError.conflict('Ya existe un lote con ese nombre en esta finca');
 
+    // Si en la finca hay un lote ELIMINADO con el mismo nombre, es el mismo lote: se reactiva (con su historial) en vez de crear
+    // uno nuevo, con los datos que se acaban de escribir y el código que le corresponde.
+    const eliminado = await Lote.findOne({
+      where: { fincaId: finca.id, nombre: String(payload.nombre).trim(), deletedAt: { [Op.ne]: null } },
+      order: [['deletedAt', 'DESC']],
+      paranoid: false,
+    });
+    if (eliminado) {
+      const codigoReactivado = payload.codigo || (await this.generateCodigo(finca, payload.nombre));
+      const ocupado = await loteRepository.findByFincaAndCodigo(finca.id, codigoReactivado);
+      if (ocupado) throw ApiError.conflict('Ya existe un lote con ese código en esta finca');
+      await eliminado.restore();
+      return eliminado.update({
+        codigo: codigoReactivado,
+        area: payload.area,
+        areaFumigacion: payload.areaFumigacion ?? null,
+        estado: payload.estado ?? true,
+        deletedBy: null,
+        updatedBy: actorId,
+      });
+    }
+
     const codigo = payload.codigo || (await this.generateCodigo(finca, payload.nombre));
 
     const existing = await loteRepository.findByFincaAndCodigo(finca.id, codigo);
