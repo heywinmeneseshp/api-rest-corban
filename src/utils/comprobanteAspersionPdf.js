@@ -47,7 +47,7 @@ function fechaHora(fechaIso) {
   if (!fechaIso) return "—";
   const d = new Date(fechaIso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Bogota" });
+  return d.toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Bogota", hourCycle: "h23" });
 }
 
 function nombreUsuario(u) {
