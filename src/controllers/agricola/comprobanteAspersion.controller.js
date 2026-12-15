@@ -78,6 +78,11 @@ export const comprobanteAspersionController = {
     res.send(buffer);
   }),
 
+  volverABorrador: asyncHandler(async (req, res) => {
+    const comprobante = await comprobanteAspersionService.volverABorrador(req.params.uuid, req.user?.id, req.user);
+    ApiResponse.send(res, { message: 'Comprobante devuelto a borrador', data: comprobante });
+  }),
+
   anular: asyncHandler(async (req, res) => {
     const comprobante = await comprobanteAspersionService.anular(req.params.uuid, req.body, req.user?.id, req.user);
     ApiResponse.send(res, { message: 'Comprobante de aspersión anulado correctamente', data: comprobante });

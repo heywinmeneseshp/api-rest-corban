@@ -95,6 +95,7 @@ router.get('/:uuid/kml/:kmlUuid', auth, permission(PERMISSIONS.SANIDAD_COMPROBAN
 router.delete('/:uuid/kml/:kmlUuid', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_EDITAR), validate(kmlComprobanteSchema), comprobanteAspersionController.quitarKml);
 // Enviar por correo el comprobante ya emitido (PDF con el mapa + KMZ del recorrido).
 router.post('/:uuid/correo', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_EMITIR), validate(getComprobanteAspersionSchema), uploadCorreoComprobante, comprobanteAspersionController.enviarCorreo);
+router.post('/:uuid/borrador', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_EMITIR), validate(getComprobanteAspersionSchema), comprobanteAspersionController.volverABorrador);
 router.post('/:uuid/emitir', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_EMITIR), validate(emitirComprobanteSchema), comprobanteAspersionController.emitir);
 router.post('/:uuid/restaurar', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_ELIMINAR), validate(getComprobanteAspersionSchema), comprobanteAspersionController.restaurar);
 router.delete('/:uuid', auth, permission(PERMISSIONS.SANIDAD_COMPROBANTES_ASPERSION_ELIMINAR), validate(getComprobanteAspersionSchema), comprobanteAspersionController.eliminar);

@@ -825,6 +825,21 @@ export const comprobanteAspersionService = {
   // Anular reemplaza al borrado: el comprobante queda como registro histórico
   // (con el motivo y quién lo anuló) y la aspersión deja de tener documento
   // vigente, así que se puede regenerar uno nuevo desde este mismo.
+  // Devuelve un comprobante EMITIDO a BORRADOR para corregirlo: se quita la aprobación (quién y cuándo) y el piloto
+  // confirmado del PDF; al volver a aprobarlo se recalculan. No toca la aspersión ni el inventario.
+  async volverABorrador(uuid, actorId, user) {
+    const comprobante = await cargarOFallar(uuid, user);
+    if (comprobante.estado !== 'EMITIDO') throw ApiError.badRequest('Solo un comprobante emitido se puede devolver a borrador');
+    await comprobanteAspersionRepository.update(comprobante, {
+      estado: 'BORRADOR',
+      emitidoPorId: null,
+      emitidoEn: null,
+      pilotoVisibleColaboradorId: null,
+      updatedBy: actorId,
+    });
+    return this.getByUuid(uuid, user);
+  },
+
   async anular(uuid, { motivo }, actorId, user) {
     const comprobante = await cargarOFallar(uuid, user);
     if (comprobante.estado === 'ANULADO') {
