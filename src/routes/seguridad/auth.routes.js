@@ -4,6 +4,7 @@ import { auth } from '../../middlewares/auth.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import { authRateLimiter } from '../../middlewares/rateLimiter.middleware.js';
 import { uploadFirmaUsuario } from '../../middlewares/upload.middleware.js';
+import { requireAdmin } from '../../middlewares/requireAdmin.middleware.js';
 import {
   loginSchema,
   refreshSchema,
@@ -103,5 +104,8 @@ router.get('/me/firma', auth, authController.obtenerFirma);
 router.put('/me/firma', auth, uploadFirmaUsuario, authController.subirFirma);
 router.delete('/me/firma', auth, authController.quitarFirma);
 router.get('/firmas/:uuid', auth, authController.obtenerFirma);
+// El administrador sube o quita la firma de otro usuario (Maestros → Usuarios).
+router.put('/firmas/:uuid', auth, requireAdmin, uploadFirmaUsuario, authController.subirFirma);
+router.delete('/firmas/:uuid', auth, requireAdmin, authController.quitarFirma);
 
 export default router;

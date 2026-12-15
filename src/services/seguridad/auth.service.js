@@ -230,8 +230,9 @@ export const authService = {
   // Firma del usuario (PNG) para los documentos. Se guarda en Google Drive (Firmas_Usuarios); al reemplazarla se borra
   // la anterior de Drive (si no se puede borrar, solo queda huérfana: no impide guardar la nueva).
   async subirFirma(userId, archivo) {
-    if (!archivo) throw ApiError.badRequest('Adjunta la imagen PNG de tu firma');
-    const user = await userRepository.findById(userId);
+    if (!archivo) throw ApiError.badRequest('Adjunta la imagen PNG de la firma');
+    // userId puede ser el id propio o { userUuid } cuando el administrador la sube por otro usuario.
+    const user = userId?.userUuid ? await User.findOne({ where: { uuid: userId.userUuid } }) : await userRepository.findById(userId);
     if (!user) throw ApiError.notFound('Usuario no encontrado');
     const anterior = user.firmaDriveId;
     const { idDrive } = await cargarFirmaUsuario({ usuario: user.usuario }, archivo);
@@ -241,7 +242,7 @@ export const authService = {
   },
 
   async quitarFirma(userId) {
-    const user = await userRepository.findById(userId);
+    const user = userId?.userUuid ? await User.findOne({ where: { uuid: userId.userUuid } }) : await userRepository.findById(userId);
     if (!user) throw ApiError.notFound('Usuario no encontrado');
     const anterior = user.firmaDriveId;
     const updated = await userRepository.update(user, { firmaDriveId: null, firmaActualizadaEn: null });

@@ -53,12 +53,12 @@ export const authController = {
     let archivo = req.file;
     const m = !archivo && /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body?.firma || '').trim());
     if (m) archivo = { buffer: Buffer.from(m[1], 'base64'), originalname: 'firma.png', mimetype: 'image/png' };
-    const user = await authService.subirFirma(req.user.id, archivo);
+    const user = await authService.subirFirma(req.params.uuid ? { userUuid: req.params.uuid } : req.user.id, archivo);
     ApiResponse.send(res, { message: 'Firma guardada correctamente', data: user });
   }),
 
   quitarFirma: asyncHandler(async (req, res) => {
-    const user = await authService.quitarFirma(req.user.id);
+    const user = await authService.quitarFirma(req.params.uuid ? { userUuid: req.params.uuid } : req.user.id);
     ApiResponse.send(res, { message: 'Firma eliminada', data: user });
   }),
 
