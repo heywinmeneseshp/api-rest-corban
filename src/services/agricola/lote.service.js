@@ -12,6 +12,25 @@ import { getPagination, buildPaginationMeta } from '../../utils/pagination.js';
 import { parseBulkFile } from '../../utils/bulkFileParser.js';
 import { getFincaIdsPermitidas, assertFincaPermitida } from '../../utils/fincaScope.js';
 
+// Un lote eliminado (borrado lógico) libera su código: se le cambia a "{codigo}-ELIM-{id}" para que un lote nuevo pueda usar el
+// código que le corresponde por su nombre (p. ej. el lote "13" → 503-13). Antes el código quedaba ocupado para siempre y el lote
+// nuevo recibía el siguiente libre (503-26 en vez de 503-13). Los registros van ligados al lote por id, no por código.
+const codigoLiberado = (codigo, id) => {
+  const sufijo = `-ELIM-${id}`;
+  return `${String(codigo).slice(0, 20 - sufijo.length)}${sufijo}`;
+};
+async function liberarCodigosEliminados(fincaIds) {
+  if (!fincaIds.length) return;
+  const eliminados = await Lote.findAll({
+    where: { fincaId: { [Op.in]: fincaIds }, deletedAt: { [Op.ne]: null }, codigo: { [Op.notLike]: '%-ELIM-%' } },
+    attributes: ['id', 'codigo'],
+    paranoid: false,
+  });
+  for (const l of eliminados) {
+    await Lote.update({ codigo: codigoLiberado(l.codigo, l.id) }, { where: { id: l.id }, paranoid: false, hooks: false, silent: true });
+  }
+}
+
 // ¿Tiene valor (ni null ni undefined)?
 const hay = (v) => v !== null && v !== undefined;
 
@@ -60,6 +79,7 @@ export const loteService = {
   // incluidos los eliminados lógicamente, y reintenta si el código ya
   // existiera).
   async generateCodigo(finca, nombre) {
+    await liberarCodigosEliminados([finca.id]);
     const nombreEsNumerico = nombre !== undefined && nombre !== null && /^\d+$/.test(String(nombre).trim());
     if (nombreEsNumerico) {
       const codigoPreferido = `${finca.codigo}-${String(parseInt(nombre, 10)).padStart(2, '0')}`;
@@ -167,6 +187,7 @@ export const loteService = {
     }
 
     await loteRepository.softDelete(lote, actorId);
+    await liberarCodigosEliminados([lote.fincaId]);
   },
 
   async restoreLote(uuid, userRoles = []) {
@@ -253,6 +274,7 @@ export const loteService = {
     // cualquier código ya usado (incluidos lotes eliminados lógicamente),
     // todo en memoria en vez de una consulta por fila.
     const fincaIds = [...new Set(filasConFinca.map((f) => f.finca.id))];
+    await liberarCodigosEliminados(fincaIds);
     const codigosExistentes = fincaIds.length ? await loteRepository.findCodigosByFincaIds(fincaIds) : [];
     const codigosUsadosPorFinca = new Map();
     for (const c of codigosExistentes) {
