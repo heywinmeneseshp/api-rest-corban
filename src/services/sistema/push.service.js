@@ -95,9 +95,21 @@ export const pushService = {
   },
 
   // No lanza errores: quien llama no espera ni falla si Expo no responde (solo queda en el log).
-  async enviarAPermiso(codigo, { titulo, cuerpo, data = {} }, opciones = {}) {
+  async enviarAPermiso(codigo, aviso, opciones = {}) {
     try {
-      const userIds = await this.usuariosConPermiso(codigo, opciones);
+      return await this.enviarAUsuarios(await this.usuariosConPermiso(codigo, opciones), aviso);
+    } catch (error) {
+      logger.error('No se pudo enviar la notificación push', { message: error.message, codigo });
+      return 0;
+    }
+  },
+
+  // Campana de la web + push al celular de unos usuarios concretos. No lanza errores.
+  async enviarAUsuarios(userIdsEntrada, { titulo, cuerpo, data = {} }) {
+    const codigo = data?.tipo;
+    try {
+      const userIds = [...new Set((userIdsEntrada || []).filter(Boolean))];
+      if (!userIds.length) return 0;
       await this.guardarEnBandeja(userIds, { titulo, cuerpo, data }).catch((error) =>
         logger.error('No se pudo guardar la notificación en la bandeja', { message: error.message, codigo }),
       );

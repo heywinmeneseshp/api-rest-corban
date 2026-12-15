@@ -5,6 +5,7 @@ import { racimoMovimientoRepository } from '../../repositories/agricola/racimoMo
 import { semanaRepository } from '../../repositories/agricola/semana.repository.js';
 import { Finca, Semana, User, Role, RacimoMovimiento, FincaSemanaLiquidacion, EstimacionFinca, EstimacionFincaCambio } from '../../database/associations.js';
 import { mailService } from '../sistema/mail.service.js';
+import { pushService } from '../sistema/push.service.js';
 import { logger } from '../../utils/logger.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { sequelize } from '../../database/connection.js';
@@ -193,6 +194,15 @@ function limiteDeLaSemana(semanaActual, limite) {
   return null;
 }
 
+// Usuarios (activos) de los roles y usuarios elegidos en la tuerca de configuración de estimaciones.
+async function usuariosEnCopia(config) {
+  const porRol = config.rolesUuids.length
+    ? await User.findAll({ where: { estado: true }, attributes: ['id'], include: [{ model: Role, as: 'roles', attributes: ['id'], required: true, where: { uuid: config.rolesUuids }, through: { attributes: [] } }] })
+    : [];
+  const porUsuario = config.usuariosUuids.length ? await User.findAll({ where: { estado: true, uuid: config.usuariosUuids }, attributes: ['id'] }) : [];
+  return [...new Set([...porRol, ...porUsuario].map((u) => u.id))];
+}
+
 // Correos de los roles y usuarios elegidos en la tuerca de configuración de estimaciones.
 async function correosEnCopia(config) {
   const porRol = config.rolesUuids.length
@@ -214,6 +224,35 @@ async function enviarAvisoEstimacion({ tipo, solicitanteId, filas, detalle = '' 
     await mailService.sendEstimacionAviso({ destinatario: para, cc: copias.filter((c) => c !== para), tipo, solicitante: nombreUsuario(solicitante), filas, detalle });
   } catch (error) {
     logger.error('No se pudo enviar el aviso de estimación', { tipo, message: error.message });
+  }
+  await enviarNotificacionEstimacion({ tipo, solicitanteId, filas, detalle });
+}
+
+// Notificación (campana de la web + push a la app finca), además del correo:
+// - re-estimación pendiente → solo a los usuarios y roles elegidos en la configuración de estimaciones (los que aprueban);
+// - aprobada / rechazada → a quien hizo la re-estimación.
+async function enviarNotificacionEstimacion({ tipo, solicitanteId, filas, detalle }) {
+  try {
+    const txt = (f) => `${f.finca || ''} ${f.semana || ''}: ${Number(f.anterior ?? 0).toLocaleString('es-CO')} → ${Number(f.nueva ?? 0).toLocaleString('es-CO')}`.trim();
+    const resumen = filas.slice(0, 3).map(txt).join(' · ') + (filas.length > 3 ? ` y ${filas.length - 3} más` : '');
+    if (tipo === 'REESTIMACION') {
+      const config = await configuracionService.getEstimacionConfig();
+      const solicitante = solicitanteId ? await User.findByPk(solicitanteId, { attributes: ['id', 'usuario', 'nombre', 'apellido'] }) : null;
+      const ids = (await usuariosEnCopia(config)).filter((id) => id !== solicitanteId);
+      await pushService.enviarAUsuarios(ids, {
+        titulo: filas.length > 1 ? `${filas.length} re-estimaciones por aprobar` : 'Re-estimación por aprobar',
+        cuerpo: `${nombreUsuario(solicitante)} · ${resumen}`,
+        data: { tipo: 'ESTIMACION_POR_APROBAR' },
+      });
+    } else if ((tipo === 'APROBADA' || tipo === 'RECHAZADA') && solicitanteId) {
+      await pushService.enviarAUsuarios([solicitanteId], {
+        titulo: tipo === 'APROBADA' ? 'Re-estimación aprobada' : 'Re-estimación rechazada',
+        cuerpo: `${resumen}${detalle ? ` · ${detalle}` : ''}`,
+        data: { tipo: tipo === 'APROBADA' ? 'ESTIMACION_APROBADA' : 'ESTIMACION_RECHAZADA' },
+      });
+    }
+  } catch (error) {
+    logger.error('No se pudo enviar la notificación de estimación', { tipo, message: error.message });
   }
 }
 
