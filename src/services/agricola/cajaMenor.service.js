@@ -75,7 +75,7 @@ const gastoDto = (g) => ({
   nit: g.nit,
   numeroFactura: g.numeroFactura,
   valor: r2(g.valor),
-  conceptos: [...(g.conceptos || [])].sort((a, b) => a.orden - b.orden).map((c) => ({ concepto: c.concepto, valor: r2(c.valor) })),
+  conceptos: [...(g.conceptos || [])].sort((a, b) => a.orden - b.orden).map((c) => ({ concepto: c.concepto, cantidad: Number(c.cantidad), valorUnitario: r2(c.valorUnitario ?? c.valor), valor: r2(c.valor) })),
   legalizacion: g.legalizacion ? { uuid: g.legalizacion.uuid, numero: g.legalizacion.numero, estado: g.legalizacion.estado } : null,
   soportes: (g.soportes || []).map(soporteDto),
   registradoPor: nombre(g.creador),
@@ -116,7 +116,8 @@ function validarGasto(d) {
   if (!d.concepto?.trim()) throw ApiError.badRequest('Escribe el concepto del gasto');
 }
 
-// Conceptos de la factura: `conceptos` [{ concepto, valor }] (en multipart llega como texto JSON). Sin ellos, el gasto es
+// Conceptos de la factura: `conceptos` [{ concepto, cantidad, valorUnitario }] (valor = cantidad × valor unitario; sin
+// cantidad/valorUnitario se acepta `valor` como cantidad 1) (en multipart llega como texto JSON). Sin ellos, el gasto es
 // un solo concepto con `concepto` y `valor`. Devuelve los renglones, el valor total y el resumen para `gasto.concepto`.
 function normalizarConceptos(payload) {
   let lista = payload.conceptos;
@@ -135,10 +136,16 @@ function normalizarConceptos(payload) {
   if (lista.length > 50) throw ApiError.badRequest('Máximo 50 conceptos por gasto');
   const renglones = lista.map((c, i) => {
     const concepto = String(c?.concepto ?? '').trim().slice(0, 255);
-    const valor = r2(c?.valor);
+    const cantidad = c?.cantidad === undefined || c?.cantidad === null || c?.cantidad === '' ? 1 : Math.round(Number(c.cantidad) * 1000) / 1000;
+    const valorUnitario = r2(c?.valorUnitario ?? c?.valor);
     if (!concepto) throw ApiError.badRequest(`Escribe el concepto del renglón ${i + 1}`);
-    if (!(valor > 0)) throw ApiError.badRequest(`El valor de «${concepto}» debe ser mayor que 0`);
-    return { orden: i, concepto, valor };
+    if (!(cantidad > 0)) throw ApiError.badRequest(`La cantidad de «${concepto}» debe ser mayor que 0`);
+    if (!(valorUnitario > 0)) throw ApiError.badRequest(`El valor unitario de «${concepto}» debe ser mayor que 0`);
+    // Si llega el subtotal (`valor`) junto con la cantidad, manda el subtotal (el unitario se calculó dividiendo y puede
+    // estar redondeado); si no, subtotal = cantidad × valor unitario.
+    const valor = c?.valor !== undefined && c?.valor !== null && c?.valor !== '' && c?.valorUnitario !== undefined ? r2(c.valor) : r2(cantidad * valorUnitario);
+    if (!(valor > 0)) throw ApiError.badRequest(`El subtotal de «${concepto}» debe ser mayor que 0`);
+    return { orden: i, concepto, cantidad, valorUnitario, valor };
   });
   const valor = r2(renglones.reduce((s, c) => s + c.valor, 0));
   const resumen = renglones.map((c) => c.concepto).join('; ');

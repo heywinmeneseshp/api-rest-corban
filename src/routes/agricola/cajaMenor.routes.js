@@ -40,7 +40,7 @@ const gasto = {
   nit: Joi.string().trim().max(30).allow('', null),
   numeroFactura: Joi.string().trim().max(50).allow('', null),
   valor: Joi.number().positive().precision(2),
-  conceptos: Joi.alternatives().try(Joi.string().max(20000), Joi.array().max(50).items(Joi.object({ concepto: Joi.string().trim().max(255).required(), valor: Joi.number().positive().precision(2).required() }))),
+  conceptos: Joi.alternatives().try(Joi.string().max(20000), Joi.array().max(50).items(Joi.object({ concepto: Joi.string().trim().max(255).required(), cantidad: Joi.number().positive(), valorUnitario: Joi.number().positive().precision(2), valor: Joi.number().positive().precision(2) }).or('valorUnitario', 'valor'))),
 };
 const filtros = Joi.object({ desde: fechaYmd, hasta: fechaYmd, estado: Joi.string().valid('SIN_LEGALIZAR', 'LEGALIZADO') });
 
