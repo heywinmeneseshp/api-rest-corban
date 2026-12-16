@@ -457,10 +457,9 @@ export const comprobanteAspersionService = {
     if (!(data.observaciones ?? comprobante.observaciones)) data.observaciones = OBSERVACION_COMPROBANTE_DEFECTO;
     // Con dron, la aeronave se elige de los drones de Inventarios → Equipos.
     if (payload.aeronave !== undefined) data.aeronave = payload.aeronave?.trim() || null;
-    // Datos de la ejecución: solo se completan los que quedaron vacíos al ejecutar.
+    // Datos de la ejecución (galones, volumen, clima y horario): editables en el borrador.
     for (const k of ['galonesTotales', 'volumenAplicacionHa', 'velocidadViento', 'temperaturaInicial', 'temperaturaFinal', 'humedadRelativaFinal', 'horaInicio', 'horaFinal']) {
-      const actual = comprobante[k];
-      if (payload[k] !== undefined && payload[k] !== null && payload[k] !== '' && (actual === null || actual === undefined || actual === '')) data[k] = payload[k];
+      if (payload[k] !== undefined && payload[k] !== null && payload[k] !== '') data[k] = payload[k];
     }
     // Datos del reporte operacional de fumigación.
     for (const k of ['tipoEquipo', 'alturaVuelo', 'personaAutoriza']) if (payload[k] !== undefined) data[k] = payload[k]?.trim() || null;
