@@ -84,6 +84,7 @@ import { CajaMenorGasto } from './models/cajaMenorGasto.model.js';
 import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
 import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
 import { CajaMenorGastoConcepto } from './models/cajaMenorGastoConcepto.model.js';
+import { CajaMenorConcepto } from './models/cajaMenorConcepto.model.js';
 import { FincaProducto } from './models/fincaProducto.model.js';
 import { Motivo } from './models/motivo.model.js';
 import { MovimientoInventario } from './models/movimientoInventario.model.js';
@@ -970,6 +971,7 @@ export {
   CajaMenorLegalizacion,
   CajaMenorSoporte,
   CajaMenorGastoConcepto,
+  CajaMenorConcepto,
   FincaProducto,
   Role,
   Permiso,

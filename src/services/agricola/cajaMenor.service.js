@@ -2,6 +2,7 @@ import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
 import { CajaMenor, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { cajaMenorCatalogoService } from './cajaMenorCatalogo.service.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { cargarSoportesCajaMenor, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 
@@ -253,28 +254,9 @@ export const cajaMenorService = {
     return gastos.map(gastoDto);
   },
 
-  // Conceptos y proveedores ya usados en las cajas que ve el usuario, para reutilizarlos al registrar un gasto
-  // (los más usados primero). Del proveedor se trae el último NIT registrado.
-  async sugerencias(user) {
-    const cajas = await CajaMenor.findAll({ where: esGestor(user) ? {} : { responsableId: user.id }, attributes: ['id'], paranoid: false });
-    if (!cajas.length) return { conceptos: [], proveedores: [] };
-    const ids = cajas.map((c) => c.id);
-    const [conceptos] = await sequelize.query(
-      `SELECT c.concepto, COUNT(*) AS n FROM caja_menor_gasto_conceptos c JOIN caja_menor_gastos g ON g.id = c.gasto_id
-       WHERE g.caja_id IN (:ids) AND g.deleted_at IS NULL GROUP BY c.concepto ORDER BY n DESC, c.concepto LIMIT 300`,
-      { replacements: { ids } },
-    );
-    const [proveedores] = await sequelize.query(
-      `SELECT g.proveedor, COUNT(*) AS n,
-              SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(g.nit, '') ORDER BY g.id DESC SEPARATOR '|'), '|', 1) AS nit
-       FROM caja_menor_gastos g WHERE g.caja_id IN (:ids) AND g.deleted_at IS NULL AND g.proveedor IS NOT NULL AND g.proveedor <> ''
-       GROUP BY g.proveedor ORDER BY n DESC, g.proveedor LIMIT 300`,
-      { replacements: { ids } },
-    );
-    return {
-      conceptos: conceptos.map((c) => c.concepto),
-      proveedores: proveedores.map((p) => ({ proveedor: p.proveedor, nit: p.nit || null })),
-    };
+  // Conceptos y proveedores del catálogo (activos), para escogerlos al registrar un gasto.
+  async sugerencias() {
+    return cajaMenorCatalogoService.sugerencias();
   },
 
   async crearGasto(uuid, payload, archivos, user) {
@@ -285,12 +267,14 @@ export const cajaMenorService = {
     validarGasto(payload);
     const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
     if (Number(payload.valor) > saldo + 0.001) throw ApiError.badRequest(`El gasto supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
+    // Lo nuevo (conceptos, proveedor) entra al catálogo; un NIT ya registrado usa el proveedor del catálogo.
+    const prov = await cajaMenorCatalogoService.registrarDeGasto({ conceptos: conc.renglones.map((c) => c.concepto), proveedor: payload.proveedor, nit: payload.nit });
     const gasto = await CajaMenorGasto.create({
       cajaId: caja.id,
       fecha: payload.fecha,
       concepto: payload.concepto.trim(),
-      proveedor: payload.proveedor?.trim() || null,
-      nit: payload.nit?.trim() || null,
+      proveedor: prov.proveedor,
+      nit: prov.nit,
       numeroFactura: payload.numeroFactura?.trim() || null,
       valor: r2(payload.valor),
       createdBy: user.id,
@@ -312,6 +296,14 @@ export const cajaMenorService = {
       if (Number(payload.valor) - Number(gasto.valor) > saldo + 0.001) throw ApiError.badRequest(`El nuevo valor supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
     }
     const data = { updatedBy: user.id };
+    if (conc || payload.proveedor !== undefined || payload.nit !== undefined) {
+      const prov = await cajaMenorCatalogoService.registrarDeGasto({
+        conceptos: conc ? conc.renglones.map((c) => c.concepto) : [],
+        proveedor: payload.proveedor !== undefined ? payload.proveedor : gasto.proveedor,
+        nit: payload.nit !== undefined ? payload.nit : gasto.nit,
+      });
+      payload = { ...payload, proveedor: prov.proveedor, nit: prov.nit };
+    }
     for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
     if (payload.valor !== undefined) data.valor = r2(payload.valor);
     await sequelize.transaction(async (transaction) => {

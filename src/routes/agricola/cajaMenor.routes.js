@@ -6,6 +6,7 @@ import { validate } from '../../middlewares/validate.middleware.js';
 import { uploadSoportesCajaMenor } from '../../middlewares/upload.middleware.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { cajaMenorService } from '../../services/agricola/cajaMenor.service.js';
+import { cajaMenorCatalogoService as catalogo } from '../../services/agricola/cajaMenorCatalogo.service.js';
 import { generarLegalizacionCajaMenorPdf, generarReporteCajaMenorPdf } from '../../utils/cajaMenorPdf.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
@@ -58,6 +59,26 @@ router.delete('/:uuid', auth, admin, conUuid(), asyncHandler(async (req, res) =>
   ApiResponse.send(res, { message: 'Caja menor eliminada' });
 }));
 
+// ---------- Catálogo de conceptos (los proveedores usan el catálogo general de proveedores) ----------
+const conceptoBody = { nombre: Joi.string().trim().max(255), estado: Joi.boolean() };
+const unirBody = Joi.object({ destinoUuid: uuid.required() });
+router.get('/catalogo/conceptos', auth, admin, asyncHandler(async (_req, res) => {
+  ApiResponse.send(res, { message: 'Conceptos', data: await catalogo.listarConceptos() });
+}));
+router.post('/catalogo/conceptos', auth, admin, sinNada(Joi.object({ ...conceptoBody, nombre: conceptoBody.nombre.required() })), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { statusCode: 201, message: 'Concepto creado', data: await catalogo.crearConcepto(req.body) });
+}));
+router.put('/catalogo/conceptos/:uuid', auth, admin, conUuid(Joi.object(conceptoBody).min(1)), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Concepto actualizado', data: await catalogo.editarConcepto(req.params.uuid, req.body) });
+}));
+router.post('/catalogo/conceptos/:uuid/unir', auth, admin, conUuid(unirBody), asyncHandler(async (req, res) => {
+  await catalogo.unirConcepto(req.params.uuid, req.body.destinoUuid);
+  ApiResponse.send(res, { message: 'Conceptos unidos' });
+}));
+router.delete('/catalogo/conceptos/:uuid', auth, admin, conUuid(), asyncHandler(async (req, res) => {
+  await catalogo.eliminarConcepto(req.params.uuid);
+  ApiResponse.send(res, { message: 'Concepto eliminado' });
+}));
 // ---------- Gastos y soportes ----------
 router.get('/sugerencias', auth, asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Conceptos y proveedores usados', data: await cajaMenorService.sugerencias(req.user) });
