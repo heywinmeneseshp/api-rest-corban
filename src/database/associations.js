@@ -83,6 +83,7 @@ import { CertAuditoriaRespuesta } from './models/certAuditoriaRespuesta.model.js
 import { CajaMenorGasto } from './models/cajaMenorGasto.model.js';
 import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
 import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
+import { CajaMenorGastoConcepto } from './models/cajaMenorGastoConcepto.model.js';
 import { FincaProducto } from './models/fincaProducto.model.js';
 import { Motivo } from './models/motivo.model.js';
 import { MovimientoInventario } from './models/movimientoInventario.model.js';
@@ -302,6 +303,7 @@ export const setupAssociations = () => {
   CajaMenorGasto.belongsTo(CajaMenorLegalizacion, { foreignKey: 'legalizacionId', as: 'legalizacion' });
   CajaMenorGasto.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
   CajaMenorGasto.hasMany(CajaMenorSoporte, { foreignKey: 'gastoId', as: 'soportes' });
+  CajaMenorGasto.hasMany(CajaMenorGastoConcepto, { foreignKey: 'gastoId', as: 'conceptos' });
   CajaMenorLegalizacion.belongsTo(CajaMenor, { foreignKey: 'cajaId', as: 'caja' });
   CajaMenorLegalizacion.hasMany(CajaMenorGasto, { foreignKey: 'legalizacionId', as: 'gastos' });
   CajaMenorLegalizacion.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
@@ -967,6 +969,7 @@ export {
   CajaMenorGasto,
   CajaMenorLegalizacion,
   CajaMenorSoporte,
+  CajaMenorGastoConcepto,
   FincaProducto,
   Role,
   Permiso,

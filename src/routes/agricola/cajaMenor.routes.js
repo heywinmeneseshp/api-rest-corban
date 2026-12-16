@@ -39,6 +39,7 @@ const gasto = {
   nit: Joi.string().trim().max(30).allow('', null),
   numeroFactura: Joi.string().trim().max(50).allow('', null),
   valor: Joi.number().positive().precision(2),
+  conceptos: Joi.alternatives().try(Joi.string().max(20000), Joi.array().max(50).items(Joi.object({ concepto: Joi.string().trim().max(255).required(), valor: Joi.number().positive().precision(2).required() }))),
 };
 const filtros = Joi.object({ desde: fechaYmd, hasta: fechaYmd, estado: Joi.string().valid('SIN_LEGALIZAR', 'LEGALIZADO') });
 
@@ -58,6 +59,9 @@ router.delete('/:uuid', auth, admin, conUuid(), asyncHandler(async (req, res) =>
 }));
 
 // ---------- Gastos y soportes ----------
+router.get('/sugerencias', auth, asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Conceptos y proveedores usados', data: await cajaMenorService.sugerencias(req.user) });
+}));
 router.put('/gastos/:uuid', auth, conUuid(Joi.object(gasto).min(1)), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Gasto actualizado', data: await cajaMenorService.editarGasto(req.params.uuid, req.body, req.user) });
 }));
@@ -103,7 +107,7 @@ router.get('/:uuid/gastos', auth, conUuid(Joi.object({}), filtros), asyncHandler
   ApiResponse.send(res, { message: 'Gastos de caja menor', data: await cajaMenorService.listarGastos(req.params.uuid, req.query, req.user) });
 }));
 router.post('/:uuid/gastos', auth, uploadSoportesCajaMenor, asyncHandler(async (req, res) => {
-  const { error, value } = Joi.object({ ...gasto, fecha: gasto.fecha.required(), concepto: gasto.concepto.required(), valor: gasto.valor.required() }).validate(req.body, { stripUnknown: true });
+  const { error, value } = Joi.object({ ...gasto, fecha: gasto.fecha.required() }).or('conceptos', 'concepto').validate(req.body, { stripUnknown: true });
   if (error) throw ApiError.badRequest(error.details[0].message);
   ApiResponse.send(res, { statusCode: 201, message: 'Gasto registrado', data: await cajaMenorService.crearGasto(req.params.uuid, value, req.files, req.user) });
 }));

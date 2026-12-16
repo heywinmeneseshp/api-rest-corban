@@ -1,6 +1,6 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { CajaMenor, CajaMenorGasto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
+import { CajaMenor, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { cargarSoportesCajaMenor, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
@@ -74,6 +74,7 @@ const gastoDto = (g) => ({
   nit: g.nit,
   numeroFactura: g.numeroFactura,
   valor: r2(g.valor),
+  conceptos: [...(g.conceptos || [])].sort((a, b) => a.orden - b.orden).map((c) => ({ concepto: c.concepto, valor: r2(c.valor) })),
   legalizacion: g.legalizacion ? { uuid: g.legalizacion.uuid, numero: g.legalizacion.numero, estado: g.legalizacion.estado } : null,
   soportes: (g.soportes || []).map(soporteDto),
   registradoPor: nombre(g.creador),
@@ -96,6 +97,7 @@ const legalizacionDto = (l) => ({
 const INCLUDE_GASTO = [
   { model: CajaMenorLegalizacion, as: 'legalizacion', attributes: ['id', 'uuid', 'numero', 'estado'], required: false },
   { model: CajaMenorSoporte, as: 'soportes', required: false },
+  { model: CajaMenorGastoConcepto, as: 'conceptos', required: false },
   { model: User, as: 'creador', attributes: USUARIO_ATTRS, required: false },
 ];
 
@@ -111,6 +113,35 @@ async function gastoAccesible(uuid, user, { editable = false } = {}) {
 function validarGasto(d) {
   if (!(Number(d.valor) > 0)) throw ApiError.badRequest('El valor del gasto debe ser mayor que 0');
   if (!d.concepto?.trim()) throw ApiError.badRequest('Escribe el concepto del gasto');
+}
+
+// Conceptos de la factura: `conceptos` [{ concepto, valor }] (en multipart llega como texto JSON). Sin ellos, el gasto es
+// un solo concepto con `concepto` y `valor`. Devuelve los renglones, el valor total y el resumen para `gasto.concepto`.
+function normalizarConceptos(payload) {
+  let lista = payload.conceptos;
+  if (typeof lista === 'string') {
+    try {
+      lista = JSON.parse(lista);
+    } catch {
+      throw ApiError.badRequest('Los conceptos del gasto no son válidos');
+    }
+  }
+  if (lista === undefined || lista === null) {
+    if (payload.concepto === undefined && payload.valor === undefined) return null;
+    lista = [{ concepto: payload.concepto, valor: payload.valor }];
+  }
+  if (!Array.isArray(lista) || lista.length === 0) throw ApiError.badRequest('Agrega al menos un concepto');
+  if (lista.length > 50) throw ApiError.badRequest('Máximo 50 conceptos por gasto');
+  const renglones = lista.map((c, i) => {
+    const concepto = String(c?.concepto ?? '').trim().slice(0, 255);
+    const valor = r2(c?.valor);
+    if (!concepto) throw ApiError.badRequest(`Escribe el concepto del renglón ${i + 1}`);
+    if (!(valor > 0)) throw ApiError.badRequest(`El valor de «${concepto}» debe ser mayor que 0`);
+    return { orden: i, concepto, valor };
+  });
+  const valor = r2(renglones.reduce((s, c) => s + c.valor, 0));
+  const resumen = renglones.map((c) => c.concepto).join('; ');
+  return { renglones, valor, concepto: resumen.length > 255 ? `${resumen.slice(0, 252)}...` : resumen };
 }
 
 async function subirSoportes(caja, gasto, archivos, actorId) {
@@ -222,8 +253,35 @@ export const cajaMenorService = {
     return gastos.map(gastoDto);
   },
 
+  // Conceptos y proveedores ya usados en las cajas que ve el usuario, para reutilizarlos al registrar un gasto
+  // (los más usados primero). Del proveedor se trae el último NIT registrado.
+  async sugerencias(user) {
+    const cajas = await CajaMenor.findAll({ where: esGestor(user) ? {} : { responsableId: user.id }, attributes: ['id'], paranoid: false });
+    if (!cajas.length) return { conceptos: [], proveedores: [] };
+    const ids = cajas.map((c) => c.id);
+    const [conceptos] = await sequelize.query(
+      `SELECT c.concepto, COUNT(*) AS n FROM caja_menor_gasto_conceptos c JOIN caja_menor_gastos g ON g.id = c.gasto_id
+       WHERE g.caja_id IN (:ids) AND g.deleted_at IS NULL GROUP BY c.concepto ORDER BY n DESC, c.concepto LIMIT 300`,
+      { replacements: { ids } },
+    );
+    const [proveedores] = await sequelize.query(
+      `SELECT g.proveedor, COUNT(*) AS n,
+              SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(g.nit, '') ORDER BY g.id DESC SEPARATOR '|'), '|', 1) AS nit
+       FROM caja_menor_gastos g WHERE g.caja_id IN (:ids) AND g.deleted_at IS NULL AND g.proveedor IS NOT NULL AND g.proveedor <> ''
+       GROUP BY g.proveedor ORDER BY n DESC, g.proveedor LIMIT 300`,
+      { replacements: { ids } },
+    );
+    return {
+      conceptos: conceptos.map((c) => c.concepto),
+      proveedores: proveedores.map((p) => ({ proveedor: p.proveedor, nit: p.nit || null })),
+    };
+  },
+
   async crearGasto(uuid, payload, archivos, user) {
     const caja = await cajaAccesible(uuid, user, { soloActiva: true });
+    const conc = normalizarConceptos(payload);
+    if (!conc) throw ApiError.badRequest('Agrega al menos un concepto');
+    payload = { ...payload, concepto: conc.concepto, valor: conc.valor };
     validarGasto(payload);
     const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
     if (Number(payload.valor) > saldo + 0.001) throw ApiError.badRequest(`El gasto supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
@@ -237,6 +295,7 @@ export const cajaMenorService = {
       valor: r2(payload.valor),
       createdBy: user.id,
     });
+    await CajaMenorGastoConcepto.bulkCreate(conc.renglones.map((c) => ({ ...c, gastoId: gasto.id })));
     await subirSoportes(caja, gasto, archivos, user.id);
     const creado = await CajaMenorGasto.findByPk(gasto.id, { include: INCLUDE_GASTO });
     return gastoDto(creado);
@@ -244,6 +303,8 @@ export const cajaMenorService = {
 
   async editarGasto(gastoUuid, payload, user) {
     const { gasto, caja } = await gastoAccesible(gastoUuid, user, { editable: true });
+    const conc = normalizarConceptos(payload);
+    if (conc) payload = { ...payload, concepto: conc.concepto, valor: conc.valor };
     const nuevo = { ...gasto.toJSON(), ...payload };
     validarGasto(nuevo);
     if (payload.valor !== undefined) {
@@ -253,7 +314,13 @@ export const cajaMenorService = {
     const data = { updatedBy: user.id };
     for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
     if (payload.valor !== undefined) data.valor = r2(payload.valor);
-    await gasto.update(data);
+    await sequelize.transaction(async (transaction) => {
+      await gasto.update(data, { transaction });
+      if (conc) {
+        await CajaMenorGastoConcepto.destroy({ where: { gastoId: gasto.id }, transaction });
+        await CajaMenorGastoConcepto.bulkCreate(conc.renglones.map((c) => ({ ...c, gastoId: gasto.id })), { transaction });
+      }
+    });
     return gastoDto(await CajaMenorGasto.findByPk(gasto.id, { include: INCLUDE_GASTO }));
   },
 
