@@ -14,7 +14,11 @@ CajaMenorGasto.init(
     concepto: { type: DataTypes.STRING(255), allowNull: false },
     proveedor: { type: DataTypes.STRING(150), allowNull: true },
     nit: { type: DataTypes.STRING(30), allowNull: true },
+    tipoDocumento: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'FACTURA', field: 'tipo_documento' }, // FACTURA | CUENTA_COBRO
     numeroFactura: { type: DataTypes.STRING(50), allowNull: true, field: 'numero_factura' },
+    // valor_bruto = suma de los conceptos; valor = lo que sale de la caja (bruto − retenciones).
+    valorBruto: { type: DataTypes.DECIMAL(14, 2), allowNull: true, field: 'valor_bruto' },
+    totalRetenciones: { type: DataTypes.DECIMAL(14, 2), allowNull: false, defaultValue: 0, field: 'total_retenciones' },
     valor: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
     observacion: { type: DataTypes.STRING(500), allowNull: true },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },

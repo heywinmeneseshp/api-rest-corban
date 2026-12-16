@@ -41,6 +41,16 @@ const gasto = {
   nit: Joi.string().trim().max(30).allow('', null),
   numeroFactura: Joi.string().trim().max(50).allow('', null),
   observacion: Joi.string().trim().max(500).allow('', null),
+  tipoDocumento: Joi.string().valid('FACTURA', 'CUENTA_COBRO'),
+  retenciones: Joi.alternatives().try(
+    Joi.string().max(5000),
+    Joi.array().max(10).items(Joi.object({
+      tipo: Joi.string().valid('RETEFUENTE', 'RETEICA', 'RETEIVA', 'OTRA').required(),
+      descripcion: Joi.string().trim().max(100).allow('', null),
+      porcentaje: Joi.number().greater(0).less(100).allow(null),
+      valor: Joi.number().positive().precision(2).allow(null),
+    })),
+  ),
   valor: Joi.number().positive().precision(2),
   conceptos: Joi.alternatives().try(Joi.string().max(20000), Joi.array().max(50).items(Joi.object({ concepto: Joi.string().trim().max(255).required(), cantidad: Joi.number().positive(), valorUnitario: Joi.number().positive().precision(2), valor: Joi.number().positive().precision(2) }).or('valorUnitario', 'valor'))),
 };

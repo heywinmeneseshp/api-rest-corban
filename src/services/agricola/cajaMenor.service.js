@@ -1,6 +1,6 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { CajaMenor, CajaMenorUsuario, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
+import { CajaMenor, CajaMenorUsuario, CajaMenorGastoRetencion, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { cajaMenorCatalogoService } from './cajaMenorCatalogo.service.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
@@ -99,7 +99,13 @@ const gastoDto = (g) => ({
   proveedor: g.proveedor,
   nit: g.nit,
   numeroFactura: g.numeroFactura,
+  tipoDocumento: g.tipoDocumento || 'FACTURA',
+  valorBruto: r2(g.valorBruto ?? g.valor),
+  totalRetenciones: r2(g.totalRetenciones),
   valor: r2(g.valor),
+  retenciones: [...(g.retenciones || [])]
+    .sort((a, b) => a.orden - b.orden)
+    .map((x) => ({ tipo: x.tipo, descripcion: x.descripcion, porcentaje: x.porcentaje === null ? null : Number(x.porcentaje), valor: r2(x.valor) })),
   observacion: g.observacion,
   conceptos: [...(g.conceptos || [])].sort((a, b) => a.orden - b.orden).map((c) => ({ concepto: c.concepto, cantidad: Number(c.cantidad), valorUnitario: r2(c.valorUnitario ?? c.valor), valor: r2(c.valor) })),
   legalizacion: g.legalizacion ? { uuid: g.legalizacion.uuid, numero: g.legalizacion.numero, estado: g.legalizacion.estado } : null,
@@ -125,6 +131,7 @@ const INCLUDE_GASTO = [
   { model: CajaMenorLegalizacion, as: 'legalizacion', attributes: ['id', 'uuid', 'numero', 'estado'], required: false },
   { model: CajaMenorSoporte, as: 'soportes', required: false },
   { model: CajaMenorGastoConcepto, as: 'conceptos', required: false },
+  { model: CajaMenorGastoRetencion, as: 'retenciones', required: false },
   { model: User, as: 'creador', attributes: USUARIO_ATTRS, required: false },
 ];
 
@@ -145,6 +152,34 @@ function validarGasto(d) {
 // Conceptos de la factura: `conceptos` [{ concepto, cantidad, valorUnitario }] (valor = cantidad × valor unitario; sin
 // cantidad/valorUnitario se acepta `valor` como cantidad 1) (en multipart llega como texto JSON). Sin ellos, el gasto es
 // un solo concepto con `concepto` y `valor`. Devuelve los renglones, el valor total y el resumen para `gasto.concepto`.
+export const TIPOS_RETENCION = ['RETEFUENTE', 'RETEICA', 'RETEIVA', 'OTRA'];
+
+// Retenciones [{ tipo, descripcion, porcentaje, valor }] sobre el valor bruto: si llega el porcentaje y no el valor, el valor
+// es bruto × porcentaje. El total retenido no puede ser igual o mayor que el bruto.
+function normalizarRetenciones(lista, bruto) {
+  if (typeof lista === 'string') {
+    try {
+      lista = JSON.parse(lista);
+    } catch {
+      throw ApiError.badRequest('Las retenciones no son válidas');
+    }
+  }
+  if (!Array.isArray(lista)) return [];
+  if (lista.length > 10) throw ApiError.badRequest('Máximo 10 retenciones por gasto');
+  const out = lista.map((x, i) => {
+    const tipo = String(x?.tipo || '').toUpperCase();
+    if (!TIPOS_RETENCION.includes(tipo)) throw ApiError.badRequest(`Tipo de retención no válido en el renglón ${i + 1}`);
+    const porcentaje = x?.porcentaje === undefined || x?.porcentaje === null || x?.porcentaje === '' ? null : Number(x.porcentaje);
+    if (porcentaje !== null && !(porcentaje > 0 && porcentaje < 100)) throw ApiError.badRequest('El porcentaje de retención debe estar entre 0 y 100');
+    const valor = x?.valor !== undefined && x?.valor !== null && x?.valor !== '' ? r2(x.valor) : porcentaje !== null ? r2((bruto * porcentaje) / 100) : 0;
+    if (!(valor > 0)) throw ApiError.badRequest('Escribe el porcentaje o el valor de cada retención');
+    return { orden: i, tipo, descripcion: String(x?.descripcion || '').trim().slice(0, 100) || null, porcentaje, valor };
+  });
+  const total = r2(out.reduce((s, x) => s + x.valor, 0));
+  if (total >= bruto) throw ApiError.badRequest('Las retenciones no pueden ser iguales o mayores que el valor del gasto');
+  return out;
+}
+
 function normalizarConceptos(payload) {
   let lista = payload.conceptos;
   if (typeof lista === 'string') {
@@ -303,7 +338,9 @@ export const cajaMenorService = {
     const caja = await cajaAccesible(uuid, user, { soloActiva: true });
     const conc = normalizarConceptos(payload);
     if (!conc) throw ApiError.badRequest('Agrega al menos un concepto');
-    payload = { ...payload, concepto: conc.concepto, valor: conc.valor };
+    const rets = normalizarRetenciones(payload.retenciones, conc.valor);
+    const totalRet = r2(rets.reduce((s, x) => s + x.valor, 0));
+    payload = { ...payload, concepto: conc.concepto, valor: r2(conc.valor - totalRet) };
     validarGasto(payload);
     const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
     if (Number(payload.valor) > saldo + 0.001) throw ApiError.badRequest(`El gasto supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
@@ -315,12 +352,16 @@ export const cajaMenorService = {
       concepto: payload.concepto.trim(),
       proveedor: prov.proveedor,
       nit: prov.nit,
+      tipoDocumento: payload.tipoDocumento === 'CUENTA_COBRO' ? 'CUENTA_COBRO' : 'FACTURA',
       numeroFactura: payload.numeroFactura?.trim() || null,
       observacion: payload.observacion?.trim() || null,
+      valorBruto: conc.valor,
+      totalRetenciones: totalRet,
       valor: r2(payload.valor),
       createdBy: user.id,
     });
     await CajaMenorGastoConcepto.bulkCreate(conc.renglones.map((c) => ({ ...c, gastoId: gasto.id })));
+    if (rets.length) await CajaMenorGastoRetencion.bulkCreate(rets.map((x) => ({ ...x, gastoId: gasto.id })));
     await subirSoportes(caja, gasto, archivos, user.id);
     const creado = await CajaMenorGasto.findByPk(gasto.id, { include: INCLUDE_GASTO });
     return gastoDto(creado);
@@ -329,7 +370,19 @@ export const cajaMenorService = {
   async editarGasto(gastoUuid, payload, user) {
     const { gasto, caja } = await gastoAccesible(gastoUuid, user, { editable: true });
     const conc = normalizarConceptos(payload);
-    if (conc) payload = { ...payload, concepto: conc.concepto, valor: conc.valor };
+    // Con conceptos o retenciones nuevos se recalcula: bruto (conceptos) − retenciones = valor. Si cambian los conceptos y no
+    // llegan retenciones, las que tenía con porcentaje se recalculan sobre el nuevo bruto.
+    let rets = null;
+    if (conc || payload.retenciones !== undefined) {
+      const bruto = conc ? conc.valor : r2(gasto.valorBruto ?? gasto.valor);
+      const lista =
+        payload.retenciones !== undefined
+          ? payload.retenciones
+          : (gasto.retenciones || []).map((x) => ({ tipo: x.tipo, descripcion: x.descripcion, porcentaje: x.porcentaje, valor: x.porcentaje === null ? x.valor : undefined }));
+      rets = normalizarRetenciones(lista, bruto);
+      const totalRet = r2(rets.reduce((s, x) => s + x.valor, 0));
+      payload = { ...payload, ...(conc ? { concepto: conc.concepto } : {}), valorBruto: bruto, totalRetenciones: totalRet, valor: r2(bruto - totalRet) };
+    }
     const nuevo = { ...gasto.toJSON(), ...payload };
     validarGasto(nuevo);
     if (payload.valor !== undefined) {
@@ -345,6 +398,8 @@ export const cajaMenorService = {
       });
       payload = { ...payload, proveedor: prov.proveedor, nit: prov.nit };
     }
+    if (payload.tipoDocumento !== undefined) data.tipoDocumento = payload.tipoDocumento === 'CUENTA_COBRO' ? 'CUENTA_COBRO' : 'FACTURA';
+    if (rets) Object.assign(data, { valorBruto: payload.valorBruto, totalRetenciones: payload.totalRetenciones });
     for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura', 'observacion']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
     if (payload.valor !== undefined) data.valor = r2(payload.valor);
     await sequelize.transaction(async (transaction) => {
@@ -352,6 +407,10 @@ export const cajaMenorService = {
       if (conc) {
         await CajaMenorGastoConcepto.destroy({ where: { gastoId: gasto.id }, transaction });
         await CajaMenorGastoConcepto.bulkCreate(conc.renglones.map((c) => ({ ...c, gastoId: gasto.id })), { transaction });
+      }
+      if (rets) {
+        await CajaMenorGastoRetencion.destroy({ where: { gastoId: gasto.id }, transaction });
+        if (rets.length) await CajaMenorGastoRetencion.bulkCreate(rets.map((x) => ({ ...x, gastoId: gasto.id })), { transaction });
       }
     });
     return gastoDto(await CajaMenorGasto.findByPk(gasto.id, { include: INCLUDE_GASTO }));
