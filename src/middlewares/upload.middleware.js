@@ -187,3 +187,13 @@ export const uploadSoportesCajaMenor = multer({
     else cb(Object.assign(new Error('Formato no soportado. Usa imágenes (JPG, PNG, WEBP, HEIC) o PDF'), { statusCode: 400 }));
   },
 }).array('soportes', 5);
+
+// Archivos de certificaciones (certificado, informe de auditoría, evidencias de hallazgos): imágenes o PDF, hasta 10 de 20 MB en `archivos`.
+export const uploadArchivosCertificacion = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 10 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_MANTENIMIENTO_MIME.includes(file.mimetype)) cb(null, true);
+    else cb(Object.assign(new Error('Formato no soportado. Usa imágenes (JPG, PNG, WEBP, HEIC) o PDF'), { statusCode: 400 }));
+  },
+}).array('archivos', 10);

@@ -271,6 +271,14 @@ export const PERMISOS_CATALOGO = [
     ],
   },
   {
+    id: 'certificaciones',
+    nombre: 'Certificaciones y auditorías',
+    codigo: null,
+    pantallas: [
+      { nombre: 'Certificados, auditorías, hallazgos y normas', acceso: 'menu.certificaciones', filas: [crud('certificacion')] },
+    ],
+  },
+  {
     id: 'precalibracion',
     nombre: 'Precalibración',
     codigo: null,

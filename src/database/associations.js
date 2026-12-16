@@ -73,6 +73,13 @@ import { Transportadora } from './models/transportadora.model.js';
 import { CajaNacional } from './models/cajaNacional.model.js';
 import { RegistroCajaNacional } from './models/registroCajaNacional.model.js';
 import { CajaMenor } from './models/cajaMenor.model.js';
+import { CertNorma } from './models/certNorma.model.js';
+import { CertChecklistItem } from './models/certChecklistItem.model.js';
+import { CertCertificado } from './models/certCertificado.model.js';
+import { CertAuditoria } from './models/certAuditoria.model.js';
+import { CertHallazgo } from './models/certHallazgo.model.js';
+import { CertArchivo } from './models/certArchivo.model.js';
+import { CertAuditoriaRespuesta } from './models/certAuditoriaRespuesta.model.js';
 import { CajaMenorGasto } from './models/cajaMenorGasto.model.js';
 import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
 import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
@@ -278,6 +285,18 @@ export const setupAssociations = () => {
   RegistroCajaNacional.belongsTo(CajaNacional, { foreignKey: 'cajaNacionalId', as: 'caja' });
   RegistroCajaNacional.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
   CajaMenor.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
+  CertChecklistItem.belongsTo(CertNorma, { foreignKey: 'normaId', as: 'norma' });
+  CertNorma.hasMany(CertChecklistItem, { foreignKey: 'normaId', as: 'items' });
+  CertCertificado.belongsTo(CertNorma, { foreignKey: 'normaId', as: 'norma' });
+  CertCertificado.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  CertAuditoria.belongsTo(CertNorma, { foreignKey: 'normaId', as: 'norma' });
+  CertAuditoria.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  CertAuditoria.hasMany(CertAuditoriaRespuesta, { foreignKey: 'auditoriaId', as: 'respuestas' });
+  CertAuditoria.hasMany(CertHallazgo, { foreignKey: 'auditoriaId', as: 'hallazgos' });
+  CertHallazgo.belongsTo(CertAuditoria, { foreignKey: 'auditoriaId', as: 'auditoria' });
+  CertHallazgo.belongsTo(CertChecklistItem, { foreignKey: 'itemId', as: 'item' });
+  CertHallazgo.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
+  CertHallazgo.belongsTo(User, { foreignKey: 'cerradoPorId', as: 'cerradoPor' });
   CajaMenor.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
   CajaMenorGasto.belongsTo(CajaMenor, { foreignKey: 'cajaId', as: 'caja' });
   CajaMenorGasto.belongsTo(CajaMenorLegalizacion, { foreignKey: 'legalizacionId', as: 'legalizacion' });
@@ -938,6 +957,13 @@ export {
   CajaNacional,
   RegistroCajaNacional,
   CajaMenor,
+  CertNorma,
+  CertChecklistItem,
+  CertCertificado,
+  CertAuditoria,
+  CertHallazgo,
+  CertArchivo,
+  CertAuditoriaRespuesta,
   CajaMenorGasto,
   CajaMenorLegalizacion,
   CajaMenorSoporte,
