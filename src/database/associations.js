@@ -313,6 +313,7 @@ export const setupAssociations = () => {
   CajaMenorLegalizacion.hasMany(CajaMenorGasto, { foreignKey: 'legalizacionId', as: 'gastos' });
   CajaMenorLegalizacion.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
   CajaMenorLegalizacion.belongsTo(User, { foreignKey: 'reembolsadoPorId', as: 'reembolsadoPor' });
+  CajaMenorLegalizacion.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
   Transportadora.hasMany(Finca, { foreignKey: 'transportadoraId', as: 'fincas' });
   FincaProducto.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
   FincaProducto.belongsTo(Producto, { foreignKey: 'productoId', as: 'producto' });

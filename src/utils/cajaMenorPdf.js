@@ -42,10 +42,11 @@ function datosCaja(doc, caja, y, extra = []) {
 const filasGastos = (gastos) =>
   gastos.map((g, i) => [i + 1, fecha(g.fecha), g.concepto, [g.proveedor, g.nit ? `NIT ${g.nit}` : null].filter(Boolean).join(' · ') || '—', g.numeroFactura || '—', g.soportes?.length ? 'Sí' : 'No', pesos(g.valor)]);
 
-export function generarLegalizacionCajaMenorPdf({ caja, legalizacion, gastos }) {
+export function generarLegalizacionCajaMenorPdf({ caja, legalizacion, gastos, firmas }) {
   const doc = new jsPDF({ unit: 'mm', format: 'letter' });
   encabezado(doc, `Legalización de caja menor N.° ${legalizacion.numero}`, `${caja.nombre} · ${fecha(legalizacion.fecha)}`);
-  let y = datosCaja(doc, caja, 28, [
+  // El responsable que figura es el de la caja cuando se creó la legalización.
+  let y = datosCaja(doc, { ...caja, responsable: { nombre: legalizacion.responsable || caja.responsable?.nombre } }, 28, [
     ['Estado', legalizacion.estado === 'REEMBOLSADA' ? 'Reembolsada' : 'Pendiente de reembolso', 'Elaborada por', legalizacion.creadoPor || '—'],
     ...(legalizacion.reembolsadoEn ? [['Reembolsada', fechaHora(legalizacion.reembolsadoEn), 'Por', legalizacion.reembolsadoPor || '—']] : []),
     ...(legalizacion.observacion ? [['Observación', legalizacion.observacion, '', '']] : []),
@@ -68,7 +69,22 @@ export function generarLegalizacionCajaMenorPdf({ caja, legalizacion, gastos }) 
     y = 40;
   }
   doc.setFontSize(9);
-  for (const [x, rotulo, nombreFirma] of [[14, 'Elaboró (responsable de la caja)', caja.responsable?.nombre || ''], [114, 'Aprobó / reembolsó', legalizacion.reembolsadoPor || '']]) {
+  for (const [x, rotulo, nombreFirma, imagen] of [
+    [14, 'Elaboró (responsable de la caja)', legalizacion.responsable || caja.responsable?.nombre || '', firmas?.responsable],
+    [114, 'Aprobó / reembolsó', legalizacion.reembolsadoPor || '', firmas?.reembolso],
+  ]) {
+    // Firma guardada del usuario encima de la línea, en una caja de 60 × 20 mm conservando su proporción.
+    if (imagen) {
+      try {
+        const p = doc.getImageProperties(imagen);
+        const esc = Math.min(60 / p.width, 20 / p.height);
+        const w = p.width * esc;
+        const h = p.height * esc;
+        doc.addImage(imagen, p.fileType || 'PNG', x + (82 - w) / 2, y - h - 1, w, h);
+      } catch {
+        // imagen dañada: queda solo la línea
+      }
+    }
     doc.line(x, y, x + 82, y);
     doc.text(nombreFirma, x, y + 5);
     doc.setTextColor(100);

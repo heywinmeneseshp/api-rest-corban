@@ -6,6 +6,21 @@ import { cajaMenorCatalogoService } from './cajaMenorCatalogo.service.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { cargarSoportesCajaMenor, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 
+// Firma guardada del usuario (Drive) como data URL para el PDF; sin firma o si falla Drive, null (queda la línea vacía).
+async function firmaDataUrl(userId) {
+  if (!userId) return null;
+  try {
+    const u = await User.findByPk(userId, { attributes: ['id', 'firmaDriveId'] });
+    if (!u?.firmaDriveId) return null;
+    const { stream, mimeType } = await descargarArchivoDeDrive(u.firmaDriveId);
+    const partes = [];
+    for await (const p of stream) partes.push(p);
+    return `data:${mimeType || 'image/png'};base64,${Buffer.concat(partes).toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
 // Caja menor: fondo fijo en efectivo asignado a un usuario responsable.
 // - Quien tiene `caja_menor.administrar` crea las cajas (Maestros), ve todas y marca las legalizaciones como reembolsadas.
 // - El responsable solo ve sus cajas: registra gastos con soportes y los agrupa en legalizaciones para pedir el reembolso.
@@ -123,6 +138,7 @@ const legalizacionDto = (l) => ({
   cantidadGastos: l.gastos?.length ?? undefined,
   creadoPor: nombre(l.creador),
   reembolsadoPor: nombre(l.reembolsadoPor),
+  responsable: nombre(l.responsable),
   reembolsadoEn: l.reembolsadoEn,
   createdAt: l.createdAt,
 });
@@ -456,6 +472,7 @@ export const cajaMenorService = {
         { model: CajaMenorGasto, as: 'gastos', attributes: ['id'] },
         { model: User, as: 'creador', attributes: USUARIO_ATTRS },
         { model: User, as: 'reembolsadoPor', attributes: USUARIO_ATTRS },
+        { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
       ],
       order: [['numero', 'DESC']],
     });
@@ -478,6 +495,7 @@ export const cajaMenorService = {
           fecha: fecha || new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10),
           total: r2(gastos.reduce((s, g) => s + Number(g.valor), 0)),
           observacion: observacion?.trim() || null,
+          responsableId: caja.responsableId,
           createdBy: user.id,
         },
         { transaction },
@@ -494,6 +512,7 @@ export const cajaMenorService = {
         { model: CajaMenorGasto, as: 'gastos', include: [{ model: CajaMenorSoporte, as: 'soportes' }] },
         { model: User, as: 'creador', attributes: USUARIO_ATTRS },
         { model: User, as: 'reembolsadoPor', attributes: USUARIO_ATTRS },
+        { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
       ],
       order: [[{ model: CajaMenorGasto, as: 'gastos' }, 'fecha', 'ASC']],
     });
@@ -523,7 +542,13 @@ export const cajaMenorService = {
   // Datos para el PDF de una legalización.
   async datosPdfLegalizacion(uuid, user) {
     const { leg, caja } = await this.legalizacionAccesible(uuid, user);
-    return { caja: cajaDto(caja, (await resumenes([caja.id])).get(caja.id)), legalizacion: legalizacionDto(leg), gastos: (leg.gastos || []).map(gastoDto) };
+    const [firmaResponsable, firmaReembolso] = await Promise.all([firmaDataUrl(leg.responsableId ?? caja.responsableId), firmaDataUrl(leg.reembolsadoPorId)]);
+    return {
+      caja: cajaDto(caja, (await resumenes([caja.id])).get(caja.id)),
+      legalizacion: legalizacionDto(leg),
+      gastos: (leg.gastos || []).map(gastoDto),
+      firmas: { responsable: firmaResponsable, reembolso: firmaReembolso },
+    };
   },
 
   // Datos para el reporte de movimientos de un período.
