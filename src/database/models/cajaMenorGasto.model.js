@@ -16,6 +16,7 @@ CajaMenorGasto.init(
     nit: { type: DataTypes.STRING(30), allowNull: true },
     numeroFactura: { type: DataTypes.STRING(50), allowNull: true, field: 'numero_factura' },
     valor: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
+    observacion: { type: DataTypes.STRING(500), allowNull: true },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },

@@ -75,6 +75,7 @@ const gastoDto = (g) => ({
   nit: g.nit,
   numeroFactura: g.numeroFactura,
   valor: r2(g.valor),
+  observacion: g.observacion,
   conceptos: [...(g.conceptos || [])].sort((a, b) => a.orden - b.orden).map((c) => ({ concepto: c.concepto, cantidad: Number(c.cantidad), valorUnitario: r2(c.valorUnitario ?? c.valor), valor: r2(c.valor) })),
   legalizacion: g.legalizacion ? { uuid: g.legalizacion.uuid, numero: g.legalizacion.numero, estado: g.legalizacion.estado } : null,
   soportes: (g.soportes || []).map(soporteDto),
@@ -283,6 +284,7 @@ export const cajaMenorService = {
       proveedor: prov.proveedor,
       nit: prov.nit,
       numeroFactura: payload.numeroFactura?.trim() || null,
+      observacion: payload.observacion?.trim() || null,
       valor: r2(payload.valor),
       createdBy: user.id,
     });
@@ -311,7 +313,7 @@ export const cajaMenorService = {
       });
       payload = { ...payload, proveedor: prov.proveedor, nit: prov.nit };
     }
-    for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
+    for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura', 'observacion']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
     if (payload.valor !== undefined) data.valor = r2(payload.valor);
     await sequelize.transaction(async (transaction) => {
       await gasto.update(data, { transaction });
