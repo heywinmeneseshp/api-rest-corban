@@ -58,7 +58,13 @@ export const cajaMenorCatalogoService = {
     if (!nombre && !nitN) return { proveedor: null, nit: null };
     if (nitN) {
       const porNit = await proveedorConNit(nitN, null, transaction);
-      if (porNit) return { proveedor: porNit.nombre, nit: nitN };
+      if (porNit) {
+        // Un NIT = un proveedor: no se acepta otro nombre con un NIT que ya existe.
+        if (nombre && nombre.toLowerCase() !== porNit.nombre.toLowerCase()) {
+          throw ApiError.conflict(`El NIT ${nitN} ya es del proveedor «${porNit.nombre}». Escoge ese proveedor o corrige el NIT.`);
+        }
+        return { proveedor: porNit.nombre, nit: nitN };
+      }
       if (!nombre) throw ApiError.badRequest('Escribe el nombre del proveedor de ese NIT');
     }
     const porNombre = await Proveedor.findOne({ where: { nombre }, paranoid: false, transaction });
