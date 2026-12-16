@@ -158,13 +158,14 @@ export const uploadComunicadoAdjuntos = multer({
 export default uploadBulkFile;
 
 // Fotos, cartas de autorización e informes (PDF) de una orden de mantenimiento: hasta 10 archivos de 15 MB, directo a Google Drive.
-const ALLOWED_MANTENIMIENTO_MIME = [...ALLOWED_IMAGE_MIME, 'application/pdf'];
+// Evidencias de mantenimiento: fotos, PDF y videos cortos (p. ej. la prueba de funcionamiento del equipo).
+const ALLOWED_MANTENIMIENTO_MIME = [...ALLOWED_IMAGE_MIME, 'application/pdf', 'video/mp4', 'video/quicktime', 'video/3gpp', 'video/webm'];
 export const uploadAdjuntosMantenimiento = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024, files: 10 },
+  limits: { fileSize: 60 * 1024 * 1024, files: 10 },
   fileFilter: (_req, file, cb) => {
     if (ALLOWED_MANTENIMIENTO_MIME.includes(file.mimetype)) cb(null, true);
-    else cb(Object.assign(new Error('Formato no soportado. Usa imágenes (JPG, PNG, WEBP, HEIC) o PDF'), { statusCode: 400 }));
+    else cb(Object.assign(new Error('Formato no soportado. Usa imágenes (JPG, PNG, WEBP, HEIC), PDF o video (MP4, MOV)'), { statusCode: 400 }));
   },
 }).array('archivos', 10);
 
