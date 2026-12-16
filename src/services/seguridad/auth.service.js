@@ -46,7 +46,11 @@ const buildTokenPair = async (user, { impersonatedBy } = {}) => {
     ? ALL_PERMISSION_CODES
     : await roleRepository.findPermissionCodesByRoleIds(roleIds);
   // Caja menor: quien tiene una caja activa asignada ve el módulo (solo sus cajas), sin depender de su rol.
-  const tieneCajaMenor = !esAdmin && (await CajaMenor.count({ where: { responsableId: user.id, estado: true } })) > 0;
+  // Caja menor: la ve quien es responsable o usuario autorizado de una caja activa.
+  const tieneCajaMenor =
+    !esAdmin &&
+    ((await CajaMenor.count({ where: { responsableId: user.id, estado: true } })) > 0 ||
+      (await CajaMenor.count({ where: { estado: true }, include: [{ model: User, as: 'usuarios', where: { id: user.id }, attributes: [], through: { attributes: [] } }] })) > 0);
   const permissions = tieneCajaMenor ? [...new Set([...permisosRol, PERMISSIONS.MENU_CAJA_MENOR])] : permisosRol;
 
   // Fincas asignadas al usuario (para restringir qué datos puede ver/crear

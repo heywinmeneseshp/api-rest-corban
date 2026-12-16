@@ -1,6 +1,6 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { CajaMenor, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
+import { CajaMenor, CajaMenorUsuario, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { cajaMenorCatalogoService } from './cajaMenorCatalogo.service.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
@@ -16,15 +16,39 @@ const nombre = (u) => (u ? [u.nombre, u.apellido].filter(Boolean).join(' ') || u
 const esGestor = (user) => (user?.permissions || []).includes(PERMISSIONS.CAJA_MENOR_ADMINISTRAR);
 const USUARIO_ATTRS = ['id', 'uuid', 'nombre', 'apellido', 'usuario', 'email'];
 
+// Puede manejar la caja: quien la administra, su responsable o un usuario autorizado de la caja.
+async function puedeOperar(caja, user) {
+  if (!caja) return false;
+  if (esGestor(user) || caja.responsableId === user.id) return true;
+  return (await CajaMenorUsuario.count({ where: { cajaId: caja.id, userId: user.id } })) > 0;
+}
+
+/** Ids de las cajas que el usuario maneja como autorizado (no como responsable). */
+async function cajasAutorizadas(userId) {
+  return (await CajaMenorUsuario.findAll({ where: { userId }, attributes: ['cajaId'] })).map((x) => x.cajaId);
+}
+
+async function guardarUsuarios(caja, usuarioUuids) {
+  if (usuarioUuids === undefined) return;
+  const users = usuarioUuids.length ? await User.findAll({ where: { uuid: { [Op.in]: usuarioUuids } }, attributes: ['id'] }) : [];
+  if (users.length !== new Set(usuarioUuids).size) throw ApiError.badRequest('Alguno de los usuarios no existe');
+  const ids = users.map((u) => u.id).filter((id) => id !== caja.responsableId);
+  await sequelize.transaction(async (transaction) => {
+    await CajaMenorUsuario.destroy({ where: { cajaId: caja.id }, transaction });
+    if (ids.length) await CajaMenorUsuario.bulkCreate(ids.map((userId) => ({ cajaId: caja.id, userId })), { transaction });
+  });
+}
+
 async function cajaAccesible(uuid, user, { soloActiva = false } = {}) {
   const caja = await CajaMenor.findOne({
     where: { uuid },
     include: [
       { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
+      { model: User, as: 'usuarios', attributes: USUARIO_ATTRS, through: { attributes: [] } },
       { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre', 'codigo'] },
     ],
   });
-  if (!caja || (!esGestor(user) && caja.responsableId !== user.id)) throw ApiError.notFound('Caja menor no encontrada');
+  if (!(await puedeOperar(caja, user))) throw ApiError.notFound('Caja menor no encontrada');
   if (soloActiva && !caja.estado) throw ApiError.badRequest('La caja menor está inactiva');
   return caja;
 }
@@ -58,6 +82,7 @@ const cajaDto = (c, res) => {
     montoFondo: r2(c.montoFondo),
     estado: c.estado,
     responsable: c.responsable ? { uuid: c.responsable.uuid, nombre: nombre(c.responsable) } : null,
+    usuarios: (c.usuarios || []).map((u) => ({ uuid: u.uuid, nombre: nombre(u) })),
     finca: c.finca ? { uuid: c.finca.uuid, nombre: c.finca.nombre } : null,
     gastado,
     sinLegalizar,
@@ -107,7 +132,7 @@ async function gastoAccesible(uuid, user, { editable = false } = {}) {
   const gasto = await CajaMenorGasto.findOne({ where: { uuid }, include: INCLUDE_GASTO });
   if (!gasto) throw ApiError.notFound('Gasto no encontrado');
   const caja = await CajaMenor.findByPk(gasto.cajaId);
-  if (!caja || (!esGestor(user) && caja.responsableId !== user.id)) throw ApiError.notFound('Gasto no encontrado');
+  if (!(await puedeOperar(caja, user))) throw ApiError.notFound('Gasto no encontrado');
   if (editable && gasto.legalizacionId) throw ApiError.badRequest(`El gasto ya está en la legalización N.° ${gasto.legalizacion?.numero}: quítala primero para cambiarlo`);
   return { gasto, caja };
 }
@@ -172,6 +197,7 @@ export const cajaMenorService = {
     const cajas = await CajaMenor.findAll({
       include: [
         { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
+        { model: User, as: 'usuarios', attributes: USUARIO_ATTRS, through: { attributes: [] } },
         { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'] },
       ],
       order: [['nombre', 'ASC']],
@@ -195,6 +221,7 @@ export const cajaMenorService = {
       estado: payload.estado ?? true,
       createdBy: actorId,
     });
+    await guardarUsuarios(c, payload.usuarioUuids);
     return { uuid: c.uuid };
   },
 
@@ -220,6 +247,9 @@ export const cajaMenorService = {
     if (payload.montoFondo !== undefined) data.montoFondo = payload.montoFondo;
     if (payload.estado !== undefined) data.estado = payload.estado;
     await caja.update(data);
+    // Si cambia el responsable y estaba como autorizado, se quita de los autorizados (ya es el responsable).
+    if (payload.usuarioUuids !== undefined) await guardarUsuarios(caja, payload.usuarioUuids);
+    else if (data.responsableId) await CajaMenorUsuario.destroy({ where: { cajaId: caja.id, userId: data.responsableId } });
     return { uuid: caja.uuid };
   },
 
@@ -234,11 +264,13 @@ export const cajaMenorService = {
 
   // ---------- Operación ----------
   async misCajas(user) {
-    const where = esGestor(user) ? {} : { responsableId: user.id, estado: true };
+    const autorizadas = esGestor(user) ? [] : await cajasAutorizadas(user.id);
+    const where = esGestor(user) ? {} : { estado: true, [Op.or]: [{ responsableId: user.id }, ...(autorizadas.length ? [{ id: { [Op.in]: autorizadas } }] : [])] };
     const cajas = await CajaMenor.findAll({
       where,
       include: [
         { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
+        { model: User, as: 'usuarios', attributes: USUARIO_ATTRS, through: { attributes: [] } },
         { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'] },
       ],
       order: [['estado', 'DESC'], ['nombre', 'ASC']],

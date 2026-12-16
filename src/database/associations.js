@@ -85,6 +85,7 @@ import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
 import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
 import { CajaMenorGastoConcepto } from './models/cajaMenorGastoConcepto.model.js';
 import { CajaMenorConcepto } from './models/cajaMenorConcepto.model.js';
+import { CajaMenorUsuario } from './models/cajaMenorUsuario.model.js';
 import { FincaProducto } from './models/fincaProducto.model.js';
 import { Motivo } from './models/motivo.model.js';
 import { MovimientoInventario } from './models/movimientoInventario.model.js';
@@ -287,6 +288,7 @@ export const setupAssociations = () => {
   RegistroCajaNacional.belongsTo(CajaNacional, { foreignKey: 'cajaNacionalId', as: 'caja' });
   RegistroCajaNacional.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
   CajaMenor.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
+  CajaMenor.belongsToMany(User, { through: CajaMenorUsuario, foreignKey: 'cajaId', otherKey: 'userId', as: 'usuarios' });
   CertChecklistItem.belongsTo(CertNorma, { foreignKey: 'normaId', as: 'norma' });
   CertNorma.hasMany(CertChecklistItem, { foreignKey: 'normaId', as: 'items' });
   CertCertificado.belongsTo(CertNorma, { foreignKey: 'normaId', as: 'norma' });
@@ -972,6 +974,7 @@ export {
   CajaMenorSoporte,
   CajaMenorGastoConcepto,
   CajaMenorConcepto,
+  CajaMenorUsuario,
   FincaProducto,
   Role,
   Permiso,

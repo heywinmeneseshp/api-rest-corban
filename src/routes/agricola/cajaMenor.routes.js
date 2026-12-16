@@ -29,6 +29,7 @@ const enviarPdf = (res, doc, nombre) => {
 const caja = {
   nombre: Joi.string().trim().max(120),
   responsableUuid: uuid,
+  usuarioUuids: Joi.array().max(50).items(uuid),
   fincaUuid: uuid.allow(null, ''),
   montoFondo: Joi.number().positive().precision(2),
   estado: Joi.boolean(),
