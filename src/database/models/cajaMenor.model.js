@@ -1,0 +1,23 @@
+import { DataTypes, Model } from 'sequelize';
+import { sequelize } from '../connection.js';
+
+// Caja menor: fondo fijo en efectivo asignado a un usuario responsable (opcionalmente de una finca).
+export class CajaMenor extends Model {}
+
+CajaMenor.init(
+  {
+    id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+    uuid: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, allowNull: false, unique: true },
+    nombre: { type: DataTypes.STRING(120), allowNull: false },
+    responsableId: { type: DataTypes.INTEGER, allowNull: false, field: 'responsable_id' },
+    fincaId: { type: DataTypes.INTEGER, allowNull: true, field: 'finca_id' },
+    montoFondo: { type: DataTypes.DECIMAL(14, 2), allowNull: false, field: 'monto_fondo' },
+    estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
+    updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
+    deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },
+  },
+  { sequelize, modelName: 'CajaMenor', tableName: 'cajas_menores', underscored: true, timestamps: true, paranoid: true },
+);
+
+export default CajaMenor;

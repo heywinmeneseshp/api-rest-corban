@@ -72,6 +72,10 @@ import { AlmacenPrecintoEvento } from './models/almacenPrecintoEvento.model.js';
 import { Transportadora } from './models/transportadora.model.js';
 import { CajaNacional } from './models/cajaNacional.model.js';
 import { RegistroCajaNacional } from './models/registroCajaNacional.model.js';
+import { CajaMenor } from './models/cajaMenor.model.js';
+import { CajaMenorGasto } from './models/cajaMenorGasto.model.js';
+import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
+import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
 import { FincaProducto } from './models/fincaProducto.model.js';
 import { Motivo } from './models/motivo.model.js';
 import { MovimientoInventario } from './models/movimientoInventario.model.js';
@@ -273,6 +277,16 @@ export const setupAssociations = () => {
   RegistroCajaNacional.belongsTo(Semana, { foreignKey: 'semanaId', as: 'semana' });
   RegistroCajaNacional.belongsTo(CajaNacional, { foreignKey: 'cajaNacionalId', as: 'caja' });
   RegistroCajaNacional.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
+  CajaMenor.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
+  CajaMenor.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  CajaMenorGasto.belongsTo(CajaMenor, { foreignKey: 'cajaId', as: 'caja' });
+  CajaMenorGasto.belongsTo(CajaMenorLegalizacion, { foreignKey: 'legalizacionId', as: 'legalizacion' });
+  CajaMenorGasto.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
+  CajaMenorGasto.hasMany(CajaMenorSoporte, { foreignKey: 'gastoId', as: 'soportes' });
+  CajaMenorLegalizacion.belongsTo(CajaMenor, { foreignKey: 'cajaId', as: 'caja' });
+  CajaMenorLegalizacion.hasMany(CajaMenorGasto, { foreignKey: 'legalizacionId', as: 'gastos' });
+  CajaMenorLegalizacion.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
+  CajaMenorLegalizacion.belongsTo(User, { foreignKey: 'reembolsadoPorId', as: 'reembolsadoPor' });
   Transportadora.hasMany(Finca, { foreignKey: 'transportadoraId', as: 'fincas' });
   FincaProducto.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
   FincaProducto.belongsTo(Producto, { foreignKey: 'productoId', as: 'producto' });
@@ -923,6 +937,10 @@ export {
   Transportadora,
   CajaNacional,
   RegistroCajaNacional,
+  CajaMenor,
+  CajaMenorGasto,
+  CajaMenorLegalizacion,
+  CajaMenorSoporte,
   FincaProducto,
   Role,
   Permiso,

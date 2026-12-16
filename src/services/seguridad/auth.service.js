@@ -2,6 +2,7 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { sequelize } from '../../database/connection.js';
 import { User } from '../../database/models/user.model.js';
+import { CajaMenor } from '../../database/models/cajaMenor.model.js';
 import { userRepository } from '../../repositories/seguridad/user.repository.js';
 import { roleRepository } from '../../repositories/seguridad/role.repository.js';
 import { authRepository } from '../../repositories/seguridad/auth.repository.js';
@@ -41,9 +42,12 @@ const buildTokenPair = async (user, { impersonatedBy } = {}) => {
   const roleNames = (user.roles || []).map((r) => r.nombre);
   const roleIds = (user.roles || []).map((r) => r.id);
   const esAdmin = roleNames.includes(ROLES.ADMINISTRADOR);
-  const permissions = esAdmin
+  const permisosRol = esAdmin
     ? ALL_PERMISSION_CODES
     : await roleRepository.findPermissionCodesByRoleIds(roleIds);
+  // Caja menor: quien tiene una caja activa asignada ve el módulo (solo sus cajas), sin depender de su rol.
+  const tieneCajaMenor = !esAdmin && (await CajaMenor.count({ where: { responsableId: user.id, estado: true } })) > 0;
+  const permissions = tieneCajaMenor ? [...new Set([...permisosRol, PERMISSIONS.MENU_CAJA_MENOR])] : permisosRol;
 
   // Fincas asignadas al usuario (para restringir qué datos puede ver/crear
   // /editar). Administrador se salta esta restricción por completo (igual

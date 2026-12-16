@@ -36,6 +36,7 @@ export const PERMISOS_CATALOGO = [
       },
       { nombre: 'Productos', acceso: 'menu.maestros.productos', filas: [crud('producto')] },
       { nombre: 'Cajas nacionales', acceso: 'menu.maestros.cajas_nacionales', filas: [crud('caja_nacional')] },
+      { nombre: 'Cajas menores', acceso: 'menu.maestros.cajas_menores', filas: [], especiales: [especial('caja_menor.administrar', 'Crear, editar y reembolsar cajas menores (ve todas)')] },
       { nombre: 'Transportadoras', acceso: 'menu.maestros.transportadoras', filas: [crud('transportadora', ['ver'])], especiales: [especial('transportadora.sincronizar', 'Sincronizar con Logística')] },
       { nombre: 'Grupos de finca', acceso: 'menu.maestros.grupos_finca', filas: [crud('grupo_finca')] },
       { nombre: 'Zonas', acceso: 'menu.maestros.zonas', filas: [crud('zona')] },

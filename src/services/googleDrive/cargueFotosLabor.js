@@ -356,6 +356,40 @@ export async function cargarAdjuntosMantenimiento({ equipoCodigo, ordenNumero },
   }
 }
 
+const MODULO_CAJA_MENOR = 'Caja_Menor';
+
+// Soportes (fotos o PDF de facturas) de un gasto de caja menor. Jerarquía: GOOGLE_DRIVE_FOLDER / Caja_Menor / {caja} / {caja}_{fecha}_{n}.ext
+export async function cargarSoportesCajaMenor({ cajaNombre, fecha }, archivos) {
+  if (!archivos?.length) throw new Error('No hay archivos para subir');
+  const drive = getDrive();
+  const identificador = normalizarTexto(cajaNombre) || 'caja_menor';
+  try {
+    const carpetaModuloId = await obtenerCarpetaModulo(MODULO_CAJA_MENOR);
+    const subcarpetaId = await obtenerOCrearCarpeta(identificador, carpetaModuloId);
+    const subidos = [];
+    const sello = String(fecha || new Date().toISOString().slice(0, 10)).replace(/-/g, '');
+    let contador = 1;
+    for (const archivo of archivos) {
+      if (!archivo.buffer?.length) continue;
+      const extension = path.extname(archivo.originalname || '').toLowerCase() || '.jpg';
+      const nombreArchivo = `${identificador}_${sello}_${Date.now().toString(36)}${contador}${extension}`;
+      const creado = await drive.files.create({
+        resource: { name: nombreArchivo, parents: [subcarpetaId] },
+        media: { mimeType: archivo.mimetype || 'application/octet-stream', body: Readable.from(archivo.buffer) },
+        fields: 'id, webViewLink',
+        supportsAllDrives: true,
+      });
+      subidos.push({ idDrive: creado.data.id, urlDrive: creado.data.webViewLink, nombreOriginal: archivo.originalname, mime: archivo.mimetype });
+      contador += 1;
+    }
+    if (subidos.length === 0) throw new Error('Ninguno de los archivos recibidos tenía contenido válido');
+    return { archivos: subidos };
+  } catch (error) {
+    logger.error('Error al subir soportes de caja menor a Google Drive', { message: error.message });
+    throw normalizarErrorGoogleDrive(error);
+  }
+}
+
 const MODULO_FIRMAS = 'Firmas_Usuarios';
 
 // Sube la firma (PNG) de un usuario. Jerarquía en Drive: GOOGLE_DRIVE_FOLDER / Firmas_Usuarios / firma_{usuario}_{fecha}.png

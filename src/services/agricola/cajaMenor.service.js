@@ -1,0 +1,381 @@
+import { Op } from 'sequelize';
+import { sequelize } from '../../database/connection.js';
+import { CajaMenor, CajaMenorGasto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
+import { ApiError } from '../../utils/ApiError.js';
+import { PERMISSIONS } from '../../constants/permissions.constants.js';
+import { cargarSoportesCajaMenor, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
+
+// Caja menor: fondo fijo en efectivo asignado a un usuario responsable.
+// - Quien tiene `caja_menor.administrar` crea las cajas (Maestros), ve todas y marca las legalizaciones como reembolsadas.
+// - El responsable solo ve sus cajas: registra gastos con soportes y los agrupa en legalizaciones para pedir el reembolso.
+// Saldo = fondo − gastos aún no reembolsados (sueltos o en una legalización PENDIENTE). Al reembolsar, el fondo se repone.
+
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+const nombre = (u) => (u ? [u.nombre, u.apellido].filter(Boolean).join(' ') || u.usuario || u.email : null);
+const esGestor = (user) => (user?.permissions || []).includes(PERMISSIONS.CAJA_MENOR_ADMINISTRAR);
+const USUARIO_ATTRS = ['id', 'uuid', 'nombre', 'apellido', 'usuario', 'email'];
+
+async function cajaAccesible(uuid, user, { soloActiva = false } = {}) {
+  const caja = await CajaMenor.findOne({
+    where: { uuid },
+    include: [
+      { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
+      { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre', 'codigo'] },
+    ],
+  });
+  if (!caja || (!esGestor(user) && caja.responsableId !== user.id)) throw ApiError.notFound('Caja menor no encontrada');
+  if (soloActiva && !caja.estado) throw ApiError.badRequest('La caja menor está inactiva');
+  return caja;
+}
+
+// Gastos que todavía descuentan del fondo (sin legalización o con una pendiente).
+const condicionNoReembolsado = {
+  [Op.or]: [{ legalizacionId: null }, { '$legalizacion.estado$': 'PENDIENTE' }],
+};
+
+async function resumenes(cajaIds) {
+  if (!cajaIds.length) return new Map();
+  const filas = await CajaMenorGasto.findAll({
+    where: { cajaId: { [Op.in]: cajaIds }, ...condicionNoReembolsado },
+    include: [{ model: CajaMenorLegalizacion, as: 'legalizacion', attributes: [], required: false }],
+    attributes: [
+      'cajaId',
+      [sequelize.fn('SUM', sequelize.col('CajaMenorGasto.valor')), 'gastado'],
+      [sequelize.fn('SUM', sequelize.literal('CASE WHEN `CajaMenorGasto`.`legalizacion_id` IS NULL THEN `CajaMenorGasto`.`valor` ELSE 0 END')), 'sinLegalizar'],
+    ],
+    group: ['CajaMenorGasto.caja_id'],
+    raw: true,
+  });
+  return new Map(filas.map((f) => [f.cajaId, { gastado: r2(f.gastado), sinLegalizar: r2(f.sinLegalizar) }]));
+}
+
+const cajaDto = (c, res) => {
+  const { gastado = 0, sinLegalizar = 0 } = res || {};
+  return {
+    uuid: c.uuid,
+    nombre: c.nombre,
+    montoFondo: r2(c.montoFondo),
+    estado: c.estado,
+    responsable: c.responsable ? { uuid: c.responsable.uuid, nombre: nombre(c.responsable) } : null,
+    finca: c.finca ? { uuid: c.finca.uuid, nombre: c.finca.nombre } : null,
+    gastado,
+    sinLegalizar,
+    porReembolsar: r2(gastado - sinLegalizar),
+    saldo: r2(Number(c.montoFondo) - gastado),
+  };
+};
+
+const soporteDto = (s) => ({ uuid: s.uuid, nombre: s.nombreOriginal, mime: s.mime, urlDrive: s.urlDrive });
+const gastoDto = (g) => ({
+  uuid: g.uuid,
+  fecha: g.fecha,
+  concepto: g.concepto,
+  proveedor: g.proveedor,
+  nit: g.nit,
+  numeroFactura: g.numeroFactura,
+  valor: r2(g.valor),
+  legalizacion: g.legalizacion ? { uuid: g.legalizacion.uuid, numero: g.legalizacion.numero, estado: g.legalizacion.estado } : null,
+  soportes: (g.soportes || []).map(soporteDto),
+  registradoPor: nombre(g.creador),
+  createdAt: g.createdAt,
+});
+const legalizacionDto = (l) => ({
+  uuid: l.uuid,
+  numero: l.numero,
+  fecha: l.fecha,
+  total: r2(l.total),
+  estado: l.estado,
+  observacion: l.observacion,
+  cantidadGastos: l.gastos?.length ?? undefined,
+  creadoPor: nombre(l.creador),
+  reembolsadoPor: nombre(l.reembolsadoPor),
+  reembolsadoEn: l.reembolsadoEn,
+  createdAt: l.createdAt,
+});
+
+const INCLUDE_GASTO = [
+  { model: CajaMenorLegalizacion, as: 'legalizacion', attributes: ['id', 'uuid', 'numero', 'estado'], required: false },
+  { model: CajaMenorSoporte, as: 'soportes', required: false },
+  { model: User, as: 'creador', attributes: USUARIO_ATTRS, required: false },
+];
+
+async function gastoAccesible(uuid, user, { editable = false } = {}) {
+  const gasto = await CajaMenorGasto.findOne({ where: { uuid }, include: INCLUDE_GASTO });
+  if (!gasto) throw ApiError.notFound('Gasto no encontrado');
+  const caja = await CajaMenor.findByPk(gasto.cajaId);
+  if (!caja || (!esGestor(user) && caja.responsableId !== user.id)) throw ApiError.notFound('Gasto no encontrado');
+  if (editable && gasto.legalizacionId) throw ApiError.badRequest(`El gasto ya está en la legalización N.° ${gasto.legalizacion?.numero}: quítala primero para cambiarlo`);
+  return { gasto, caja };
+}
+
+function validarGasto(d) {
+  if (!(Number(d.valor) > 0)) throw ApiError.badRequest('El valor del gasto debe ser mayor que 0');
+  if (!d.concepto?.trim()) throw ApiError.badRequest('Escribe el concepto del gasto');
+}
+
+async function subirSoportes(caja, gasto, archivos, actorId) {
+  if (!archivos?.length) return;
+  let subidos;
+  try {
+    subidos = await cargarSoportesCajaMenor({ cajaNombre: caja.nombre, fecha: gasto.fecha }, archivos);
+  } catch (err) {
+    throw ApiError.badRequest(`No se pudieron subir los soportes a Google Drive: ${err.message}`);
+  }
+  await CajaMenorSoporte.bulkCreate(
+    subidos.archivos.map((a) => ({ gastoId: gasto.id, idDrive: a.idDrive, urlDrive: a.urlDrive, nombreOriginal: a.nombreOriginal, mime: a.mime, createdBy: actorId })),
+  );
+}
+
+export const cajaMenorService = {
+  // ---------- Maestro ----------
+  async listarMaestro() {
+    const cajas = await CajaMenor.findAll({
+      include: [
+        { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
+        { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'] },
+      ],
+      order: [['nombre', 'ASC']],
+    });
+    const res = await resumenes(cajas.map((c) => c.id));
+    return cajas.map((c) => cajaDto(c, res.get(c.id)));
+  },
+
+  async crear(payload, actorId) {
+    const responsable = await User.findOne({ where: { uuid: payload.responsableUuid } });
+    if (!responsable) throw ApiError.badRequest('El usuario responsable no existe');
+    const finca = payload.fincaUuid ? await Finca.findOne({ where: { uuid: payload.fincaUuid } }) : null;
+    if (payload.fincaUuid && !finca) throw ApiError.badRequest('La finca no existe');
+    const existe = await CajaMenor.findOne({ where: { nombre: payload.nombre.trim() } });
+    if (existe) throw ApiError.conflict(`Ya existe una caja menor llamada "${payload.nombre.trim()}"`);
+    const c = await CajaMenor.create({
+      nombre: payload.nombre.trim(),
+      responsableId: responsable.id,
+      fincaId: finca?.id ?? null,
+      montoFondo: payload.montoFondo,
+      estado: payload.estado ?? true,
+      createdBy: actorId,
+    });
+    return { uuid: c.uuid };
+  },
+
+  async editar(uuid, payload, actorId) {
+    const caja = await CajaMenor.findOne({ where: { uuid } });
+    if (!caja) throw ApiError.notFound('Caja menor no encontrada');
+    const data = { updatedBy: actorId };
+    if (payload.nombre !== undefined) {
+      const existe = await CajaMenor.findOne({ where: { nombre: payload.nombre.trim(), id: { [Op.ne]: caja.id } } });
+      if (existe) throw ApiError.conflict(`Ya existe una caja menor llamada "${payload.nombre.trim()}"`);
+      data.nombre = payload.nombre.trim();
+    }
+    if (payload.responsableUuid !== undefined) {
+      const responsable = await User.findOne({ where: { uuid: payload.responsableUuid } });
+      if (!responsable) throw ApiError.badRequest('El usuario responsable no existe');
+      data.responsableId = responsable.id;
+    }
+    if (payload.fincaUuid !== undefined) {
+      const finca = payload.fincaUuid ? await Finca.findOne({ where: { uuid: payload.fincaUuid } }) : null;
+      if (payload.fincaUuid && !finca) throw ApiError.badRequest('La finca no existe');
+      data.fincaId = finca?.id ?? null;
+    }
+    if (payload.montoFondo !== undefined) data.montoFondo = payload.montoFondo;
+    if (payload.estado !== undefined) data.estado = payload.estado;
+    await caja.update(data);
+    return { uuid: caja.uuid };
+  },
+
+  async eliminar(uuid, actorId) {
+    const caja = await CajaMenor.findOne({ where: { uuid } });
+    if (!caja) throw ApiError.notFound('Caja menor no encontrada');
+    const res = (await resumenes([caja.id])).get(caja.id);
+    if (res?.gastado > 0) throw ApiError.badRequest('La caja tiene gastos sin reembolsar: reembólsalos o desactívala en vez de eliminarla');
+    await caja.update({ deletedBy: actorId });
+    await caja.destroy();
+  },
+
+  // ---------- Operación ----------
+  async misCajas(user) {
+    const where = esGestor(user) ? {} : { responsableId: user.id, estado: true };
+    const cajas = await CajaMenor.findAll({
+      where,
+      include: [
+        { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
+        { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'] },
+      ],
+      order: [['estado', 'DESC'], ['nombre', 'ASC']],
+    });
+    const res = await resumenes(cajas.map((c) => c.id));
+    return { esGestor: esGestor(user), cajas: cajas.map((c) => cajaDto(c, res.get(c.id))) };
+  },
+
+  async detalle(uuid, user) {
+    const caja = await cajaAccesible(uuid, user);
+    return cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
+  },
+
+  async listarGastos(uuid, query, user) {
+    const caja = await cajaAccesible(uuid, user);
+    const where = { cajaId: caja.id };
+    if (query.desde || query.hasta) where.fecha = { ...(query.desde ? { [Op.gte]: query.desde } : {}), ...(query.hasta ? { [Op.lte]: query.hasta } : {}) };
+    if (query.estado === 'SIN_LEGALIZAR') where.legalizacionId = null;
+    if (query.estado === 'LEGALIZADO') where.legalizacionId = { [Op.ne]: null };
+    const gastos = await CajaMenorGasto.findAll({ where, include: INCLUDE_GASTO, order: [['fecha', 'DESC'], ['id', 'DESC']] });
+    return gastos.map(gastoDto);
+  },
+
+  async crearGasto(uuid, payload, archivos, user) {
+    const caja = await cajaAccesible(uuid, user, { soloActiva: true });
+    validarGasto(payload);
+    const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
+    if (Number(payload.valor) > saldo + 0.001) throw ApiError.badRequest(`El gasto supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
+    const gasto = await CajaMenorGasto.create({
+      cajaId: caja.id,
+      fecha: payload.fecha,
+      concepto: payload.concepto.trim(),
+      proveedor: payload.proveedor?.trim() || null,
+      nit: payload.nit?.trim() || null,
+      numeroFactura: payload.numeroFactura?.trim() || null,
+      valor: r2(payload.valor),
+      createdBy: user.id,
+    });
+    await subirSoportes(caja, gasto, archivos, user.id);
+    const creado = await CajaMenorGasto.findByPk(gasto.id, { include: INCLUDE_GASTO });
+    return gastoDto(creado);
+  },
+
+  async editarGasto(gastoUuid, payload, user) {
+    const { gasto, caja } = await gastoAccesible(gastoUuid, user, { editable: true });
+    const nuevo = { ...gasto.toJSON(), ...payload };
+    validarGasto(nuevo);
+    if (payload.valor !== undefined) {
+      const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
+      if (Number(payload.valor) - Number(gasto.valor) > saldo + 0.001) throw ApiError.badRequest(`El nuevo valor supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
+    }
+    const data = { updatedBy: user.id };
+    for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
+    if (payload.valor !== undefined) data.valor = r2(payload.valor);
+    await gasto.update(data);
+    return gastoDto(await CajaMenorGasto.findByPk(gasto.id, { include: INCLUDE_GASTO }));
+  },
+
+  async eliminarGasto(gastoUuid, user) {
+    const { gasto } = await gastoAccesible(gastoUuid, user, { editable: true });
+    await gasto.update({ deletedBy: user.id });
+    await gasto.destroy();
+  },
+
+  async agregarSoportes(gastoUuid, archivos, user) {
+    const { gasto, caja } = await gastoAccesible(gastoUuid, user);
+    if (!archivos?.length) throw ApiError.badRequest('Adjunta al menos un archivo');
+    await subirSoportes(caja, gasto, archivos, user.id);
+    return gastoDto(await CajaMenorGasto.findByPk(gasto.id, { include: INCLUDE_GASTO }));
+  },
+
+  async eliminarSoporte(soporteUuid, user) {
+    const s = await CajaMenorSoporte.findOne({ where: { uuid: soporteUuid } });
+    if (!s) throw ApiError.notFound('Soporte no encontrado');
+    const g = await CajaMenorGasto.findByPk(s.gastoId);
+    await gastoAccesible(g?.uuid, user, { editable: true });
+    await eliminarFotoDeDrive(s.idDrive).catch(() => {});
+    await s.destroy();
+  },
+
+  async descargarSoporte(soporteUuid, user) {
+    const s = await CajaMenorSoporte.findOne({ where: { uuid: soporteUuid } });
+    if (!s) throw ApiError.notFound('Soporte no encontrado');
+    const g = await CajaMenorGasto.findByPk(s.gastoId);
+    await gastoAccesible(g?.uuid, user);
+    const archivo = await descargarArchivoDeDrive(s.idDrive);
+    return { ...archivo, nombre: s.nombreOriginal, mime: s.mime };
+  },
+
+  // ---------- Legalizaciones ----------
+  async listarLegalizaciones(uuid, user) {
+    const caja = await cajaAccesible(uuid, user);
+    const filas = await CajaMenorLegalizacion.findAll({
+      where: { cajaId: caja.id },
+      include: [
+        { model: CajaMenorGasto, as: 'gastos', attributes: ['id'] },
+        { model: User, as: 'creador', attributes: USUARIO_ATTRS },
+        { model: User, as: 'reembolsadoPor', attributes: USUARIO_ATTRS },
+      ],
+      order: [['numero', 'DESC']],
+    });
+    return filas.map(legalizacionDto);
+  },
+
+  // Agrupa en una legalización los gastos indicados (o todos los que están sin legalizar).
+  async crearLegalizacion(uuid, { gastoUuids, observacion, fecha }, user) {
+    const caja = await cajaAccesible(uuid, user);
+    return sequelize.transaction(async (transaction) => {
+      const where = { cajaId: caja.id, legalizacionId: null, ...(gastoUuids?.length ? { uuid: { [Op.in]: gastoUuids } } : {}) };
+      const gastos = await CajaMenorGasto.findAll({ where, transaction, lock: transaction.LOCK.UPDATE });
+      if (!gastos.length) throw ApiError.badRequest('No hay gastos sin legalizar para incluir');
+      if (gastoUuids?.length && gastos.length !== gastoUuids.length) throw ApiError.badRequest('Algunos gastos ya están legalizados o no son de esta caja');
+      const ultimo = await CajaMenorLegalizacion.max('numero', { where: { cajaId: caja.id }, paranoid: false, transaction });
+      const leg = await CajaMenorLegalizacion.create(
+        {
+          cajaId: caja.id,
+          numero: (ultimo || 0) + 1,
+          fecha: fecha || new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10),
+          total: r2(gastos.reduce((s, g) => s + Number(g.valor), 0)),
+          observacion: observacion?.trim() || null,
+          createdBy: user.id,
+        },
+        { transaction },
+      );
+      await CajaMenorGasto.update({ legalizacionId: leg.id }, { where: { id: { [Op.in]: gastos.map((g) => g.id) } }, transaction });
+      return { uuid: leg.uuid, numero: leg.numero };
+    });
+  },
+
+  async legalizacionAccesible(uuid, user) {
+    const leg = await CajaMenorLegalizacion.findOne({
+      where: { uuid },
+      include: [
+        { model: CajaMenorGasto, as: 'gastos', include: [{ model: CajaMenorSoporte, as: 'soportes' }] },
+        { model: User, as: 'creador', attributes: USUARIO_ATTRS },
+        { model: User, as: 'reembolsadoPor', attributes: USUARIO_ATTRS },
+      ],
+      order: [[{ model: CajaMenorGasto, as: 'gastos' }, 'fecha', 'ASC']],
+    });
+    if (!leg) throw ApiError.notFound('Legalización no encontrada');
+    const caja = await cajaAccesible((await CajaMenor.findByPk(leg.cajaId))?.uuid, user);
+    return { leg, caja };
+  },
+
+  // Quita una legalización pendiente: sus gastos vuelven a quedar sin legalizar.
+  async anularLegalizacion(uuid, user) {
+    const { leg } = await this.legalizacionAccesible(uuid, user);
+    if (leg.estado !== 'PENDIENTE') throw ApiError.badRequest('Una legalización reembolsada no se puede quitar');
+    await sequelize.transaction(async (transaction) => {
+      await CajaMenorGasto.update({ legalizacionId: null }, { where: { legalizacionId: leg.id }, transaction });
+      await leg.update({ deletedBy: user.id }, { transaction });
+      await leg.destroy({ transaction });
+    });
+  },
+
+  async reembolsar(uuid, user) {
+    const { leg } = await this.legalizacionAccesible(uuid, user);
+    if (leg.estado !== 'PENDIENTE') throw ApiError.badRequest('La legalización ya fue reembolsada');
+    await leg.update({ estado: 'REEMBOLSADA', reembolsadoPorId: user.id, reembolsadoEn: new Date(), updatedBy: user.id });
+    return legalizacionDto(leg);
+  },
+
+  // Datos para el PDF de una legalización.
+  async datosPdfLegalizacion(uuid, user) {
+    const { leg, caja } = await this.legalizacionAccesible(uuid, user);
+    return { caja: cajaDto(caja, (await resumenes([caja.id])).get(caja.id)), legalizacion: legalizacionDto(leg), gastos: (leg.gastos || []).map(gastoDto) };
+  },
+
+  // Datos para el reporte de movimientos de un período.
+  async datosReporte(uuid, query, user) {
+    const caja = await this.detalle(uuid, user);
+    const gastos = await this.listarGastos(uuid, query, user);
+    const legalizaciones = (await this.listarLegalizaciones(uuid, user)).filter(
+      (l) => (!query.desde || l.fecha >= query.desde) && (!query.hasta || l.fecha <= query.hasta),
+    );
+    return { caja, gastos: gastos.reverse(), legalizaciones, desde: query.desde || null, hasta: query.hasta || null };
+  },
+};
+
+export default cajaMenorService;

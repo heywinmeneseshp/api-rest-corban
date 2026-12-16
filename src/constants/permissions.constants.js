@@ -327,6 +327,10 @@ export const PERMISSIONS = {
   REGISTRO_CAJA_NACIONAL_CREAR: 'registro_caja_nacional.crear',
   REGISTRO_CAJA_NACIONAL_ELIMINAR: 'registro_caja_nacional.eliminar',
   MENU_CAJA_NACIONAL: 'menu.caja_nacional',
+  CAJA_MENOR_ADMINISTRAR: 'caja_menor.administrar',
+  MENU_MAESTROS_CAJAS_MENORES: 'menu.maestros.cajas_menores',
+  // Virtual: no se asigna a roles; lo agrega el token a quien tiene una caja menor asignada (y el admin lo tiene por tener todos).
+  MENU_CAJA_MENOR: 'menu.caja_menor',
   // Asistencia por reconocimiento facial. `marcar` = solo a sí mismo; `marcar_cuadrilla` = a cualquier colaborador de sus fincas.
   ASISTENCIA_VER: 'asistencia.ver',
   ASISTENCIA_MARCAR: 'asistencia.marcar',
@@ -680,6 +684,8 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.REGISTRO_CAJA_NACIONAL_CREAR, nombre: 'Registrar cajas nacionales' },
   { codigo: PERMISSIONS.REGISTRO_CAJA_NACIONAL_ELIMINAR, nombre: 'Eliminar registros de caja nacional' },
   { codigo: PERMISSIONS.MENU_CAJA_NACIONAL, nombre: 'Ver ítem de menú Caja nacional' },
+  { codigo: PERMISSIONS.CAJA_MENOR_ADMINISTRAR, nombre: 'Administrar cajas menores (maestro, ver todas y reembolsar)' },
+  { codigo: PERMISSIONS.MENU_MAESTROS_CAJAS_MENORES, nombre: 'Ver submenú Cajas menores (maestro)' },
   { codigo: PERMISSIONS.ASISTENCIA_VER, nombre: 'Ver asistencia' },
   { codigo: PERMISSIONS.ASISTENCIA_MARCAR, nombre: 'Marcar asistencia con rostro (ve solo lo propio)' },
   { codigo: PERMISSIONS.ASISTENCIA_MARCAR_CUADRILLA, nombre: 'Marcar asistencia de la cuadrilla' },

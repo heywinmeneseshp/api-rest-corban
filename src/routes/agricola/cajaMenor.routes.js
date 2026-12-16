@@ -1,0 +1,121 @@
+import { Router } from 'express';
+import Joi from 'joi';
+import { auth } from '../../middlewares/auth.middleware.js';
+import { permission } from '../../middlewares/permission.middleware.js';
+import { validate } from '../../middlewares/validate.middleware.js';
+import { uploadSoportesCajaMenor } from '../../middlewares/upload.middleware.js';
+import { PERMISSIONS } from '../../constants/permissions.constants.js';
+import { cajaMenorService } from '../../services/agricola/cajaMenor.service.js';
+import { generarLegalizacionCajaMenorPdf, generarReporteCajaMenorPdf } from '../../utils/cajaMenorPdf.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { ApiResponse } from '../../utils/ApiResponse.js';
+import { ApiError } from '../../utils/ApiError.js';
+
+// Caja menor. El acceso de operación se valida en el servicio (responsable de la caja o `caja_menor.administrar`);
+// el maestro (crear/editar/eliminar cajas) y el reembolso exigen `caja_menor.administrar`.
+const router = Router();
+const uuid = Joi.string().guid({ version: ['uuidv4', 'uuidv1'] });
+const fechaYmd = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/);
+const conUuid = (body = Joi.object({}), query = Joi.object({})) => validate(Joi.object({ params: Joi.object({ uuid: uuid.required() }), query, body }));
+const sinNada = (body = Joi.object({})) => validate(Joi.object({ params: Joi.object({}), query: Joi.object({}), body }));
+const admin = permission(PERMISSIONS.CAJA_MENOR_ADMINISTRAR);
+const enviarPdf = (res, doc, nombre) => {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${nombre}"`);
+  res.send(Buffer.from(doc.output('arraybuffer')));
+};
+
+const caja = {
+  nombre: Joi.string().trim().max(120),
+  responsableUuid: uuid,
+  fincaUuid: uuid.allow(null, ''),
+  montoFondo: Joi.number().positive().precision(2),
+  estado: Joi.boolean(),
+};
+const gasto = {
+  fecha: fechaYmd,
+  concepto: Joi.string().trim().max(255),
+  proveedor: Joi.string().trim().max(150).allow('', null),
+  nit: Joi.string().trim().max(30).allow('', null),
+  numeroFactura: Joi.string().trim().max(50).allow('', null),
+  valor: Joi.number().positive().precision(2),
+};
+const filtros = Joi.object({ desde: fechaYmd, hasta: fechaYmd, estado: Joi.string().valid('SIN_LEGALIZAR', 'LEGALIZADO') });
+
+// ---------- Maestro ----------
+router.get('/maestro', auth, admin, asyncHandler(async (_req, res) => {
+  ApiResponse.send(res, { message: 'Cajas menores', data: await cajaMenorService.listarMaestro() });
+}));
+router.post('/', auth, admin, sinNada(Joi.object({ ...caja, nombre: caja.nombre.required(), responsableUuid: caja.responsableUuid.required(), montoFondo: caja.montoFondo.required() })), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { statusCode: 201, message: 'Caja menor creada', data: await cajaMenorService.crear(req.body, req.user.id) });
+}));
+router.put('/:uuid', auth, admin, conUuid(Joi.object(caja).min(1)), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Caja menor actualizada', data: await cajaMenorService.editar(req.params.uuid, req.body, req.user.id) });
+}));
+router.delete('/:uuid', auth, admin, conUuid(), asyncHandler(async (req, res) => {
+  await cajaMenorService.eliminar(req.params.uuid, req.user.id);
+  ApiResponse.send(res, { message: 'Caja menor eliminada' });
+}));
+
+// ---------- Gastos y soportes ----------
+router.put('/gastos/:uuid', auth, conUuid(Joi.object(gasto).min(1)), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Gasto actualizado', data: await cajaMenorService.editarGasto(req.params.uuid, req.body, req.user) });
+}));
+router.delete('/gastos/:uuid', auth, conUuid(), asyncHandler(async (req, res) => {
+  await cajaMenorService.eliminarGasto(req.params.uuid, req.user);
+  ApiResponse.send(res, { message: 'Gasto eliminado' });
+}));
+router.post('/gastos/:uuid/soportes', auth, uploadSoportesCajaMenor, asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Soportes agregados', data: await cajaMenorService.agregarSoportes(req.params.uuid, req.files, req.user) });
+}));
+router.delete('/soportes/:uuid', auth, conUuid(), asyncHandler(async (req, res) => {
+  await cajaMenorService.eliminarSoporte(req.params.uuid, req.user);
+  ApiResponse.send(res, { message: 'Soporte eliminado' });
+}));
+router.get('/soportes/:uuid/archivo', auth, conUuid(), asyncHandler(async (req, res) => {
+  const a = await cajaMenorService.descargarSoporte(req.params.uuid, req.user);
+  res.setHeader('Content-Type', a.mime || a.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(a.nombre || 'soporte')}"`);
+  a.stream.pipe(res);
+}));
+
+// ---------- Legalizaciones ----------
+router.delete('/legalizaciones/:uuid', auth, conUuid(), asyncHandler(async (req, res) => {
+  await cajaMenorService.anularLegalizacion(req.params.uuid, req.user);
+  ApiResponse.send(res, { message: 'Legalización quitada; sus gastos quedan sin legalizar' });
+}));
+router.post('/legalizaciones/:uuid/reembolsar', auth, admin, conUuid(), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Legalización reembolsada', data: await cajaMenorService.reembolsar(req.params.uuid, req.user) });
+}));
+router.get('/legalizaciones/:uuid/pdf', auth, conUuid(), asyncHandler(async (req, res) => {
+  const d = await cajaMenorService.datosPdfLegalizacion(req.params.uuid, req.user);
+  enviarPdf(res, generarLegalizacionCajaMenorPdf(d), `Legalizacion-${d.legalizacion.numero}.pdf`);
+}));
+
+// ---------- Cajas (operación) ----------
+router.get('/', auth, asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Mis cajas menores', data: await cajaMenorService.misCajas(req.user) });
+}));
+router.get('/:uuid', auth, conUuid(), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Caja menor', data: await cajaMenorService.detalle(req.params.uuid, req.user) });
+}));
+router.get('/:uuid/gastos', auth, conUuid(Joi.object({}), filtros), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Gastos de caja menor', data: await cajaMenorService.listarGastos(req.params.uuid, req.query, req.user) });
+}));
+router.post('/:uuid/gastos', auth, uploadSoportesCajaMenor, asyncHandler(async (req, res) => {
+  const { error, value } = Joi.object({ ...gasto, fecha: gasto.fecha.required(), concepto: gasto.concepto.required(), valor: gasto.valor.required() }).validate(req.body, { stripUnknown: true });
+  if (error) throw ApiError.badRequest(error.details[0].message);
+  ApiResponse.send(res, { statusCode: 201, message: 'Gasto registrado', data: await cajaMenorService.crearGasto(req.params.uuid, value, req.files, req.user) });
+}));
+router.get('/:uuid/legalizaciones', auth, conUuid(), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Legalizaciones', data: await cajaMenorService.listarLegalizaciones(req.params.uuid, req.user) });
+}));
+router.post('/:uuid/legalizaciones', auth, conUuid(Joi.object({ gastoUuids: Joi.array().items(uuid), observacion: Joi.string().max(255).allow('', null), fecha: fechaYmd })), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { statusCode: 201, message: 'Legalización creada', data: await cajaMenorService.crearLegalizacion(req.params.uuid, req.body, req.user) });
+}));
+router.get('/:uuid/reporte/pdf', auth, conUuid(Joi.object({}), filtros), asyncHandler(async (req, res) => {
+  const d = await cajaMenorService.datosReporte(req.params.uuid, req.query, req.user);
+  enviarPdf(res, generarReporteCajaMenorPdf(d), `Caja-menor-${d.caja.nombre.replace(/[^\w-]+/g, '_')}.pdf`);
+}));
+
+export default router;

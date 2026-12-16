@@ -177,3 +177,13 @@ export const uploadFotoSello = multer({
     else cb(Object.assign(new Error('La foto del sello debe ser una imagen (JPG, PNG, WEBP o HEIC)'), { statusCode: 400 }));
   },
 }).array('foto', 3);
+
+// Soportes de un gasto de caja menor (fotos o PDF de la factura): hasta 5 archivos de 15 MB en el campo `soportes`.
+export const uploadSoportesCajaMenor = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 5 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_MANTENIMIENTO_MIME.includes(file.mimetype)) cb(null, true);
+    else cb(Object.assign(new Error('Formato no soportado. Usa imágenes (JPG, PNG, WEBP, HEIC) o PDF'), { statusCode: 400 }));
+  },
+}).array('soportes', 5);
