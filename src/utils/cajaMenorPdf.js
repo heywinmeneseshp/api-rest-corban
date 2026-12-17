@@ -25,7 +25,7 @@ function encabezado(doc, titulo, subtitulo) {
 function datosCaja(doc, caja, y, extra = []) {
   const filas = [
     ['Caja', caja.nombre, 'Responsable', caja.responsable?.nombre || '—'],
-    ['Finca', caja.finca?.nombre || '—', 'Fondo', pesos(caja.montoFondo)],
+    ['Fondo', pesos(caja.montoFondo), '', ''],
     ...extra,
   ];
   autoTable(doc, {
