@@ -127,7 +127,7 @@ export const mailService = {
   // a ser el destinatario principal (así el aviso igual llega a alguien en
   // vez de perderse en silencio). Si ninguno de los dos tiene nada, no se
   // manda nada.
-  async sendAvisoCargueLabor({ destinatarios, cc, fincaNombre, semanaCodigo, fecha }) {
+  async sendAvisoCargueLabor({ destinatarios, cc, fincaNombre, semanaCodigo, fecha, visitaUuid = null }) {
     const usaCcComoPrincipal = !destinatarios?.length && !!cc?.length;
     const destinatariosFinales = destinatarios?.length ? destinatarios : cc;
     if (!destinatariosFinales?.length) return;
@@ -149,7 +149,7 @@ export const mailService = {
             Por favor ingresa al sistema y revísala, marcando la revisión correspondiente.
           </p>
           <table role="presentation" style="width: 100%;"><tr><td align="center">
-            <a href="${APP_URL}/sanidad-vegetal/labores" style="background: linear-gradient(135deg, #166534 0%, #22a35e 100%); color: #fff; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-size: 15px; font-weight: 600; display: inline-block;">Ver evaluación</a>
+            <a href="${APP_URL}/sanidad-vegetal/labores${visitaUuid ? `?visita=${encodeURIComponent(visitaUuid)}` : ''}" style="background: linear-gradient(135deg, #166534 0%, #22a35e 100%); color: #fff; padding: 12px 32px; border-radius: 8px; text-decoration: none; font-size: 15px; font-weight: 600; display: inline-block;">Ver evaluación</a>
           </td></tr></table>
         </div>
         <div style="background: #f9fafb; padding: 16px 32px; text-align: center; border-top: 1px solid #e5e7eb;">

@@ -402,6 +402,7 @@ export const laborCulturalService = {
             fincaNombre: fincaNombre || fincaUuid,
             semanaCodigo: semanaCodigo || '—',
             fecha,
+            visitaUuid,
           });
         })
         .catch((error) => {
