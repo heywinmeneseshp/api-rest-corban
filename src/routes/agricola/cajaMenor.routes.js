@@ -31,6 +31,7 @@ const caja = {
   nombre: Joi.string().trim().max(120),
   responsableUuid: uuid,
   usuarioUuids: Joi.array().max(50).items(uuid),
+  consecutivoInicial: Joi.number().integer().min(1).max(999999),
   correosDestino: Joi.array().max(30).items(Joi.string().trim().email({ tlds: { allow: false } })),
   fincaUuid: uuid.allow(null, ''),
   montoFondo: Joi.number().positive().precision(2),

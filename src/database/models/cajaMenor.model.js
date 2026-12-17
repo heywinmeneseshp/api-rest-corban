@@ -13,6 +13,8 @@ CajaMenor.init(
     fincaId: { type: DataTypes.INTEGER, allowNull: true, field: 'finca_id' },
     montoFondo: { type: DataTypes.DECIMAL(14, 2), allowNull: false, field: 'monto_fondo' },
     // Correos (separados por coma) a los que se envía el PDF de las legalizaciones.
+    // Número con que empieza el consecutivo de las legalizaciones de la caja.
+    consecutivoInicial: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1, field: 'consecutivo_inicial' },
     correosDestino: { type: DataTypes.TEXT, allowNull: true, field: 'correos_destino' },
     estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },

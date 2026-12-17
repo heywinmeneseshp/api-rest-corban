@@ -127,6 +127,7 @@ const cajaDto = (c, res) => {
     usuarios: (c.usuarios || []).map((u) => ({ uuid: u.uuid, nombre: nombre(u) })),
     finca: c.finca ? { uuid: c.finca.uuid, nombre: c.finca.nombre } : null,
     correosDestino: listaCorreos(c.correosDestino),
+    consecutivoInicial: c.consecutivoInicial ?? 1,
     gastado,
     sinLegalizar,
     porReembolsar: r2(gastado - sinLegalizar),
@@ -299,6 +300,7 @@ export const cajaMenorService = {
       fincaId: finca?.id ?? null,
       montoFondo: payload.montoFondo,
       estado: payload.estado ?? true,
+      consecutivoInicial: payload.consecutivoInicial || 1,
       correosDestino: payload.correosDestino !== undefined ? listaCorreos(payload.correosDestino.join(',')).join(', ') || null : null,
       createdBy: actorId,
     });
@@ -327,6 +329,7 @@ export const cajaMenorService = {
     }
     if (payload.montoFondo !== undefined) data.montoFondo = payload.montoFondo;
     if (payload.estado !== undefined) data.estado = payload.estado;
+    if (payload.consecutivoInicial !== undefined) data.consecutivoInicial = payload.consecutivoInicial;
     if (payload.correosDestino !== undefined) data.correosDestino = listaCorreos(payload.correosDestino.join(',')).join(', ') || null;
     await caja.update(data);
     // Si cambia el responsable y estaba como autorizado, se quita de los autorizados (ya es el responsable).
@@ -522,7 +525,8 @@ export const cajaMenorService = {
       const leg = await CajaMenorLegalizacion.create(
         {
           cajaId: caja.id,
-          numero: (ultimo || 0) + 1,
+          // Sigue el último número de la caja, pero nunca por debajo del consecutivo inicial configurado.
+          numero: Math.max((ultimo || 0) + 1, caja.consecutivoInicial || 1),
           fecha: fecha || new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10),
           total: r2(gastos.reduce((s, g) => s + Number(g.valor), 0)),
           observacion: observacion?.trim() || null,
