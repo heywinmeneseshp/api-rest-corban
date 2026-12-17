@@ -28,6 +28,8 @@ Equipo.init(
     configuracion: { type: DataTypes.STRING(300), allowNull: true },
     horometro: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     kilometraje: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+    // Lectura que usa el equipo: KM, HORAS, AMBOS o NINGUNA (p. ej. una planta eléctrica sin horómetro).
+    medicion: { type: DataTypes.STRING(10), allowNull: false, defaultValue: 'AMBOS' },
     responsableId: { type: DataTypes.INTEGER, allowNull: true, field: 'responsable_id' },
     observaciones: { type: DataTypes.TEXT, allowNull: true },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
