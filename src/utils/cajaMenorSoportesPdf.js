@@ -6,7 +6,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 const VERDE = rgb(22 / 255, 101 / 255, 52 / 255);
 const CARTA = [612, 792];
 const MARGEN = 36;
-const ALTO_CAB = 46;
+const ALTO_CAB = 48; // banda (38) + separación
 
 const pesos = (n) => `$ ${Number(n || 0).toLocaleString('es-CO', { maximumFractionDigits: 2 })}`;
 const fecha = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
@@ -21,16 +21,21 @@ export async function anexarSoportesLegalizacion(pdfBase, gastosConSoportes) {
   const pagina = (g, i, total, s, j, nSop, parte = '') => {
     const p = doc.addPage(CARTA);
     const [w, h] = CARTA;
-    p.drawRectangle({ x: MARGEN, y: h - MARGEN - ALTO_CAB + 8, width: w - MARGEN * 2, height: ALTO_CAB - 8, color: VERDE });
-    p.drawText(limpio(`Soporte del gasto ${i + 1} de ${total}${nSop > 1 ? ` · archivo ${j + 1} de ${nSop}` : ''}${parte}`), { x: MARGEN + 8, y: h - MARGEN - 8, size: 10, font: negrita, color: rgb(1, 1, 1) });
-    const doc2 = g.tipoDocumento === 'CUENTA_COBRO' ? 'Cuenta de cobro' : 'Factura';
-    p.drawText(limpio(`${fecha(g.fecha)} · ${g.proveedor || 'Sin proveedor'}${g.nit ? ` (NIT ${g.nit})` : ''} · ${doc2} ${g.numeroFactura || 's/n'} · ${pesos(g.valor)}`).slice(0, 120), {
-      x: MARGEN + 8,
-      y: h - MARGEN - 22,
-      size: 8.5,
-      font: normal,
-      color: rgb(1, 1, 1),
-    });
+    const ancho = w - MARGEN * 2;
+    const tope = h - MARGEN;
+    const blanco = rgb(1, 1, 1);
+    const suave = rgb(0.82, 0.93, 0.85);
+    // Banda verde: a la izquierda el gasto y el documento; a la derecha el valor y la página del soporte.
+    p.drawRectangle({ x: MARGEN, y: tope - 38, width: ancho, height: 38, color: VERDE });
+    const docTxt = g.tipoDocumento === 'CUENTA_COBRO' ? 'Cuenta de cobro' : 'Factura';
+    const titulo = limpio(`Soporte del gasto ${i + 1} de ${total} · ${docTxt} ${g.numeroFactura || 's/n'}`);
+    p.drawText(titulo, { x: MARGEN + 10, y: tope - 16, size: 11, font: negrita, color: blanco });
+    const sub = limpio(`${fecha(g.fecha)}  ·  ${g.proveedor || 'Sin proveedor'}${g.nit ? `  ·  NIT ${g.nit}` : ''}`).slice(0, 95);
+    p.drawText(sub, { x: MARGEN + 10, y: tope - 30, size: 8.5, font: normal, color: suave });
+    const valor = limpio(pesos(g.valor));
+    p.drawText(valor, { x: MARGEN + ancho - 10 - negrita.widthOfTextAtSize(valor, 13), y: tope - 17, size: 13, font: negrita, color: blanco });
+    const pie = limpio([nSop > 1 ? `Archivo ${j + 1} de ${nSop}` : '', parte.replace(/^ · /, '')].filter(Boolean).join(' · '));
+    if (pie) p.drawText(pie, { x: MARGEN + ancho - 10 - normal.widthOfTextAtSize(pie, 8), y: tope - 30, size: 8, font: normal, color: suave });
     p.drawText(limpio(s.nombre || '').slice(0, 110), { x: MARGEN, y: MARGEN - 14, size: 7, font: normal, color: rgb(0.45, 0.45, 0.45) });
     return { p, area: { x: MARGEN, y: MARGEN, w: w - MARGEN * 2, h: h - MARGEN * 2 - ALTO_CAB } };
   };
@@ -56,7 +61,7 @@ export async function anexarSoportesLegalizacion(pdfBase, gastosConSoportes) {
           const n = origen.getPageCount();
           const embebidas = await doc.embedPdf(origen, [...Array(n).keys()]);
           embebidas.forEach((emb, k) => {
-            const { p, area } = pagina(g, i, total, s, j, archivos.length, n > 1 ? ` · página ${k + 1} de ${n}` : '');
+            const { p, area } = pagina(g, i, total, s, j, archivos.length, n > 1 ? ` · Página ${k + 1} de ${n}` : '');
             p.drawPage(emb, encajar(emb.width, emb.height, area));
           });
         } else if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png') {
