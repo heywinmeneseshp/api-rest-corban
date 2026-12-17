@@ -17,6 +17,8 @@ CajaMenorLegalizacion.init(
     reembolsadoPorId: { type: DataTypes.INTEGER, allowNull: true, field: 'reembolsado_por_id' },
     // Responsable de la caja al crear la legalización (no cambia si después se cambia el de la caja).
     responsableId: { type: DataTypes.INTEGER, allowNull: true, field: 'responsable_id' },
+    correoEnviadoEn: { type: DataTypes.DATE, allowNull: true, field: 'correo_enviado_en' },
+    correoEnviadoPorId: { type: DataTypes.INTEGER, allowNull: true, field: 'correo_enviado_por_id' },
     reembolsadoEn: { type: DataTypes.DATE, allowNull: true, field: 'reembolsado_en' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },

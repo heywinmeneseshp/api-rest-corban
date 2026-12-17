@@ -4,6 +4,7 @@ import { CajaMenor, CajaMenorUsuario, CajaMenorGastoRetencion, CajaMenorGasto, C
 import { ApiError } from '../../utils/ApiError.js';
 import { cajaMenorCatalogoService } from './cajaMenorCatalogo.service.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
+import { mailService } from '../sistema/mail.service.js';
 import { cargarSoportesCajaMenor, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 
 // Archivos de los soportes de cada gasto (descargados de Drive) para anexarlos al PDF de la legalización.
@@ -112,6 +113,9 @@ async function resumenes(cajaIds) {
   return new Map(filas.map((f) => [f.cajaId, { gastado: r2(f.gastado), sinLegalizar: r2(f.sinLegalizar) }]));
 }
 
+// Correos guardados como texto separado por comas / punto y coma / saltos de línea.
+const listaCorreos = (t) => [...new Set(String(t || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+
 const cajaDto = (c, res) => {
   const { gastado = 0, sinLegalizar = 0 } = res || {};
   return {
@@ -122,6 +126,7 @@ const cajaDto = (c, res) => {
     responsable: c.responsable ? { uuid: c.responsable.uuid, nombre: nombre(c.responsable) } : null,
     usuarios: (c.usuarios || []).map((u) => ({ uuid: u.uuid, nombre: nombre(u) })),
     finca: c.finca ? { uuid: c.finca.uuid, nombre: c.finca.nombre } : null,
+    correosDestino: listaCorreos(c.correosDestino),
     gastado,
     sinLegalizar,
     porReembolsar: r2(gastado - sinLegalizar),
@@ -163,6 +168,7 @@ const legalizacionDto = (l) => ({
   reembolsadoPor: nombre(l.reembolsadoPor),
   responsable: nombre(l.responsable),
   reembolsadoEn: l.reembolsadoEn,
+  correoEnviadoEn: l.correoEnviadoEn || null,
   createdAt: l.createdAt,
 });
 
@@ -293,6 +299,7 @@ export const cajaMenorService = {
       fincaId: finca?.id ?? null,
       montoFondo: payload.montoFondo,
       estado: payload.estado ?? true,
+      correosDestino: payload.correosDestino !== undefined ? listaCorreos(payload.correosDestino.join(',')).join(', ') || null : null,
       createdBy: actorId,
     });
     await guardarUsuarios(c, payload.usuarioUuids);
@@ -320,6 +327,7 @@ export const cajaMenorService = {
     }
     if (payload.montoFondo !== undefined) data.montoFondo = payload.montoFondo;
     if (payload.estado !== undefined) data.estado = payload.estado;
+    if (payload.correosDestino !== undefined) data.correosDestino = listaCorreos(payload.correosDestino.join(',')).join(', ') || null;
     await caja.update(data);
     // Si cambia el responsable y estaba como autorizado, se quita de los autorizados (ya es el responsable).
     if (payload.usuarioUuids !== undefined) await guardarUsuarios(caja, payload.usuarioUuids);
@@ -542,6 +550,35 @@ export const cajaMenorService = {
     if (!leg) throw ApiError.notFound('Legalización no encontrada');
     const caja = await cajaAccesible((await CajaMenor.findByPk(leg.cajaId))?.uuid, user);
     return { leg, caja };
+  },
+
+  // Envía el PDF de la legalización a los correos de la caja; en copia, el responsable de la caja y sus usuarios autorizados.
+  async enviarLegalizacionCorreo(uuid, user, pdf) {
+    const { leg } = await this.legalizacionAccesible(uuid, user);
+    const caja = await CajaMenor.findByPk(leg.cajaId, {
+      include: [
+        { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
+        { model: User, as: 'usuarios', attributes: USUARIO_ATTRS, through: { attributes: [] } },
+      ],
+    });
+    const para = listaCorreos(caja.correosDestino);
+    if (!para.length) throw ApiError.badRequest('La caja no tiene correos de destino. Agrégalos en Maestros → Cajas menores.');
+    const cc = [...new Set([caja.responsable?.email, ...(caja.usuarios || []).map((u) => u.email)].filter(Boolean).map((e) => e.trim().toLowerCase()))].filter((e) => !para.includes(e));
+    await mailService.sendLegalizacionCajaMenor({
+      destinatarios: para,
+      cc,
+      cajaNombre: caja.nombre,
+      numero: leg.numero,
+      fecha: leg.fecha,
+      total: r2(leg.total),
+      cantidadGastos: leg.gastos?.length || 0,
+      responsable: nombre(caja.responsable),
+      enviadoPor: nombre(await User.findByPk(user.id, { attributes: USUARIO_ATTRS })),
+      pdfBuffer: pdf,
+      pdfNombre: `Legalizacion-${caja.nombre}-${leg.numero}.pdf`.replace(/[^\w.-]+/g, '_'),
+    });
+    await leg.update({ correoEnviadoEn: new Date(), correoEnviadoPorId: user.id });
+    return { para, cc, enviadoEn: leg.correoEnviadoEn };
   },
 
   // Quita una legalización pendiente: sus gastos vuelven a quedar sin legalizar.

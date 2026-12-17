@@ -31,6 +31,7 @@ const caja = {
   nombre: Joi.string().trim().max(120),
   responsableUuid: uuid,
   usuarioUuids: Joi.array().max(50).items(uuid),
+  correosDestino: Joi.array().max(30).items(Joi.string().trim().email({ tlds: { allow: false } })),
   fincaUuid: uuid.allow(null, ''),
   montoFondo: Joi.number().positive().precision(2),
   estado: Joi.boolean(),
@@ -125,10 +126,21 @@ router.delete('/legalizaciones/:uuid', auth, conUuid(), asyncHandler(async (req,
 router.post('/legalizaciones/:uuid/reembolsar', auth, admin, conUuid(), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Legalización reembolsada', data: await cajaMenorService.reembolsar(req.params.uuid, req.user) });
 }));
+// PDF de la legalización con los soportes de cada factura anexos (una página por soporte).
+async function pdfLegalizacion(uuid, user) {
+  const d = await cajaMenorService.datosPdfLegalizacion(uuid, user);
+  return { d, pdf: await anexarSoportesLegalizacion(generarLegalizacionCajaMenorPdf(d).output('arraybuffer'), d.soportes) };
+}
+
+// Envía el PDF por correo a los destinatarios de la caja, con copia al responsable y a los usuarios autorizados.
+router.post('/legalizaciones/:uuid/correo', auth, conUuid(), asyncHandler(async (req, res) => {
+  const { pdf } = await pdfLegalizacion(req.params.uuid, req.user);
+  const r = await cajaMenorService.enviarLegalizacionCorreo(req.params.uuid, req.user, pdf);
+  ApiResponse.send(res, { message: `Correo enviado a ${r.para.join(', ')}${r.cc.length ? ` (copia: ${r.cc.join(', ')})` : ''}`, data: r });
+}));
+
 router.get('/legalizaciones/:uuid/pdf', auth, conUuid(), asyncHandler(async (req, res) => {
-  const d = await cajaMenorService.datosPdfLegalizacion(req.params.uuid, req.user);
-  // Legalización + los soportes de cada factura anexos, una página por soporte.
-  const pdf = await anexarSoportesLegalizacion(generarLegalizacionCajaMenorPdf(d).output('arraybuffer'), d.soportes);
+  const { d, pdf } = await pdfLegalizacion(req.params.uuid, req.user);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="Legalizacion-${d.legalizacion.numero}.pdf"`);
   res.send(pdf);

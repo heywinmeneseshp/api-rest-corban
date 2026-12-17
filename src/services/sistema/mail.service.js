@@ -767,6 +767,52 @@ export const mailService = {
 
   // Comprobante de aplicación de aspersión (ya emitido): PDF (con el mapa del recorrido en la segunda hoja si hay KML) y, si hay,
   // el KMZ del recorrido.
+  // PDF de una legalización de caja menor (con sus soportes) para reembolso.
+  async sendLegalizacionCajaMenor({ destinatarios, cc, cajaNombre, numero, fecha, total, cantidadGastos, responsable, enviadoPor, pdfBuffer, pdfNombre }) {
+    if (!destinatarios?.length) return;
+    const { nombre: marca, nombreHtml: marcaHtml, from } = await obtenerMarca();
+    const valor = `$ ${Number(total || 0).toLocaleString('es-CO', { maximumFractionDigits: 2 })}`;
+    const html = `
+      <div style="font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; max-width: 640px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 12px rgba(0,0,0,.08);">
+        <div style="background: linear-gradient(135deg, #166534 0%, #22a35e 100%); padding: 28px 32px; text-align: center;">
+          <h1 style="color: #fff; margin: 0; font-size: 22px; font-weight: 700;">${marcaHtml}</h1>
+          <p style="color: rgba(255,255,255,.85); margin: 4px 0 0; font-size: 13px;">Caja menor — Legalización para reembolso</p>
+        </div>
+        <div style="padding: 32px;">
+          <p style="margin: 0 0 16px; color: #374151; font-size: 15px; line-height: 1.5;">Estimado(a),</p>
+          <p style="margin: 0 0 20px; color: #374151; font-size: 14px; line-height: 1.5;">
+            Le compartimos la legalización <strong style="color: #166534;">N.° ${escaparHtml(String(numero))}</strong> de la caja menor
+            <strong style="color: #166534;">${escaparHtml(cajaNombre)}</strong>${fecha ? `, del <strong>${formatearFechaLarga(String(fecha).slice(0, 10))}</strong>` : ''}.
+          </p>
+          <table style="width: 100%; border-collapse: collapse; font-size: 14px; color: #374151; margin-bottom: 20px;">
+            <tr><td style="padding: 6px 0; color: #6b7280;">Responsable de la caja</td><td style="padding: 6px 0; text-align: right;"><strong>${escaparHtml(responsable || '—')}</strong></td></tr>
+            <tr><td style="padding: 6px 0; color: #6b7280; border-top: 1px solid #e5e7eb;">Gastos incluidos</td><td style="padding: 6px 0; text-align: right; border-top: 1px solid #e5e7eb;">${escaparHtml(String(cantidadGastos))}</td></tr>
+            <tr><td style="padding: 6px 0; color: #6b7280; border-top: 1px solid #e5e7eb;">Total a reembolsar</td><td style="padding: 6px 0; text-align: right; border-top: 1px solid #e5e7eb; color: #166534; font-size: 16px;"><strong>${escaparHtml(valor)}</strong></td></tr>
+          </table>
+          <p style="margin: 0; color: #374151; font-size: 14px; line-height: 1.5;">Adjunto encontrará el PDF de la legalización con los soportes de cada factura.${enviadoPor ? ` Enviado por ${escaparHtml(enviadoPor)}.` : ''}</p>
+        </div>
+        <div style="background: #f9fafb; padding: 16px 32px; text-align: center; border-top: 1px solid #e5e7eb;">
+          <p style="margin: 0; color: #9ca3af; font-size: 11px;">Este mensaje se generó automáticamente, por favor no respondas a este correo.</p>
+        </div>
+      </div>
+    `;
+    const attachments = [{ filename: pdfNombre || `Legalizacion-${numero}.pdf`, content: pdfBuffer, contentType: 'application/pdf' }];
+    if (!isConfigured || !transporter) {
+      console.log('📧  MAIL SERVICE (no configurado) — legalización de caja menor');
+      console.log(`To:  ${destinatarios.join(', ')}  CC: ${(cc || []).join(', ')}`);
+      console.log(`Adjunto: ${attachments[0].filename} (${pdfBuffer?.length ?? 0} bytes)`);
+      return;
+    }
+    await transporter.sendMail({
+      from,
+      to: destinatarios,
+      cc: cc?.length ? cc : undefined,
+      subject: `${marca} — Legalización de caja menor N.° ${numero}: ${cajaNombre}`,
+      html,
+      attachments,
+    });
+  },
+
   async sendComprobanteAspersion({ destinatarios, cc, numero, fincaNombre, fechaEjecucion, mezclaNombre, hectareas, pdfBuffer, pdfNombre, kmzBuffer = null, kmzNombre = null }) {
     if (!destinatarios?.length) return;
     const { nombre: marca, nombreHtml: marcaHtml, from } = await obtenerMarca();
