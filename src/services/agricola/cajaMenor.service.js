@@ -6,6 +6,29 @@ import { cajaMenorCatalogoService } from './cajaMenorCatalogo.service.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { cargarSoportesCajaMenor, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 
+// Archivos de los soportes de cada gasto (descargados de Drive) para anexarlos al PDF de la legalización.
+async function leerStream(stream) {
+  const partes = [];
+  for await (const p of stream) partes.push(p);
+  return Buffer.concat(partes);
+}
+async function soportesParaPdf(gastos) {
+  const salida = [];
+  for (const g of gastos) {
+    const archivos = [];
+    for (const s of g.soportes || []) {
+      try {
+        const { stream, mimeType } = await descargarArchivoDeDrive(s.idDrive);
+        archivos.push({ nombre: s.nombreOriginal, mime: s.mime || mimeType, urlDrive: s.urlDrive, buffer: await leerStream(stream) });
+      } catch (err) {
+        archivos.push({ nombre: s.nombreOriginal, mime: s.mime, urlDrive: s.urlDrive, error: err.message });
+      }
+    }
+    salida.push({ ...gastoDto(g), archivos });
+  }
+  return salida;
+}
+
 // Firma guardada del usuario (Drive) como data URL para el PDF; sin firma o si falla Drive, null (queda la línea vacía).
 async function firmaDataUrl(userId) {
   if (!userId) return null;
@@ -548,6 +571,8 @@ export const cajaMenorService = {
       legalizacion: legalizacionDto(leg),
       gastos: (leg.gastos || []).map(gastoDto),
       firmas: { responsable: firmaResponsable, reembolso: firmaReembolso },
+      // Soportes de cada gasto, para anexarlos al PDF (una página por soporte).
+      soportes: await soportesParaPdf(leg.gastos || []),
     };
   },
 

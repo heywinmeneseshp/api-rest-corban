@@ -7,6 +7,7 @@ import { uploadSoportesCajaMenor } from '../../middlewares/upload.middleware.js'
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { cajaMenorService } from '../../services/agricola/cajaMenor.service.js';
 import { cajaMenorCatalogoService as catalogo } from '../../services/agricola/cajaMenorCatalogo.service.js';
+import { anexarSoportesLegalizacion } from '../../utils/cajaMenorSoportesPdf.js';
 import { generarLegalizacionCajaMenorPdf, generarReporteCajaMenorPdf } from '../../utils/cajaMenorPdf.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
@@ -126,7 +127,11 @@ router.post('/legalizaciones/:uuid/reembolsar', auth, admin, conUuid(), asyncHan
 }));
 router.get('/legalizaciones/:uuid/pdf', auth, conUuid(), asyncHandler(async (req, res) => {
   const d = await cajaMenorService.datosPdfLegalizacion(req.params.uuid, req.user);
-  enviarPdf(res, generarLegalizacionCajaMenorPdf(d), `Legalizacion-${d.legalizacion.numero}.pdf`);
+  // Legalización + los soportes de cada factura anexos, una página por soporte.
+  const pdf = await anexarSoportesLegalizacion(generarLegalizacionCajaMenorPdf(d).output('arraybuffer'), d.soportes);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="Legalizacion-${d.legalizacion.numero}.pdf"`);
+  res.send(pdf);
 }));
 
 // ---------- Cajas (operación) ----------
