@@ -333,6 +333,7 @@ export const PERMISSIONS = {
   CERTIFICACION_EDITAR: 'certificacion.editar',
   CERTIFICACION_ELIMINAR: 'certificacion.eliminar',
   MENU_CERTIFICACIONES: 'menu.certificaciones',
+  PQR_GESTIONAR: 'pqr.gestionar',
   MENU_MAESTROS_CAJAS_MENORES: 'menu.maestros.cajas_menores',
   // Virtual: no se asigna a roles; lo agrega el token a quien tiene una caja menor asignada (y el admin lo tiene por tener todos).
   MENU_CAJA_MENOR: 'menu.caja_menor',
@@ -694,6 +695,7 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.CERTIFICACION_EDITAR, nombre: 'Editar certificados, auditorías, hallazgos y normas' },
   { codigo: PERMISSIONS.CERTIFICACION_ELIMINAR, nombre: 'Eliminar certificados, auditorías, hallazgos y normas' },
   { codigo: PERMISSIONS.MENU_CERTIFICACIONES, nombre: 'Ver sección Certificaciones y auditorías' },
+  { codigo: PERMISSIONS.PQR_GESTIONAR, nombre: 'Ver y responder todas las PQR' },
   { codigo: PERMISSIONS.CAJA_MENOR_ADMINISTRAR, nombre: 'Administrar cajas menores (maestro, ver todas y reembolsar)' },
   { codigo: PERMISSIONS.MENU_MAESTROS_CAJAS_MENORES, nombre: 'Ver submenú Cajas menores (maestro)' },
   { codigo: PERMISSIONS.ASISTENCIA_VER, nombre: 'Ver asistencia' },

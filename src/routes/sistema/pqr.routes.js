@@ -1,0 +1,35 @@
+import { Router } from 'express';
+import Joi from 'joi';
+import { auth } from '../../middlewares/auth.middleware.js';
+import { validate } from '../../middlewares/validate.middleware.js';
+import { pqrService as s, TIPOS_PQR, ESTADOS_PQR } from '../../services/sistema/pqr.service.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { ApiResponse } from '../../utils/ApiResponse.js';
+
+// PQR (/pqr): cualquier usuario autenticado envía y ve las suyas; el servicio limita el resto con `pqr.gestionar`.
+const router = Router();
+const uuid = Joi.string().guid({ version: ['uuidv4', 'uuidv1'] });
+const v = ({ params = {}, query = {}, body = {} } = {}) => validate(Joi.object({ params: Joi.object(params), query: Joi.object(query), body: Joi.object(body) }));
+const ok = (res, message, data, statusCode = 200) => ApiResponse.send(res, { statusCode, message, data });
+
+router.get(
+  '/',
+  auth,
+  v({ query: { vista: Joi.string().valid('mias', 'todas'), estado: Joi.string().valid(...ESTADOS_PQR).allow(''), tipo: Joi.string().valid(...TIPOS_PQR).allow(''), buscar: Joi.string().trim().max(100).allow('') } }),
+  asyncHandler(async (req, res) => ok(res, 'PQR', await s.listar(req.user, req.query))),
+);
+router.post(
+  '/',
+  auth,
+  v({ body: { tipo: Joi.string().valid(...TIPOS_PQR).required(), asunto: Joi.string().trim().min(3).max(200).required(), descripcion: Joi.string().trim().min(3).max(5000).required() } }),
+  asyncHandler(async (req, res) => ok(res, 'PQR enviada', await s.crear(req.body, req.user), 201)),
+);
+router.get('/:uuid', auth, v({ params: { uuid: uuid.required() } }), asyncHandler(async (req, res) => ok(res, 'PQR', await s.detalle(req.params.uuid, req.user))));
+router.post(
+  '/:uuid/mensajes',
+  auth,
+  v({ params: { uuid: uuid.required() }, body: { mensaje: Joi.string().trim().max(5000).allow(''), estado: Joi.string().valid(...ESTADOS_PQR) } }),
+  asyncHandler(async (req, res) => ok(res, 'Mensaje enviado', await s.responder(req.params.uuid, req.body, req.user), 201)),
+);
+
+export default router;
