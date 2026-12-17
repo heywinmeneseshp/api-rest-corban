@@ -5,8 +5,8 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 // Imágenes que pdf-lib no lee (WEBP, HEIC) o archivos dañados quedan como una página con el aviso y el enlace a Drive.
 const VERDE = rgb(22 / 255, 101 / 255, 52 / 255);
 const CARTA = [612, 792];
-const MARGEN = 36;
-const ALTO_CAB = 48; // banda (38) + separación
+const MARGEN = 18;
+const ALTO_CAB = 40; // banda (34) + separación
 
 const pesos = (n) => `$ ${Number(n || 0).toLocaleString('es-CO', { maximumFractionDigits: 2 })}`;
 const fecha = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
@@ -26,17 +26,17 @@ export async function anexarSoportesLegalizacion(pdfBase, gastosConSoportes) {
     const blanco = rgb(1, 1, 1);
     const suave = rgb(0.82, 0.93, 0.85);
     // Banda verde: a la izquierda el gasto y el documento; a la derecha el valor y la página del soporte.
-    p.drawRectangle({ x: MARGEN, y: tope - 38, width: ancho, height: 38, color: VERDE });
+    p.drawRectangle({ x: MARGEN, y: tope - 34, width: ancho, height: 34, color: VERDE });
     const docTxt = g.tipoDocumento === 'CUENTA_COBRO' ? 'Cuenta de cobro' : 'Factura';
     const titulo = limpio(`Soporte del gasto ${i + 1} de ${total} · ${docTxt} ${g.numeroFactura || 's/n'}`);
-    p.drawText(titulo, { x: MARGEN + 10, y: tope - 16, size: 11, font: negrita, color: blanco });
+    p.drawText(titulo, { x: MARGEN + 10, y: tope - 14, size: 11, font: negrita, color: blanco });
     const sub = limpio(`${fecha(g.fecha)}  ·  ${g.proveedor || 'Sin proveedor'}${g.nit ? `  ·  NIT ${g.nit}` : ''}`).slice(0, 95);
-    p.drawText(sub, { x: MARGEN + 10, y: tope - 30, size: 8.5, font: normal, color: suave });
+    p.drawText(sub, { x: MARGEN + 10, y: tope - 27, size: 8.5, font: normal, color: suave });
     const valor = limpio(pesos(g.valor));
-    p.drawText(valor, { x: MARGEN + ancho - 10 - negrita.widthOfTextAtSize(valor, 13), y: tope - 17, size: 13, font: negrita, color: blanco });
+    p.drawText(valor, { x: MARGEN + ancho - 10 - negrita.widthOfTextAtSize(valor, 13), y: tope - 15, size: 13, font: negrita, color: blanco });
     const pie = limpio([nSop > 1 ? `Archivo ${j + 1} de ${nSop}` : '', parte.replace(/^ · /, '')].filter(Boolean).join(' · '));
-    if (pie) p.drawText(pie, { x: MARGEN + ancho - 10 - normal.widthOfTextAtSize(pie, 8), y: tope - 30, size: 8, font: normal, color: suave });
-    p.drawText(limpio(s.nombre || '').slice(0, 110), { x: MARGEN, y: MARGEN - 14, size: 7, font: normal, color: rgb(0.45, 0.45, 0.45) });
+    if (pie) p.drawText(pie, { x: MARGEN + ancho - 10 - normal.widthOfTextAtSize(pie, 8), y: tope - 27, size: 8, font: normal, color: suave });
+    p.drawText(limpio(s.nombre || '').slice(0, 110), { x: MARGEN, y: 6, size: 7, font: normal, color: rgb(0.45, 0.45, 0.45) });
     return { p, area: { x: MARGEN, y: MARGEN, w: w - MARGEN * 2, h: h - MARGEN * 2 - ALTO_CAB } };
   };
 
