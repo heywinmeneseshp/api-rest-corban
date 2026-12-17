@@ -895,6 +895,14 @@ export const racimoMovimientoService = {
           errores.push({ fila, mensaje: `No existe la semana de registro '${semanaRegistroCodigo}'` });
           continue;
         }
+        // Mismo bloqueo que el registro individual: no se cortan racimos de menos de 8 semanas.
+        if (tipo === 'PROCESADO' || tipo === 'RECUSE') {
+          const edad = Math.round((new Date(semanaRegistro.fechaInicio) - new Date(semanaEmbolse.fechaInicio)) / (7 * 86400000)) + 1;
+          if (edad < EDAD_MINIMA_CORTE_SEMANAS) {
+            errores.push({ fila, mensaje: `El racimo tiene ${edad} semana(s) de edad — no se puede registrar el corte antes de las ${EDAD_MINIMA_CORTE_SEMANAS} semanas` });
+            continue;
+          }
+        }
 
         if (!puedeSaltarRestriccionSemana && semanasLiquidadasPorFinca.has(`${finca.id}-${semanaRegistro.id}`)) {
           errores.push({
@@ -1739,6 +1747,15 @@ export const racimoMovimientoService = {
       motivos = { motivoRepiqueId: movimiento.motivoRepiqueId, motivoRecuseId: movimiento.motivoRecuseId };
     } else {
       motivos = await resolveMotivos(tipo, { motivoRepiqueUuid: payload.motivoRepiqueUuid || null, motivoRecuseUuid: payload.motivoRecuseUuid || null });
+    }
+
+    // Al editar un corte también rige la edad mínima de 8 semanas.
+    if ((tipo === 'PROCESADO' || tipo === 'RECUSE') && !movimiento.esAjuste) {
+      const [se, sr] = await Promise.all([Semana.findByPk(semanaEmbolseId), Semana.findByPk(semanaRegistroId)]);
+      const edad = se && sr ? Math.round((new Date(sr.fechaInicio) - new Date(se.fechaInicio)) / (7 * 86400000)) + 1 : null;
+      if (edad !== null && edad < EDAD_MINIMA_CORTE_SEMANAS) {
+        throw ApiError.badRequest(`El racimo tiene ${edad} semana(s) de edad — no se puede registrar el corte antes de las ${EDAD_MINIMA_CORTE_SEMANAS} semanas`);
+      }
     }
 
     // Saldos de las cohortes afectadas sin esta línea, y con la línea ya editada.

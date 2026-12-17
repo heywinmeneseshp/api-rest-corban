@@ -16,22 +16,9 @@ function fincaWhere(fincaIds, restringido = false) {
   return { fincaId: { [Op.in]: fincaIds } };
 }
 
-// El ratio (cajas / racimos cosechados) solo debe contar racimos con edad
-// entre 8 y 12 semanas al momento del corte (pedido explícito del negocio)
-// — ni por debajo de 8 (muy verdes) ni de 13 en adelante (se excluyen, no
-// se "topan" a 12). Edad = semanas entre la semana de embolse (cohorte de
-// origen) y la semana de registro del corte, contando la semana de embolse
-// como 1 — mismo cálculo que ya usa racimoMovimiento.service.js para el
-// bloqueo de corte antes de las 8 semanas.
-const EDAD_MINIMA_RATIO = 8;
-const EDAD_MAXIMA_RATIO = 12;
-
-function calcularEdadSemanas(fechaInicioEmbolse, fechaInicioRegistro) {
-  if (!fechaInicioEmbolse || !fechaInicioRegistro) return null;
-  const diffMs = new Date(fechaInicioRegistro) - new Date(fechaInicioEmbolse);
-  return Math.round(diffMs / (7 * 86400000)) + 1;
-}
-
+// El ratio (cajas / racimos cosechados) cuenta TODOS los racimos cortados (procesado + recusado) de la semana, sin
+// restricción de edad (pedido del negocio, 17-12-2026). La edad mínima de 8 semanas se exige al registrar el corte
+// (racimoMovimiento.service.js), no aquí.
 // Suma `cantidad` de filas RECUSE/PROCESADO (ya traídas sin agrupar, con
 // semanaEmbolseId y semanaRegistroId) que caigan en el rango de edad del
 // ratio, opcionalmente agrupadas por una clave (ej. fincaId o
@@ -41,15 +28,12 @@ function sumarRacimosParaRatio(filas, fechaInicioPorSemanaId, claveDe) {
   if (!claveDe) {
     let total = 0;
     for (const f of filas) {
-      const edad = calcularEdadSemanas(fechaInicioPorSemanaId.get(f.semanaEmbolseId), fechaInicioPorSemanaId.get(f.semanaRegistroId));
-      if (edad !== null && edad >= EDAD_MINIMA_RATIO && edad <= EDAD_MAXIMA_RATIO) total += Number(f.cantidad);
+      total += Number(f.cantidad);
     }
     return total;
   }
   const totales = new Map();
   for (const f of filas) {
-    const edad = calcularEdadSemanas(fechaInicioPorSemanaId.get(f.semanaEmbolseId), fechaInicioPorSemanaId.get(f.semanaRegistroId));
-    if (edad === null || edad < EDAD_MINIMA_RATIO || edad > EDAD_MAXIMA_RATIO) continue;
     const clave = claveDe(f);
     totales.set(clave, (totales.get(clave) || 0) + Number(f.cantidad));
   }
@@ -281,12 +265,11 @@ export const dashboardService = {
       else if (m.tipo === 'RECUSE') c.totalRecusado += m.cantidad;
       else if (m.tipo === 'PROCESADO') c.totalProcesado += m.cantidad;
       // `cortadosParaRatio`: solo RECUSE/PROCESADO dentro del rango de edad
-      // del ratio (8-12 semanas) — totalRecusado/totalProcesado de arriba
+      // del ratio — totalRecusado/totalProcesado de arriba
       // quedan SIN filtrar porque también alimentan saldo/recobrosPct/
       // aprovechamientoPct de esta misma cohorte, que no deben cambiar.
       if (m.tipo === 'RECUSE' || m.tipo === 'PROCESADO') {
-        const edad = calcularEdadSemanas(fechaInicioPorSemanaId.get(m.semanaEmbolseId), fechaInicioPorSemanaId.get(m.semanaRegistroId));
-        if (edad !== null && edad >= EDAD_MINIMA_RATIO && edad <= EDAD_MAXIMA_RATIO) c.cortadosParaRatio += m.cantidad;
+        c.cortadosParaRatio += m.cantidad;
       }
     }
 
@@ -399,7 +382,7 @@ export const dashboardService = {
 
     // Sin agrupar en SQL (a diferencia de cajasAnualPorFinca) porque hace
     // falta `semanaEmbolseId` por fila para calcular la edad y filtrar por
-    // el rango del ratio (8-12 semanas) antes de sumar.
+    // el rango del ratio antes de sumar.
     const cortesAnualPorFincaRows = todasSemanaIds.length > 0 ? await RacimoMovimiento.findAll({
       where: { tipo: { [Op.in]: ['RECUSE', 'PROCESADO'] }, semanaRegistroId: { [Op.in]: todasSemanaIds }, ...fw },
       attributes: ['semanaEmbolseId', 'semanaRegistroId', 'fincaId', 'cantidad'],
@@ -415,8 +398,6 @@ export const dashboardService = {
     }
     const cortesPorSemanaYFinca = new Map();
     for (const r of cortesAnualPorFincaRows) {
-      const edad = calcularEdadSemanas(fechaInicioPorSemanaId.get(r.semanaEmbolseId), fechaInicioPorSemanaId.get(r.semanaRegistroId));
-      if (edad === null || edad < EDAD_MINIMA_RATIO || edad > EDAD_MAXIMA_RATIO) continue;
       if (!cortesPorSemanaYFinca.has(r.semanaRegistroId)) cortesPorSemanaYFinca.set(r.semanaRegistroId, new Map());
       const porFinca = cortesPorSemanaYFinca.get(r.semanaRegistroId);
       porFinca.set(r.fincaId, (porFinca.get(r.fincaId) || 0) + Number(r.cantidad));
@@ -539,7 +520,7 @@ export const dashboardService = {
     });
     const fincaEmbolsadosMap = new Map(fincasEmbolsados.map((r) => [r.fincaId, Number(r.total)]));
 
-    // Solo para el `ratio` de fincasActivas de abajo (8-12 semanas) — NO se
+    // Solo para el `ratio` de fincasActivas de abajo — NO se
     // usa para `recusados`/`procesados`/`aprovechamientoPct`, que siguen
     // usando los mapas de arriba sin filtrar por edad.
     const fincasCortesRatioRows = await RacimoMovimiento.findAll({
@@ -574,7 +555,7 @@ export const dashboardService = {
           raw: true,
         }),
         // Sin agrupar: hace falta semanaEmbolseId por fila para filtrar por
-        // edad (8-12 semanas) antes de sumar — este mapa solo alimenta el
+        // edad antes de sumar — este mapa solo alimenta el
         // ratio del ranking semanal.
         RacimoMovimiento.findAll({
           where: { tipo: { [Op.in]: ['RECUSE', 'PROCESADO'] }, semanaRegistroId: semanaId, ...fwScope },
@@ -649,7 +630,7 @@ export const dashboardService = {
       const recusados = fincaRecusadosMap.get(f.id) || 0;
       const procesados = fincaProcesadosMap.get(f.id) || 0;
       const totalCortes = recusados + procesados;
-      // Solo para el ratio (8-12 semanas de edad) — `aprovechamientoPct`
+      // Solo para el ratio — `aprovechamientoPct`
       // sigue usando `totalCortes` sin filtrar por edad, a propósito.
       const cortesParaRatio = fincaCortesRatioMap.get(f.id) || 0;
       return {
