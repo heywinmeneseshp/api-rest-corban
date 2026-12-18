@@ -4,6 +4,7 @@ import { Finca, Lote, Semana, MotivoRepique, MotivoRecuse, User, FincaSemanaLiqu
 import { racimoMovimientoRepository } from '../../repositories/agricola/racimoMovimiento.repository.js';
 import { semanaRepository } from '../../repositories/agricola/semana.repository.js';
 import { hectareasPorFincaYSemana } from './dashboard.service.js';
+import { cargarClasificador } from './loteManejo.service.js';
 import { calcularColorSemana } from '../../utils/semanaColor.js';
 import { parseBulkFile } from '../../utils/bulkFileParser.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -1096,6 +1097,11 @@ export const racimoMovimientoService = {
       fincaIds: fincaIdsFiltro,
     });
 
+    // Parte orgánica del saldo de cada cinta (según el manejo del lote en la semana de embolse).
+    const { loteIds: lotesOrganicos, esOrganico } = await cargarClasificador(fincaIdsFiltro);
+    const fechaCinta = new Map(semanasEmbolse.map((s) => [s.id, s.fechaInicio]));
+    const saldoOrganico = new Map();
+
     // Invertir orden: semana actual primero (izquierda), más antigua al final (derecha)
     semanasEmbolse.reverse();
 
@@ -1113,7 +1119,9 @@ export const racimoMovimientoService = {
 
       const loteKey = `${m.loteId}-${m.semanaEmbolseId}`;
       if (!porLoteYCohorte[loteKey]) porLoteYCohorte[loteKey] = 0;
-      porLoteYCohorte[loteKey] += m.tipo === 'EMBOLSE' ? m.cantidad : -m.cantidad;
+      const neto = m.tipo === 'EMBOLSE' ? m.cantidad : -m.cantidad;
+      porLoteYCohorte[loteKey] += neto;
+      if (esOrganico(m.loteId, fechaCinta.get(m.semanaEmbolseId))) saldoOrganico.set(m.semanaEmbolseId, (saldoOrganico.get(m.semanaEmbolseId) || 0) + neto);
     }
 
     // El desglose por lote solo tiene sentido cuando se filtra una finca:
@@ -1144,6 +1152,7 @@ export const racimoMovimientoService = {
         totalRecusado: c.totalRecusado,
         totalProcesado: c.totalProcesado,
         saldo: c.totalEmbolsado - c.totalRepicado - c.totalRecusado - c.totalProcesado,
+        saldoOrganico: saldoOrganico.get(semana.id) || 0,
       };
     });
 
@@ -1159,6 +1168,8 @@ export const racimoMovimientoService = {
         codigo: lote.codigo,
         nombre: lote.nombre,
         saldos,
+        // Cintas (uuid de la semana) en las que el lote es orgánico.
+        cintasOrganicas: semanasEmbolse.filter((s) => esOrganico(lote.id, s.fechaInicio)).map((s) => s.uuid),
       };
     });
 
@@ -1175,6 +1186,8 @@ export const racimoMovimientoService = {
       cohortes,
       lotes,
       saldosFinales,
+      // true si algún lote del alcance es orgánico en alguna de las cintas mostradas.
+      hayOrganico: lotesOrganicos.some((id) => semanasEmbolse.some((s) => esOrganico(id, s.fechaInicio))),
     };
   },
 
@@ -1496,6 +1509,7 @@ export const racimoMovimientoService = {
     // Fincas sobre las que se calculan las hectáreas (sin restricción de usuario = todas).
     const fincaIdsParaHa = fincaIdsFiltro || (await Finca.findAll({ attributes: ['id'], raw: true })).map((f) => f.id);
     const redondear = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
+    const { loteIds: lotesOrganicos, esOrganico } = await cargarClasificador(fincaIdsFiltro);
 
     const resultados = await Promise.all(
       anios.map(async (anio) => {
@@ -1549,12 +1563,34 @@ export const racimoMovimientoService = {
         const porFincaAnual = new Map();
         for (const [fincaId, a] of acumAnual) if (a.n > 0 && a.hectareas > 0) porFincaAnual.set(fincaId, a.embolse / (a.hectareas / a.n));
 
+        // Parte orgánica de cada semana: depende de la cinta del racimo, no de cuándo se registró el movimiento.
+        const organicoPorSemana = new Map();
+        const deLotesOrganicos = await racimoMovimientoRepository.getTotalesPorLoteYCinta({
+          loteIds: lotesOrganicos,
+          semanaIds: semanas.map((s) => s.id),
+          fincaIds: fincaIdsFiltro,
+          tipo,
+          campo,
+          motivoRepiqueId,
+          edadSemanas: edadesSeleccionadas,
+        });
+        if (deLotesOrganicos.length) {
+          const fechaCinta = new Map(
+            (await Semana.findAll({ where: { id: { [Op.in]: [...new Set(deLotesOrganicos.map((f) => f.semanaEmbolseId))] } }, attributes: ['id', 'fechaInicio'], raw: true })).map((s) => [s.id, s.fechaInicio]),
+          );
+          for (const f of deLotesOrganicos) {
+            if (esOrganico(f.loteId, fechaCinta.get(f.semanaEmbolseId))) organicoPorSemana.set(f.semanaId, (organicoPorSemana.get(f.semanaId) || 0) + f.total);
+          }
+        }
+
         const puntos = semanas.map((s) => {
           const total = totalesPorSemana.get(s.id);
           const nd = numDen.get(s.id);
           return {
             numeroSemana: s.numeroSemana,
             totalEmbolsado: total ?? null,
+            // null = esa semana no había lotes orgánicos (o no hay registros): la línea no se dibuja.
+            organico: total === undefined || (!organicoPorSemana.has(s.id) && !lotesOrganicos.some((id) => esOrganico(id, s.fechaInicio))) ? null : organicoPorSemana.get(s.id) || 0,
             hectareas: nd ? redondear(nd.den, 2) : null,
             porHectarea: nd && nd.den > 0 && total !== undefined && total !== null ? redondear(nd.num / nd.den, 2) : null,
             codigo: s.codigo,
@@ -1570,6 +1606,7 @@ export const racimoMovimientoService = {
         return {
           anio,
           totalAnual: puntos.reduce((acc, p) => acc + (p.totalEmbolsado || 0), 0),
+          totalOrganico: puntos.reduce((acc, p) => acc + (p.organico || 0), 0),
           puntos,
           semanaIds: semanas.map((s) => s.id),
           porFincaAnual,

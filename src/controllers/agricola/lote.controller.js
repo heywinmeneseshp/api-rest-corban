@@ -1,4 +1,5 @@
 import { loteService } from '../../services/agricola/lote.service.js';
+import { loteManejoService } from '../../services/agricola/loteManejo.service.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { HTTP_STATUS } from '../../constants/httpStatus.constants.js';
@@ -68,6 +69,13 @@ export const loteController = {
     });
   }),
 
+  listManejo: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Manejo de los lotes obtenido correctamente', data: await loteManejoService.listar(req.query, req.user) });
+  }),
+  cambiarManejo: asyncHandler(async (req, res) => {
+    const data = await loteManejoService.cambiar(req.params.uuid, req.body, req.user?.id, req.user);
+    ApiResponse.send(res, { message: `Lote ${req.body.organico ? 'orgánico' : 'convencional'} desde ${data.rigeDesde}`, data });
+  }),
   registerAreaProduccion: asyncHandler(async (req, res) => {
     const registro = await loteService.registerAreaProduccion(req.params.uuid, req.body, req.user?.id, req.user);
     ApiResponse.send(res, {

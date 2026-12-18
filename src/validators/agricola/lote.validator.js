@@ -92,3 +92,15 @@ export const createAreaProduccionSchema = Joi.object({
   params: Joi.object({ uuid: uuidParam }),
   query: Joi.object({}),
 });
+
+export const listManejoSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({}),
+  query: Joi.object({ fincaUuid: uuidParam }),
+});
+
+export const cambiarManejoSchema = Joi.object({
+  body: Joi.object({ organico: Joi.boolean().required() }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});

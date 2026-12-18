@@ -13,6 +13,8 @@ import {
   listLotePlantasSchema,
   listAreaProduccionSchema,
   createAreaProduccionSchema,
+  listManejoSchema,
+  cambiarManejoSchema,
 } from '../../validators/agricola/lote.validator.js';
 
 const router = Router();
@@ -43,6 +45,10 @@ router.post(
   validate(createLoteSchema),
   loteController.create,
 );
+
+// Manejo orgánico/convencional de los lotes de una finca. Va ANTES de '/:uuid'.
+router.get('/manejo', auth, validate(listManejoSchema), loteController.listManejo);
+router.post('/:uuid/manejo', auth, permission(PERMISSIONS.LOTE_EDITAR), validate(cambiarManejoSchema), loteController.cambiarManejo);
 
 // Actualización masiva de áreas (Maestros > Fincas): plantilla con las áreas
 // vigentes y carga del Excel (la semana va en cada fila; validación previa).

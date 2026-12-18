@@ -185,6 +185,27 @@ export const racimoMovimientoRepository = {
     return map;
   },
 
+  // Totales de unos lotes por cinta y por la semana de `campo`, para separar lo orgánico (depende de la cinta, ver loteManejo.service.js).
+  async getTotalesPorLoteYCinta({ loteIds, semanaIds, fincaIds, tipo = 'EMBOLSE', campo = 'semanaEmbolseId', motivoRepiqueId, edadSemanas }) {
+    if (semanaIds.length === 0 || loteIds.length === 0) return [];
+    const condEdad = condicionEdad(edadSemanas);
+    const grupo = [...new Set(['loteId', 'semanaEmbolseId', campo])];
+    const filas = await RacimoMovimiento.findAll({
+      where: {
+        tipo,
+        loteId: { [Op.in]: loteIds },
+        [campo]: { [Op.in]: semanaIds },
+        ...(fincaIds ? { fincaId: { [Op.in]: fincaIds } } : {}),
+        ...(motivoRepiqueId ? { motivoRepiqueId: Array.isArray(motivoRepiqueId) ? { [Op.in]: motivoRepiqueId } : motivoRepiqueId } : {}),
+        ...(condEdad ? { [Op.and]: [condEdad] } : {}),
+      },
+      attributes: [...grupo, [fn('SUM', col('cantidad')), 'total']],
+      group: grupo,
+      raw: true,
+    });
+    return filas.map((f) => ({ loteId: f.loteId, semanaEmbolseId: f.semanaEmbolseId, semanaId: f[campo], total: Number(f.total) }));
+  },
+
   // Igual que getEmbolsePorSemana, pero agrupado por lote: Map `${loteId}-${semanaId}` -> total (para ver el embolse por lote).
   async getEmbolsePorLoteYSemana({ semanaIds, fincaIds, tipo = 'EMBOLSE', campo = 'semanaEmbolseId', motivoRepiqueId, edadSemanas }) {
     if (semanaIds.length === 0) return new Map();
