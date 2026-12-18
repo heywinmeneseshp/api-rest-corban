@@ -422,6 +422,45 @@ export async function cargarSoportesCajaMenor({ cajaNombre, fecha }, archivos) {
   }
 }
 
+// El nombre del archivo llega en latin1 (así lo entrega multer): se pasa a UTF-8 para no dañar tildes y eñes.
+const nombreArchivo = (original) => {
+  const texto = String(original || '');
+  if (/[^\u0000-\u00ff]/.test(texto)) return texto;
+  const utf8 = Buffer.from(texto, 'latin1').toString('utf8');
+  return utf8.includes('\ufffd') ? texto : utf8;
+};
+
+const MODULO_PQR = 'PQR';
+
+// Soportes de una PQR. Jerarquía: GOOGLE_DRIVE_FOLDER / PQR / PQR_{numero} / pqr{numero}_{n}.ext
+export async function cargarSoportesPqr({ numero }, archivos) {
+  if (!archivos?.length) throw new Error('No hay archivos para subir');
+  const drive = getDrive();
+  try {
+    const carpetaModuloId = await obtenerCarpetaModulo(MODULO_PQR);
+    const subcarpetaId = await obtenerOCrearCarpeta(`PQR_${numero}`, carpetaModuloId);
+    const subidos = [];
+    let contador = 1;
+    for (const archivo of archivos) {
+      if (!archivo.buffer?.length) continue;
+      const extension = path.extname(archivo.originalname || '').toLowerCase() || '.bin';
+      const creado = await drive.files.create({
+        resource: { name: `pqr${numero}_${Date.now().toString(36)}${contador}${extension}`, parents: [subcarpetaId] },
+        media: { mimeType: archivo.mimetype || 'application/octet-stream', body: Readable.from(archivo.buffer) },
+        fields: 'id, webViewLink',
+        supportsAllDrives: true,
+      });
+      subidos.push({ idDrive: creado.data.id, urlDrive: creado.data.webViewLink, nombreOriginal: nombreArchivo(archivo.originalname), mime: archivo.mimetype });
+      contador += 1;
+    }
+    if (subidos.length === 0) throw new Error('Ninguno de los archivos recibidos tenía contenido válido');
+    return { archivos: subidos };
+  } catch (error) {
+    logger.error('Error al subir soportes de PQR a Google Drive', { message: error.message });
+    throw normalizarErrorGoogleDrive(error);
+  }
+}
+
 // Evidencias de un incidente. Jerarquía: GOOGLE_DRIVE_FOLDER / Incidentes / Incidente_{numero} / incidente{numero}_{n}.ext
 export async function cargarArchivosIncidente({ numero }, archivos) {
   try {
@@ -437,7 +476,7 @@ export async function cargarArchivosIncidente({ numero }, archivos) {
         fields: 'id, webViewLink',
         supportsAllDrives: true,
       });
-      subidos.push({ idDrive: creado.data.id, urlDrive: creado.data.webViewLink, nombreOriginal: archivo.originalname, mime: archivo.mimetype });
+      subidos.push({ idDrive: creado.data.id, urlDrive: creado.data.webViewLink, nombreOriginal: nombreArchivo(archivo.originalname), mime: archivo.mimetype });
     }
     if (subidos.length === 0) throw new Error('Ninguno de los archivos recibidos tenía contenido válido');
     return { archivos: subidos };

@@ -82,7 +82,7 @@ import { CertArchivo } from './models/certArchivo.model.js';
 import { CertAuditoriaRespuesta } from './models/certAuditoriaRespuesta.model.js';
 import { CajaMenorGasto } from './models/cajaMenorGasto.model.js';
 import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
-import { Pqr, PqrMensaje } from './models/pqr.model.js';
+import { Pqr, PqrMensaje, PqrAdjunto } from './models/pqr.model.js';
 import { Incidente, IncidenteAccion, IncidenteAdjunto, IncidenteCopia } from './models/incidente.model.js';
 import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
 import { CajaMenorGastoConcepto } from './models/cajaMenorGastoConcepto.model.js';
@@ -320,6 +320,7 @@ export const setupAssociations = () => {
   Pqr.hasMany(PqrMensaje, { foreignKey: 'pqrId', as: 'mensajes' });
   PqrMensaje.belongsTo(Pqr, { foreignKey: 'pqrId', as: 'pqr' });
   PqrMensaje.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
+  Pqr.hasMany(PqrAdjunto, { foreignKey: 'pqrId', as: 'adjuntos' });
   Incidente.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
   Incidente.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
   Incidente.belongsTo(User, { foreignKey: 'cerradoPorId', as: 'cerradoPor' });
@@ -995,6 +996,7 @@ export {
   CajaMenorLegalizacion,
   Pqr,
   PqrMensaje,
+  PqrAdjunto,
   Incidente,
   IncidenteAccion,
   IncidenteAdjunto,

@@ -1,6 +1,7 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { Pqr, PqrMensaje, User } from '../../database/associations.js';
+import { Pqr, PqrMensaje, PqrAdjunto, User } from '../../database/associations.js';
+import { cargarSoportesPqr, descargarArchivoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { pushService } from './push.service.js';
@@ -16,6 +17,8 @@ const ESTADO_TEXTO = { ABIERTA: 'Abierta', EN_PROCESO: 'En proceso', CERRADA: 'C
 const USUARIO_ATTRS = ['id', 'uuid', 'nombre', 'apellido', 'usuario', 'email'];
 const nombre = (u) => (u ? [u.nombre, u.apellido].filter(Boolean).join(' ') || u.usuario || u.email : null);
 const esGestor = (user) => (user?.permissions || []).includes(PERMISSIONS.PQR_GESTIONAR);
+
+const adjuntoDto = (a) => ({ uuid: a.uuid, nombre: a.nombreOriginal, mime: a.mime });
 
 const dto = (p, { conMensajes = false } = {}) => ({
   uuid: p.uuid,
@@ -34,7 +37,11 @@ const dto = (p, { conMensajes = false } = {}) => ({
         mensajes: (p.mensajes || [])
           .slice()
           .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-          .map((m) => ({ uuid: m.uuid, mensaje: m.mensaje, esRespuesta: m.esRespuesta, usuario: nombre(m.usuario), fecha: m.createdAt })),
+          .map((m) => ({
+            uuid: m.uuid, mensaje: m.mensaje, esRespuesta: m.esRespuesta, usuario: nombre(m.usuario), fecha: m.createdAt,
+            soportes: (p.adjuntos || []).filter((a) => a.mensajeId === m.id).map(adjuntoDto),
+          })),
+        soportes: (p.adjuntos || []).filter((a) => !a.mensajeId).map(adjuntoDto),
       }
     : {}),
 });
@@ -45,6 +52,7 @@ async function pqrAccesible(uuid, user, { transaction } = {}) {
     include: [
       { model: User, as: 'usuario', attributes: USUARIO_ATTRS },
       { model: PqrMensaje, as: 'mensajes', include: [{ model: User, as: 'usuario', attributes: USUARIO_ATTRS }] },
+      { model: PqrAdjunto, as: 'adjuntos', required: false },
     ],
     transaction,
   });
@@ -61,6 +69,9 @@ async function avisar(fn) {
     logger.error('No se pudo enviar el aviso de PQR', { message: error.message });
   }
 }
+
+const filasSoportes = (subidos, p, mensajeId, userId) => subidos.map((a) => ({ ...a, pqrId: p.id, mensajeId, createdBy: userId }));
+
 async function correosDe(ids) {
   if (!ids.length) return [];
   const us = await User.findAll({ where: { id: { [Op.in]: ids } }, attributes: ['email'] });
@@ -88,15 +99,36 @@ export const pqrService = {
     return { items: filas.map((p) => dto(p)), esGestor: esGestor(user) };
   },
 
+  // Archivo de un soporte (para verlo sin salir de la app): solo si se puede ver su PQR.
+  async descargarSoporte(adjuntoUuid, user) {
+    const a = await PqrAdjunto.findOne({ where: { uuid: adjuntoUuid } });
+    if (!a) throw ApiError.notFound('Soporte no encontrado');
+    const p = await Pqr.findByPk(a.pqrId, { attributes: ['uuid'] });
+    await pqrAccesible(p?.uuid, user);
+    const archivo = await descargarArchivoDeDrive(a.idDrive);
+    return { ...archivo, nombre: a.nombreOriginal, mime: a.mime };
+  },
+
   async detalle(uuid, user) {
     return dto(await pqrAccesible(uuid, user), { conMensajes: true });
   },
 
-  async crear({ tipo, asunto, descripcion }, user) {
+  async crear({ tipo, asunto, descripcion }, user, archivos = []) {
     const p = await sequelize.transaction(async (transaction) => {
       const ultimo = await Pqr.max('numero', { paranoid: false, transaction, lock: transaction.LOCK.UPDATE });
       return Pqr.create({ numero: (ultimo || 0) + 1, tipo, asunto, descripcion, usuarioId: user.id, createdBy: user.id }, { transaction });
     });
+    // La PQR ya quedó guardada: si Drive falla no se devuelve error (al reintentar se duplicaría), se avisa para adjuntarlos en la conversación.
+    let avisoSoportes = null;
+    if (archivos?.length) {
+      try {
+        const { archivos: subidos } = await cargarSoportesPqr({ numero: p.numero }, archivos);
+        await PqrAdjunto.bulkCreate(filasSoportes(subidos, p, null, user.id));
+      } catch (error) {
+        logger.error('No se pudieron guardar los soportes de la PQR', { numero: p.numero, message: error.message });
+        avisoSoportes = 'La PQR se envió, pero no se pudieron guardar los archivos. Adjúntalos de nuevo en la conversación.';
+      }
+    }
     const autor = await User.findByPk(user.id, { attributes: USUARIO_ATTRS });
     await avisar(async () => {
       const gestores = await pushService.usuariosConPermiso(PERMISSIONS.PQR_GESTIONAR, { excluirUserId: user.id });
@@ -117,25 +149,30 @@ export const pqrService = {
         pqrUuid: p.uuid,
       });
     });
-    return this.detalle(p.uuid, user);
+    return { ...(await this.detalle(p.uuid, user)), avisoSoportes };
   },
 
   // Mensaje en la conversación: el autor agrega información; quien gestiona responde (y puede cambiar el estado a la vez).
-  async responder(uuid, { mensaje, estado }, user) {
+  async responder(uuid, { mensaje, estado }, user, archivos = []) {
     const p = await pqrAccesible(uuid, user);
     // Es respuesta si la escribe quien gestiona y no es el autor de la PQR.
     const gestor = esGestor(user) && p.usuarioId !== user.id;
     if (p.estado === 'CERRADA' && !esGestor(user)) throw ApiError.badRequest('La PQR está cerrada');
     if (estado && !esGestor(user)) throw ApiError.forbidden('Solo quien gestiona las PQR cambia el estado');
     const texto = String(mensaje || '').trim();
-    if (!texto && !estado) throw ApiError.badRequest('Escribe un mensaje');
+    if (!texto && !estado && !archivos?.length) throw ApiError.badRequest('Escribe un mensaje o adjunta un soporte');
+    const conMensaje = Boolean(texto || archivos?.length);
+    // Los archivos se suben antes de guardar el mensaje: si Drive falla no queda nada a medias y se puede reintentar.
+    const subidos = archivos?.length ? (await cargarSoportesPqr({ numero: p.numero }, archivos)).archivos : [];
     await sequelize.transaction(async (transaction) => {
-      if (texto) await PqrMensaje.create({ pqrId: p.id, usuarioId: user.id, mensaje: texto, esRespuesta: gestor }, { transaction });
+      const m = conMensaje ? await PqrMensaje.create({ pqrId: p.id, usuarioId: user.id, mensaje: texto, esRespuesta: gestor }, { transaction }) : null;
+      if (subidos.length) await PqrAdjunto.bulkCreate(filasSoportes(subidos, p, m.id, user.id), { transaction });
       const nuevoEstado = estado || (gestor && p.estado === 'ABIERTA' ? 'EN_PROCESO' : p.estado);
-      if (nuevoEstado !== p.estado || texto) {
+      if (nuevoEstado !== p.estado || conMensaje) {
         await p.update({ estado: nuevoEstado, cerradaEn: nuevoEstado === 'CERRADA' ? new Date() : null, updatedBy: user.id }, { transaction });
       }
     });
+    const adjuntos = subidos.length ? `Adjuntó ${subidos.length === 1 ? 'un archivo' : `${subidos.length} archivos`}` : '';
     const actual = await pqrAccesible(uuid, user);
     const quien = await User.findByPk(user.id, { attributes: USUARIO_ATTRS });
     await avisar(async () => {
@@ -143,7 +180,7 @@ export const pqrService = {
         // Respuesta o cambio de estado: se avisa a quien envió la PQR.
         await pushService.enviarAUsuarios([p.usuarioId], {
           titulo: `Respuesta a tu PQR N.° ${p.numero}`,
-          cuerpo: texto ? texto.slice(0, 200) : `Estado: ${ESTADO_TEXTO[actual.estado]}`,
+          cuerpo: texto ? texto.slice(0, 200) : adjuntos || `Estado: ${ESTADO_TEXTO[actual.estado]}`,
           data: { tipo: 'PQR', pqrUuid: p.uuid },
         });
         await mailService.sendAvisoPqr({
@@ -153,16 +190,16 @@ export const pqrService = {
           numero: p.numero,
           tipo: TIPO_TEXTO[p.tipo],
           asunto: p.asunto,
-          mensaje: texto || null,
+          mensaje: [texto, adjuntos && `${adjuntos}. Ábrela para verlos.`].filter(Boolean).join('\n\n') || null,
           estado: ESTADO_TEXTO[actual.estado],
           pqrUuid: p.uuid,
         });
-      } else if (texto) {
+      } else if (conMensaje) {
         // El autor agregó información: se avisa a quienes gestionan.
         const gestores = await pushService.usuariosConPermiso(PERMISSIONS.PQR_GESTIONAR, { excluirUserId: user.id });
         await pushService.enviarAUsuarios(gestores, {
           titulo: `PQR N.° ${p.numero}: nuevo mensaje`,
-          cuerpo: `${nombre(quien)} · ${texto.slice(0, 180)}`,
+          cuerpo: `${nombre(quien)} · ${(texto || adjuntos).slice(0, 180)}`,
           data: { tipo: 'PQR', pqrUuid: p.uuid },
         });
       }

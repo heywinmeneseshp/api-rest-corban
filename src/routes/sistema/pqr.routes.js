@@ -5,6 +5,7 @@ import { validate } from '../../middlewares/validate.middleware.js';
 import { pqrService as s, TIPOS_PQR, ESTADOS_PQR } from '../../services/sistema/pqr.service.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
+import { uploadSoportesPqr } from '../../middlewares/upload.middleware.js';
 
 // PQR (/pqr): cualquier usuario autenticado envía y ve las suyas; el servicio limita el resto con `pqr.gestionar`.
 const router = Router();
@@ -21,15 +22,24 @@ router.get(
 router.post(
   '/',
   auth,
+  uploadSoportesPqr,
   v({ body: { tipo: Joi.string().valid(...TIPOS_PQR).required(), asunto: Joi.string().trim().min(3).max(200).required(), descripcion: Joi.string().trim().min(3).max(5000).required() } }),
-  asyncHandler(async (req, res) => ok(res, 'PQR enviada', await s.crear(req.body, req.user), 201)),
+  asyncHandler(async (req, res) => ok(res, 'PQR enviada', await s.crear(req.body, req.user, req.files), 201)),
 );
+router.get('/soportes/:uuid/archivo', auth, v({ params: { uuid: uuid.required() } }), asyncHandler(async (req, res) => {
+  const a = await s.descargarSoporte(req.params.uuid, req.user);
+  res.setHeader('Content-Type', a.mime || a.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(a.nombre || 'soporte')}"`);
+  a.stream.on('error', () => res.destroy());
+  a.stream.pipe(res);
+}));
 router.get('/:uuid', auth, v({ params: { uuid: uuid.required() } }), asyncHandler(async (req, res) => ok(res, 'PQR', await s.detalle(req.params.uuid, req.user))));
 router.post(
   '/:uuid/mensajes',
   auth,
+  uploadSoportesPqr,
   v({ params: { uuid: uuid.required() }, body: { mensaje: Joi.string().trim().max(5000).allow(''), estado: Joi.string().valid(...ESTADOS_PQR) } }),
-  asyncHandler(async (req, res) => ok(res, 'Mensaje enviado', await s.responder(req.params.uuid, req.body, req.user), 201)),
+  asyncHandler(async (req, res) => ok(res, 'Mensaje enviado', await s.responder(req.params.uuid, req.body, req.user, req.files), 201)),
 );
 
 export default router;

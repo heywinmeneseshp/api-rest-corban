@@ -209,3 +209,21 @@ export const uploadArchivosCertificacion = multer({
     else cb(Object.assign(new Error('Formato no soportado. Usa imágenes (JPG, PNG, WEBP, HEIC) o PDF'), { statusCode: 400 }));
   },
 }).array('archivos', 10);
+
+// Soportes de una PQR o de un mensaje: imágenes, PDF, Word o Excel, hasta 5 de 10 MB en `soportes`.
+const ALLOWED_PQR_MIME = [
+  ...ALLOWED_IMAGE_MIME,
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+];
+export const uploadSoportesPqr = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 5 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_PQR_MIME.includes(file.mimetype)) cb(null, true);
+    else cb(Object.assign(new Error('Formato no soportado. Usa imágenes, PDF, Word o Excel'), { statusCode: 400 }));
+  },
+}).array('soportes', 5);
