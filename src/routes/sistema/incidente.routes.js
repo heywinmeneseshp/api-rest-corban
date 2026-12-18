@@ -37,6 +37,8 @@ const reporte = {
   atencionInmediata: texto(5000),
   equipoUuid: opcionalUuid,
   equipoFueraServicio: Joi.boolean().default(false),
+  // Usuarios en copia; si no viene, al editar se conservan los que tenía.
+  copiasUuids: Joi.array().items(uuid).max(50).unique(),
 };
 
 router.use(auth);

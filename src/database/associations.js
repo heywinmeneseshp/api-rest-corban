@@ -83,7 +83,7 @@ import { CertAuditoriaRespuesta } from './models/certAuditoriaRespuesta.model.js
 import { CajaMenorGasto } from './models/cajaMenorGasto.model.js';
 import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
 import { Pqr, PqrMensaje } from './models/pqr.model.js';
-import { Incidente, IncidenteAccion, IncidenteAdjunto } from './models/incidente.model.js';
+import { Incidente, IncidenteAccion, IncidenteAdjunto, IncidenteCopia } from './models/incidente.model.js';
 import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
 import { CajaMenorGastoConcepto } from './models/cajaMenorGastoConcepto.model.js';
 import { CajaMenorConcepto } from './models/cajaMenorConcepto.model.js';
@@ -329,6 +329,8 @@ export const setupAssociations = () => {
   Incidente.belongsTo(OrdenMantenimiento, { foreignKey: 'ordenId', as: 'orden' });
   Incidente.hasMany(IncidenteAccion, { foreignKey: 'incidenteId', as: 'acciones' });
   Incidente.hasMany(IncidenteAdjunto, { foreignKey: 'incidenteId', as: 'adjuntos' });
+  Incidente.hasMany(IncidenteCopia, { foreignKey: 'incidenteId', as: 'copias' });
+  IncidenteCopia.belongsTo(User, { foreignKey: 'userId', as: 'usuario' });
   IncidenteAccion.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
   IncidenteAccion.belongsTo(User, { foreignKey: 'cumplidaPorId', as: 'cumplidaPor' });
   Transportadora.hasMany(Finca, { foreignKey: 'transportadoraId', as: 'fincas' });
@@ -996,6 +998,7 @@ export {
   Incidente,
   IncidenteAccion,
   IncidenteAdjunto,
+  IncidenteCopia,
   CajaMenorSoporte,
   CajaMenorGastoConcepto,
   CajaMenorConcepto,

@@ -65,6 +65,17 @@ IncidenteAccion.init(
   { sequelize, modelName: 'IncidenteAccion', tableName: 'incidente_acciones', underscored: true },
 );
 
+// Usuario en copia: ve el incidente y recibe el aviso.
+export class IncidenteCopia extends Model {}
+IncidenteCopia.init(
+  {
+    id: base().id,
+    incidenteId: { type: INTEGER, allowNull: false, field: 'incidente_id' },
+    userId: { type: INTEGER, allowNull: false, field: 'user_id' },
+  },
+  { sequelize, modelName: 'IncidenteCopia', tableName: 'incidente_copias', underscored: true },
+);
+
 export class IncidenteAdjunto extends Model {}
 IncidenteAdjunto.init(
   {

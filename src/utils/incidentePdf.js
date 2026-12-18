@@ -54,11 +54,12 @@ export function generarIncidentePdf({ incidente: i, tipo, gravedad, estado, foto
     ['Lugar', i.lugar],
     ['Equipo', i.equipo ? [`${i.equipo.codigo} - ${i.equipo.nombre}`, i.equipoDetalle].filter(Boolean).join(' · ') : null],
     ['Reportado por', i.usuario ? `${i.usuario.nombre} (${fechaHora(i.creadoEn)})` : null],
+    ['En copia', (i.copias || []).map((c) => c.nombre).join(', ')],
   ]);
   campos('Qué pasó', [
     ['Descripción', i.reservado ? 'Información reservada: hubo personas lesionadas.' : i.descripcion],
     ['Personas involucradas', i.personas],
-    ['Lesionados', i.hayLesionados ? i.lesionados || 'Sí' : 'No se reportaron'],
+    ['Lesionados', i.hayLesionados ? (i.lesionadosReservado ? 'Sí (detalle reservado)' : i.lesionados || 'Sí') : 'No se reportaron'],
     ['Daños', i.danos],
     ['Atención inmediata', i.atencionInmediata],
   ]);

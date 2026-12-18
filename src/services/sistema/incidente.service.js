@@ -1,6 +1,6 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { Incidente, IncidenteAccion, IncidenteAdjunto, Finca, Lote, Equipo, OrdenMantenimiento, User } from '../../database/associations.js';
+import { Incidente, IncidenteAccion, IncidenteAdjunto, IncidenteCopia, Finca, Lote, Equipo, OrdenMantenimiento, User } from '../../database/associations.js';
 import { cargarArchivosIncidente, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 import { ordenMantenimientoService } from '../inventario/ordenMantenimiento.service.js';
 import { ApiError } from '../../utils/ApiError.js';
@@ -13,8 +13,11 @@ import { logger } from '../../utils/logger.js';
 
 // Incidentes y accidentes. Quién ve cada uno:
 // - quien lo reportó, quien lo investiga (responsable) y los responsables de sus acciones;
-// - quien tiene `incidente.gestionar`: todos los de sus fincas (y los que no tienen finca).
-// En un caso con lesionados, quien solo tiene una acción no ve el relato, los lesionados ni los archivos.
+// - los usuarios puestos en copia;
+// - por permiso de la app, todos los de sus fincas (y los que no tienen finca): `incidente.ver_todos` (solo ver) o
+//   `incidente.gestionar` (además investigar y cerrar).
+// En un caso con lesionados, quien solo tiene una acción no ve el relato, los lesionados ni los archivos; los que están en
+// copia o ven todos ven el caso, menos el detalle de los lesionados.
 export const TIPOS_INCIDENTE = {
   ACCIDENTE_TRABAJO: 'Accidente de trabajo',
   INCIDENTE: 'Incidente sin lesionados',
@@ -33,6 +36,7 @@ const nombre = (u) => (u ? [u.nombre, u.apellido].filter(Boolean).join(' ') || u
 const refUsuario = (u) => (u ? { uuid: u.uuid, nombre: nombre(u) } : null);
 const tiene = (user, permiso) => (user?.permissions || []).includes(permiso);
 const esGestor = (user) => tiene(user, PERMISSIONS.INCIDENTE_GESTIONAR);
+const veTodos = (user) => esGestor(user) || tiene(user, PERMISSIONS.INCIDENTE_VER_TODOS);
 const hoyBogota = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 const ddmmaaaa = (iso) => String(iso).split('-').reverse().join('/');
 
@@ -58,13 +62,15 @@ const INCLUDE_DETALLE = [
     ],
   },
   { model: IncidenteAdjunto, as: 'adjuntos', separate: true, order: [['id', 'ASC']] },
+  { model: IncidenteCopia, as: 'copias', separate: true, order: [['id', 'ASC']], include: [{ model: User, as: 'usuario', attributes: USUARIO_ATTRS, paranoid: false }] },
 ];
 
-const gestiona = (i, user) => {
-  if (!esGestor(user)) return false;
+const enSusFincas = (i, user) => {
   const fincas = getFincaIdsPermitidas(user);
   return fincas === null || !i.fincaId || fincas.includes(i.fincaId);
 };
+const gestiona = (i, user) => esGestor(user) && enSusFincas(i, user);
+const enCopia = (i, user) => (i.copias || []).some((c) => c.userId === user.id);
 
 function permisosDe(i, user) {
   const gestor = gestiona(i, user);
@@ -77,6 +83,7 @@ function permisosDe(i, user) {
     editar: abierto && (gestor || (autor && i.estado === 'REPORTADO')),
     adjuntar: abierto && (gestor || investiga || autor),
     verReservado: gestor || investiga || autor,
+    verRelato: gestor || investiga || autor || enCopia(i, user) || (veTodos(user) && enSusFincas(i, user)),
   };
 }
 
@@ -100,7 +107,7 @@ const resumen = (i) => ({
 
 function detalleDto(i, user) {
   const puede = permisosDe(i, user);
-  const reservado = i.hayLesionados && !puede.verReservado;
+  const reservado = i.hayLesionados && !puede.verRelato;
   const abierto = i.estado !== 'CERRADO';
   const visible = (v) => (reservado ? null : v);
   return {
@@ -110,11 +117,13 @@ function detalleDto(i, user) {
     lugar: i.lugar,
     descripcion: visible(i.descripcion),
     personas: visible(i.personas),
-    lesionados: visible(i.lesionados),
+    lesionados: puede.verReservado ? i.lesionados : null,
+    lesionadosReservado: i.hayLesionados && !puede.verReservado,
     danos: visible(i.danos),
     atencionInmediata: visible(i.atencionInmediata),
     equipoDetalle: i.equipo ? [i.equipo.marca, i.equipo.modelo, i.equipo.serie ? `Serie ${i.equipo.serie}` : null].filter(Boolean).join(' · ') : null,
     equipoFueraServicio: i.equipoFueraServicio,
+    copias: (i.copias || []).map((c) => refUsuario(c.usuario)).filter(Boolean),
     orden: i.orden ? { uuid: i.orden.uuid, numero: i.orden.numero, estado: i.orden.estado } : null,
     causaPreliminar: visible(i.causaPreliminar),
     causaDefinitiva: visible(i.causaDefinitiva),
@@ -145,7 +154,7 @@ async function accesible(uuid, user) {
   const i = await Incidente.findOne({ where: { uuid }, include: INCLUDE_DETALLE });
   if (!i) throw ApiError.notFound('Incidente no encontrado');
   const propio = i.usuarioId === user.id || i.responsableId === user.id || (i.acciones || []).some((a) => a.responsableId === user.id);
-  if (!propio && !gestiona(i, user)) throw ApiError.forbidden('No puedes ver este incidente');
+  if (!propio && !enCopia(i, user) && !(veTodos(user) && enSusFincas(i, user))) throw ApiError.forbidden('No puedes ver este incidente');
   return i;
 }
 
@@ -202,6 +211,19 @@ async function datosReporte(p, user) {
   };
 }
 
+// Deja en copia a los usuarios dados (quien reportó no hace falta: ya lo ve). Devuelve los ids de los nuevos.
+async function guardarCopias(incidente, uuids, transaction) {
+  const usuarios = uuids.length ? await User.findAll({ where: { uuid: { [Op.in]: uuids } }, attributes: ['id', 'uuid', 'estado'], transaction }) : [];
+  if (usuarios.length !== new Set(uuids).size) throw ApiError.badRequest('Uno de los usuarios en copia no existe');
+  const antes = (await IncidenteCopia.findAll({ where: { incidenteId: incidente.id }, transaction })).map((c) => c.userId);
+  const ids = usuarios.filter((u) => u.id !== incidente.usuarioId && (u.estado || antes.includes(u.id))).map((u) => u.id);
+  const nuevos = ids.filter((id) => !antes.includes(id));
+  await IncidenteCopia.destroy({ where: { incidenteId: incidente.id, userId: { [Op.notIn]: ids.length ? ids : [0] } }, transaction });
+  await IncidenteCopia.bulkCreate(nuevos.map((userId) => ({ incidenteId: incidente.id, userId })), { transaction });
+  return nuevos;
+}
+const avisarCopias = (i, ids) => avisar(i, ids, { titulo: `Estás en copia del incidente N.° ${i.numero}`, intro: 'Te pusieron en copia de este incidente para que puedas consultarlo.' });
+
 async function sacarDeServicio(equipoId, userId) {
   const equipo = await Equipo.findByPk(equipoId);
   if (equipo && ['OPERATIVO', 'MANTENIMIENTO'].includes(equipo.estado)) await equipo.update({ estado: 'FUERA_SERVICIO', updatedBy: userId });
@@ -247,32 +269,35 @@ async function incidenteDeAdjunto(adjuntoUuid) {
 }
 
 export const incidenteService = {
-  // Listas para el formulario: las ve cualquier usuario (no exige los permisos de Equipos). Los usuarios, solo quien investiga.
+  // Listas para el formulario: las ve cualquier usuario (no exige los permisos de Equipos ni de Usuarios).
   async opciones(user) {
     const permitidas = getFincaIdsPermitidas(user);
     const fincas = await Finca.findAll({ where: permitidas ? { id: { [Op.in]: permitidas } } : {}, attributes: ['id', 'uuid', 'nombre'], order: [['nombre', 'ASC']] });
-    const investiga = esGestor(user) || (await Incidente.count({ where: { responsableId: user.id } })) > 0;
     const [lotes, equipos, usuarios] = await Promise.all([
       Lote.findAll({ where: { fincaId: { [Op.in]: fincas.map((f) => f.id) }, estado: true }, attributes: ['uuid', 'codigo', 'fincaId'], order: [['codigo', 'ASC']] }),
       Equipo.findAll({ where: { estado: { [Op.ne]: 'DE_BAJA' } }, attributes: ['uuid', 'codigo', 'nombre', 'estado'], order: [['nombre', 'ASC']] }),
-      investiga ? User.findAll({ where: { estado: true }, attributes: USUARIO_ATTRS, order: [['nombre', 'ASC']] }) : [],
+      User.findAll({ where: { estado: true }, attributes: USUARIO_ATTRS, order: [['nombre', 'ASC'], ['apellido', 'ASC']] }),
     ]);
     return {
       esGestor: esGestor(user),
+      veTodos: veTodos(user),
       fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre, lotes: lotes.filter((l) => l.fincaId === f.id).map((l) => ({ uuid: l.uuid, codigo: l.codigo })) })),
       equipos: equipos.map((e) => ({ uuid: e.uuid, codigo: e.codigo, nombre: e.nombre, estado: e.estado })),
-      usuarios: usuarios.map(refUsuario),
+      usuarios: usuarios.map((u) => ({ ...refUsuario(u), usuario: u.usuario })),
     };
   },
 
   async listar(user, { vista, estado, tipo, gravedad, buscar: texto, desde, hasta } = {}) {
     const y = [];
-    if (vista === 'todos' && esGestor(user)) {
+    if (vista === 'todos' && veTodos(user)) {
       const fincas = getFincaIdsPermitidas(user);
       if (fincas) y.push({ [Op.or]: [{ fincaId: { [Op.in]: fincas } }, { fincaId: null }] });
     } else {
-      const conAccion = await IncidenteAccion.findAll({ where: { responsableId: user.id }, attributes: ['incidenteId'] });
-      y.push({ [Op.or]: [{ usuarioId: user.id }, { responsableId: user.id }, { id: { [Op.in]: conAccion.map((a) => a.incidenteId) } }] });
+      const [conAccion, conCopia] = await Promise.all([
+        IncidenteAccion.findAll({ where: { responsableId: user.id }, attributes: ['incidenteId'] }),
+        IncidenteCopia.findAll({ where: { userId: user.id }, attributes: ['incidenteId'] }),
+      ]);
+      y.push({ [Op.or]: [{ usuarioId: user.id }, { responsableId: user.id }, { id: { [Op.in]: [...conAccion, ...conCopia].map((a) => a.incidenteId) } }] });
     }
     if (estado) y.push({ estado });
     if (tipo) y.push({ tipo });
@@ -318,9 +343,12 @@ export const incidenteService = {
       }
     }
     const datos = await datosReporte(payload, user);
+    let copias = [];
     const i = await sequelize.transaction(async (transaction) => {
       const ultimo = await Incidente.max('numero', { paranoid: false, transaction, lock: transaction.LOCK.UPDATE });
-      return Incidente.create({ ...datos, ...(payload.uuid ? { uuid: payload.uuid } : {}), numero: (ultimo || 0) + 1, usuarioId: user.id, createdBy: user.id }, { transaction });
+      const creado = await Incidente.create({ ...datos, ...(payload.uuid ? { uuid: payload.uuid } : {}), numero: (ultimo || 0) + 1, usuarioId: user.id, createdBy: user.id }, { transaction });
+      copias = await guardarCopias(creado, payload.copiasUuids || [], transaction);
+      return creado;
     });
     if (i.equipoFueraServicio && (gestiona(i, user) || tiene(user, PERMISSIONS.INVENTARIO_EQUIPOS_EDITAR))) await sacarDeServicio(i.equipoId, user.id);
     const gestores = await pushService.usuariosConPermiso(PERMISSIONS.INCIDENTE_GESTIONAR, { fincaId: i.fincaId, excluirUserId: user.id });
@@ -330,6 +358,7 @@ export const incidenteService = {
       intro: `Se reportó un nuevo incidente.${i.hayLesionados ? ' Hay personas lesionadas.' : ''}`,
       correo: i.hayLesionados || ['GRAVE', 'CRITICO'].includes(i.gravedad),
     });
+    await avisarCopias(i, copias.filter((id) => id !== user.id));
     return this.detalle(i.uuid, user);
   },
 
@@ -337,7 +366,11 @@ export const incidenteService = {
     const i = await exigir(uuid, user, 'editar', 'Ya no puedes editar este reporte: está en investigación');
     const datos = await datosReporte(payload, user);
     if (i.ordenId && datos.equipoId !== i.equipoId) throw ApiError.badRequest('No se puede cambiar el equipo: ya tiene una orden de mantenimiento');
-    await i.update({ ...datos, updatedBy: user.id });
+    const nuevas = await sequelize.transaction(async (transaction) => {
+      await i.update({ ...datos, updatedBy: user.id }, { transaction });
+      return payload.copiasUuids ? guardarCopias(i, payload.copiasUuids, transaction) : [];
+    });
+    await avisarCopias(i, nuevas.filter((id) => id !== user.id));
     return this.detalle(uuid, user);
   },
 
@@ -358,7 +391,7 @@ export const incidenteService = {
   async descargarAdjunto(adjuntoUuid, user) {
     const { a, uuid } = await incidenteDeAdjunto(adjuntoUuid);
     const i = await accesible(uuid, user);
-    if (i.hayLesionados && !permisosDe(i, user).verReservado) throw ApiError.forbidden('Este archivo es reservado');
+    if (i.hayLesionados && !permisosDe(i, user).verRelato) throw ApiError.forbidden('Este archivo es reservado');
     return { ...(await descargarArchivoDeDrive(a.idDrive)), nombre: a.nombreOriginal, mime: a.mime };
   },
 
