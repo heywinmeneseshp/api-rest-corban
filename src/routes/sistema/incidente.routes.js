@@ -25,9 +25,9 @@ const reporte = {
   gravedad: opcion(GRAVEDADES).required(),
   fecha: dia.required(),
   hora: Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/).allow('', null),
-  fincaUuid: opcionalUuid,
-  loteUuid: opcionalUuid,
-  lugar: texto(200),
+  lugar: Joi.string().trim().min(2).max(200).required(),
+  // Finca o lugar al que se envía el caso; sin destino lo gestiona cualquiera con el permiso.
+  destino: Joi.object({ tipo: Joi.string().valid('FINCA', 'LUGAR').required(), uuid: uuid.required() }).allow(null),
   titulo: Joi.string().trim().min(3).max(200).required(),
   descripcion: Joi.string().trim().min(3).max(10000).required(),
   personas: texto(2000),

@@ -1,11 +1,11 @@
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { Incidente, IncidenteAccion, IncidenteAdjunto, IncidenteCopia, Finca, Lote, Equipo, OrdenMantenimiento, User } from '../../database/associations.js';
+import { Incidente, IncidenteAccion, IncidenteAdjunto, IncidenteCopia, Finca, AsistenciaLugar, Equipo, OrdenMantenimiento, User } from '../../database/associations.js';
 import { cargarArchivosIncidente, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 import { ordenMantenimientoService } from '../inventario/ordenMantenimiento.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
-import { getFincaIdsPermitidas, assertFincaPermitida } from '../../utils/fincaScope.js';
+import { getFincaIdsPermitidas, getLugarIdsPermitidas, condicionUbicaciones, expandirFincaIds } from '../../utils/fincaScope.js';
 import { generarIncidentePdf } from '../../utils/incidentePdf.js';
 import { pushService } from './push.service.js';
 import { mailService } from './mail.service.js';
@@ -14,7 +14,8 @@ import { logger } from '../../utils/logger.js';
 // Incidentes y accidentes. Quién ve cada uno:
 // - quien lo reportó, quien lo investiga (responsable) y los responsables de sus acciones;
 // - los usuarios puestos en copia;
-// - por permiso de la app, todos los de sus fincas (y los que no tienen finca): `incidente.ver_todos` (solo ver) o
+// - por permiso de la app, los enviados a sus fincas o lugares asignados y los que no tienen destino (sin fincas ni lugares
+//   asignados, todos): `incidente.ver_todos` (solo ver) o
 //   `incidente.gestionar` (además investigar y cerrar).
 // En un caso con lesionados, quien solo tiene una acción no ve el relato, los lesionados ni los archivos; los que están en
 // copia o ven todos ven el caso, menos el detalle de los lesionados.
@@ -44,11 +45,11 @@ const INCLUDE = [
   { model: User, as: 'usuario', attributes: USUARIO_ATTRS, paranoid: false },
   { model: User, as: 'responsable', attributes: USUARIO_ATTRS, paranoid: false },
   { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'], paranoid: false },
+  { model: AsistenciaLugar, as: 'destinoLugar', attributes: ['id', 'uuid', 'nombre'], paranoid: false },
   { model: Equipo, as: 'equipo', attributes: ['id', 'uuid', 'codigo', 'nombre', 'marca', 'modelo', 'serie', 'estado'], paranoid: false },
 ];
 const INCLUDE_DETALLE = [
   ...INCLUDE,
-  { model: Lote, as: 'lote', attributes: ['uuid', 'codigo'], paranoid: false },
   { model: OrdenMantenimiento, as: 'orden', attributes: ['uuid', 'numero', 'estado'] },
   { model: User, as: 'cerradoPor', attributes: USUARIO_ATTRS, paranoid: false },
   {
@@ -65,11 +66,17 @@ const INCLUDE_DETALLE = [
   { model: IncidenteCopia, as: 'copias', separate: true, order: [['id', 'ASC']], include: [{ model: User, as: 'usuario', attributes: USUARIO_ATTRS, paranoid: false }] },
 ];
 
-const enSusFincas = (i, user) => {
+const enSuAlcance = (i, user) => {
   const fincas = getFincaIdsPermitidas(user);
-  return fincas === null || !i.fincaId || fincas.includes(i.fincaId);
+  const lugares = getLugarIdsPermitidas(user);
+  if ((!fincas && !lugares) || (!i.fincaId && !i.lugarId)) return true;
+  return Boolean((i.fincaId && fincas?.includes(i.fincaId)) || (i.lugarId && lugares?.includes(i.lugarId)));
 };
-const gestiona = (i, user) => esGestor(user) && enSusFincas(i, user);
+const gestiona = (i, user) => esGestor(user) && enSuAlcance(i, user);
+const destinoDe = (i) => {
+  if (i.finca) return { tipo: 'FINCA', uuid: i.finca.uuid, nombre: i.finca.nombre };
+  return i.destinoLugar ? { tipo: 'LUGAR', uuid: i.destinoLugar.uuid, nombre: i.destinoLugar.nombre } : null;
+};
 const enCopia = (i, user) => (i.copias || []).some((c) => c.userId === user.id);
 
 function permisosDe(i, user) {
@@ -83,7 +90,7 @@ function permisosDe(i, user) {
     editar: abierto && (gestor || (autor && i.estado === 'REPORTADO')),
     adjuntar: abierto && (gestor || investiga || autor),
     verReservado: gestor || investiga || autor,
-    verRelato: gestor || investiga || autor || enCopia(i, user) || (veTodos(user) && enSusFincas(i, user)),
+    verRelato: gestor || investiga || autor || enCopia(i, user) || (veTodos(user) && enSuAlcance(i, user)),
   };
 }
 
@@ -97,7 +104,8 @@ const resumen = (i) => ({
   titulo: i.titulo,
   estado: i.estado,
   hayLesionados: i.hayLesionados,
-  finca: i.finca ? { uuid: i.finca.uuid, nombre: i.finca.nombre } : null,
+  lugar: i.lugar,
+  destino: destinoDe(i),
   equipo: i.equipo ? { uuid: i.equipo.uuid, codigo: i.equipo.codigo, nombre: i.equipo.nombre, estado: i.equipo.estado } : null,
   usuario: refUsuario(i.usuario),
   responsable: refUsuario(i.responsable),
@@ -113,8 +121,6 @@ function detalleDto(i, user) {
   return {
     ...resumen(i),
     reservado,
-    lote: i.lote ? { uuid: i.lote.uuid, codigo: i.lote.codigo } : null,
-    lugar: i.lugar,
     descripcion: visible(i.descripcion),
     personas: visible(i.personas),
     lesionados: puede.verReservado ? i.lesionados : null,
@@ -154,7 +160,7 @@ async function accesible(uuid, user) {
   const i = await Incidente.findOne({ where: { uuid }, include: INCLUDE_DETALLE });
   if (!i) throw ApiError.notFound('Incidente no encontrado');
   const propio = i.usuarioId === user.id || i.responsableId === user.id || (i.acciones || []).some((a) => a.responsableId === user.id);
-  if (!propio && !enCopia(i, user) && !(veTodos(user) && enSusFincas(i, user))) throw ApiError.forbidden('No puedes ver este incidente');
+  if (!propio && !enCopia(i, user) && !(veTodos(user) && enSuAlcance(i, user))) throw ApiError.forbidden('No puedes ver este incidente');
   return i;
 }
 
@@ -183,22 +189,21 @@ const buscarUsuario = async (uuid) => {
   return u;
 };
 
-async function datosReporte(p, user) {
+async function datosReporte(p) {
   if (p.fecha > hoyBogota()) throw ApiError.badRequest('La fecha del incidente no puede ser futura');
   if (p.tipo === 'INCIDENTE' && p.hayLesionados) throw ApiError.badRequest('Si hubo lesionados, elige otro tipo (por ejemplo, Accidente de trabajo)');
-  const finca = await buscar(Finca, p.fincaUuid, 'Finca no encontrada');
-  if (finca) assertFincaPermitida(user, finca.id);
-  const lote = await buscar(Lote, p.loteUuid, 'Lote no encontrado');
-  if (lote && lote.fincaId !== finca?.id) throw ApiError.badRequest('El lote no es de esa finca');
+  // Se puede enviar a cualquier finca o lugar, aunque quien reporta no lo tenga asignado.
+  const finca = p.destino?.tipo === 'FINCA' ? await buscar(Finca, p.destino.uuid, 'Finca no encontrada') : null;
+  const destinoLugar = p.destino?.tipo === 'LUGAR' ? await buscar(AsistenciaLugar, p.destino.uuid, 'Lugar no encontrado') : null;
   const equipo = await buscar(Equipo, p.equipoUuid, 'Equipo no encontrado');
   return {
     tipo: p.tipo,
     gravedad: p.gravedad,
     fecha: p.fecha,
     hora: p.hora || null,
+    lugar: p.lugar,
     fincaId: finca?.id || null,
-    loteId: lote?.id || null,
-    lugar: p.lugar || null,
+    lugarId: destinoLugar?.id || null,
     titulo: p.titulo,
     descripcion: p.descripcion,
     personas: p.personas || null,
@@ -254,6 +259,22 @@ async function avisar(i, userIds, { titulo, intro, correo = true }) {
   }
 }
 
+// Usuarios que gestionan el caso: con el permiso y con la finca o el lugar de destino asignado (o sin ninguno asignado).
+async function gestoresDe(i, excluirUserId) {
+  const ids = await pushService.usuariosConPermiso(PERMISSIONS.INCIDENTE_GESTIONAR, { excluirUserId });
+  if (!ids.length || (!i.fincaId && !i.lugarId)) return ids;
+  const filas = await sequelize.query(
+    `SELECT u.id FROM users u
+      WHERE u.id IN (:ids) AND (
+        EXISTS (SELECT 1 FROM usuarios_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.nombre = 'Administrador')
+        OR (NOT EXISTS (SELECT 1 FROM usuario_fincas uf WHERE uf.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM usuario_lugares ul WHERE ul.user_id = u.id))
+        OR EXISTS (SELECT 1 FROM usuario_fincas uf WHERE uf.user_id = u.id AND uf.finca_id IN (:fincaIds))
+        OR EXISTS (SELECT 1 FROM usuario_lugares ul WHERE ul.user_id = u.id AND ul.lugar_id = :lugarId))`,
+    { replacements: { ids, fincaIds: i.fincaId ? await expandirFincaIds([i.fincaId]) : [0], lugarId: i.lugarId || 0 }, type: QueryTypes.SELECT },
+  );
+  return filas.map((f) => f.id);
+}
+
 async function leerDeDrive(idDrive) {
   const { stream } = await descargarArchivoDeDrive(idDrive);
   const partes = [];
@@ -271,17 +292,17 @@ async function incidenteDeAdjunto(adjuntoUuid) {
 export const incidenteService = {
   // Listas para el formulario: las ve cualquier usuario (no exige los permisos de Equipos ni de Usuarios).
   async opciones(user) {
-    const permitidas = getFincaIdsPermitidas(user);
-    const fincas = await Finca.findAll({ where: permitidas ? { id: { [Op.in]: permitidas } } : {}, attributes: ['id', 'uuid', 'nombre'], order: [['nombre', 'ASC']] });
-    const [lotes, equipos, usuarios] = await Promise.all([
-      Lote.findAll({ where: { fincaId: { [Op.in]: fincas.map((f) => f.id) }, estado: true }, attributes: ['uuid', 'codigo', 'fincaId'], order: [['codigo', 'ASC']] }),
+    const [fincas, lugares, equipos, usuarios] = await Promise.all([
+      Finca.findAll({ attributes: ['uuid', 'nombre'], order: [['nombre', 'ASC']] }),
+      AsistenciaLugar.findAll({ where: { estado: true }, attributes: ['uuid', 'nombre'], order: [['nombre', 'ASC']] }),
       Equipo.findAll({ where: { estado: { [Op.ne]: 'DE_BAJA' } }, attributes: ['uuid', 'codigo', 'nombre', 'estado'], order: [['nombre', 'ASC']] }),
       User.findAll({ where: { estado: true }, attributes: USUARIO_ATTRS, order: [['nombre', 'ASC'], ['apellido', 'ASC']] }),
     ]);
     return {
       esGestor: esGestor(user),
       veTodos: veTodos(user),
-      fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre, lotes: lotes.filter((l) => l.fincaId === f.id).map((l) => ({ uuid: l.uuid, codigo: l.codigo })) })),
+      fincas: fincas.map((f) => ({ uuid: f.uuid, nombre: f.nombre })),
+      lugares: lugares.map((l) => ({ uuid: l.uuid, nombre: l.nombre })),
       equipos: equipos.map((e) => ({ uuid: e.uuid, codigo: e.codigo, nombre: e.nombre, estado: e.estado })),
       usuarios: usuarios.map((u) => ({ ...refUsuario(u), usuario: u.usuario })),
     };
@@ -290,8 +311,8 @@ export const incidenteService = {
   async listar(user, { vista, estado, tipo, gravedad, buscar: texto, desde, hasta } = {}) {
     const y = [];
     if (vista === 'todos' && veTodos(user)) {
-      const fincas = getFincaIdsPermitidas(user);
-      if (fincas) y.push({ [Op.or]: [{ fincaId: { [Op.in]: fincas } }, { fincaId: null }] });
+      const alcance = condicionUbicaciones(user);
+      if (alcance) y.push({ [Op.or]: [alcance, { fincaId: null, lugarId: null }] });
     } else {
       const [conAccion, conCopia] = await Promise.all([
         IncidenteAccion.findAll({ where: { responsableId: user.id }, attributes: ['incidenteId'] }),
@@ -306,7 +327,7 @@ export const incidenteService = {
     if (hasta) y.push({ fecha: { [Op.lte]: hasta } });
     if (texto) {
       const like = { [Op.like]: `%${texto}%` };
-      y.push({ [Op.or]: [{ titulo: like }, { '$finca.nombre$': like }, { '$equipo.nombre$': like }, { '$equipo.codigo$': like }, ...(/^\d+$/.test(texto) ? [{ numero: Number(texto) }] : [])] });
+      y.push({ [Op.or]: [{ titulo: like }, { lugar: like }, { '$finca.nombre$': like }, { '$destinoLugar.nombre$': like }, { '$equipo.nombre$': like }, { '$equipo.codigo$': like }, ...(/^\d+$/.test(texto) ? [{ numero: Number(texto) }] : [])] });
     }
     const filas = await Incidente.findAll({
       where: { [Op.and]: y },
@@ -323,10 +344,9 @@ export const incidenteService = {
     const equipo = await buscar(Equipo, equipoUuid, 'Equipo no encontrado');
     const filas = await Incidente.findAll({
       where: { equipoId: equipo.id },
-      include: [{ model: Finca, as: 'finca', attributes: ['nombre'], paranoid: false }],
       order: [['fecha', 'DESC'], ['id', 'DESC']],
     });
-    return filas.map((i) => ({ uuid: i.uuid, numero: i.numero, tipo: i.tipo, gravedad: i.gravedad, fecha: i.fecha, hora: i.hora, titulo: i.titulo, estado: i.estado, finca: i.finca?.nombre || null }));
+    return filas.map((i) => ({ uuid: i.uuid, numero: i.numero, tipo: i.tipo, gravedad: i.gravedad, fecha: i.fecha, hora: i.hora, titulo: i.titulo, estado: i.estado, lugar: i.lugar }));
   },
 
   async detalle(uuid, user) {
@@ -351,7 +371,7 @@ export const incidenteService = {
       return creado;
     });
     if (i.equipoFueraServicio && (gestiona(i, user) || tiene(user, PERMISSIONS.INVENTARIO_EQUIPOS_EDITAR))) await sacarDeServicio(i.equipoId, user.id);
-    const gestores = await pushService.usuariosConPermiso(PERMISSIONS.INCIDENTE_GESTIONAR, { fincaId: i.fincaId, excluirUserId: user.id });
+    const gestores = await gestoresDe(i, user.id);
     // Campana siempre; correo solo si es grave, crítico o hay lesionados.
     await avisar(i, gestores, {
       titulo: `Incidente N.° ${i.numero}: ${TIPOS_INCIDENTE[i.tipo]} (${GRAVEDADES[i.gravedad]})`,
@@ -366,12 +386,18 @@ export const incidenteService = {
     const i = await exigir(uuid, user, 'editar', 'Ya no puedes editar este reporte: está en investigación');
     const datos = await datosReporte(payload, user);
     if (i.ordenId && datos.equipoId !== i.equipoId) throw ApiError.badRequest('No se puede cambiar el equipo: ya tiene una orden de mantenimiento');
+    const cambiaDestino = datos.fincaId !== i.fincaId || datos.lugarId !== i.lugarId;
     const nuevas = await sequelize.transaction(async (transaction) => {
       await i.update({ ...datos, updatedBy: user.id }, { transaction });
       return payload.copiasUuids ? guardarCopias(i, payload.copiasUuids, transaction) : [];
     });
     await avisarCopias(i, nuevas.filter((id) => id !== user.id));
-    return this.detalle(uuid, user);
+    if (cambiaDestino) await avisar(i, await gestoresDe(i, user.id), { titulo: `Te enviaron el incidente N.° ${i.numero}`, intro: 'El incidente se envió a tu finca o lugar para que lo gestiones.' });
+    // Quien lo envía a una finca que no tiene asignada deja de verlo: se guarda igual y no hay detalle que devolver.
+    return this.detalle(uuid, user).catch((e) => {
+      if (e.statusCode === 403) return null;
+      throw e;
+    });
   },
 
   async eliminar(uuid, user) {

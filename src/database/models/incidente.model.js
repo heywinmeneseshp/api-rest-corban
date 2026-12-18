@@ -17,9 +17,11 @@ Incidente.init(
     gravedad: { type: STRING(10), allowNull: false },
     fecha: { type: DATEONLY, allowNull: false },
     hora: { type: STRING(5) },
-    fincaId: { type: INTEGER, field: 'finca_id' },
-    loteId: { type: INTEGER, field: 'lote_id' },
+    // Dónde ocurrió (texto libre).
     lugar: { type: STRING(200) },
+    // Destino: finca o lugar al que se envía para que lo gestionen allá (a lo sumo uno de los dos).
+    fincaId: { type: INTEGER, field: 'finca_id' },
+    lugarId: { type: INTEGER, field: 'lugar_id' },
     titulo: { type: STRING(200), allowNull: false },
     descripcion: { type: TEXT, allowNull: false },
     personas: { type: TEXT },

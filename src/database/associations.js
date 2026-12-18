@@ -324,7 +324,7 @@ export const setupAssociations = () => {
   Incidente.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
   Incidente.belongsTo(User, { foreignKey: 'cerradoPorId', as: 'cerradoPor' });
   Incidente.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
-  Incidente.belongsTo(Lote, { foreignKey: 'loteId', as: 'lote' });
+  Incidente.belongsTo(AsistenciaLugar, { foreignKey: 'lugarId', as: 'destinoLugar' });
   Incidente.belongsTo(Equipo, { foreignKey: 'equipoId', as: 'equipo' });
   Incidente.belongsTo(OrdenMantenimiento, { foreignKey: 'ordenId', as: 'orden' });
   Incidente.hasMany(IncidenteAccion, { foreignKey: 'incidenteId', as: 'acciones' });
