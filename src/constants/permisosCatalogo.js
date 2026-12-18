@@ -293,7 +293,7 @@ export const PERMISOS_CATALOGO = [
     codigo: null,
     pantallas: [
       // Todos los usuarios reportan y ven los suyos; este permiso deja ver todos (los de sus fincas), investigarlos y cerrarlos.
-      { nombre: 'Incidentes y accidentes', acceso: null, filas: [], especiales: [especial('incidente.ver_todos', 'Ver todos los incidentes (sin investigarlos ni cerrarlos)'), especial('incidente.gestionar', 'Ver, investigar y cerrar todos los incidentes')] },
+      { nombre: 'Incidentes y accidentes', acceso: null, filas: [], especiales: [especial('incidente.ver_todos', 'Solo ver los incidentes de sus fincas y lugares (todos, si no tiene asignados)'), especial('incidente.gestionar', 'Ver, investigar y cerrar los incidentes de sus fincas y lugares (todos, si no tiene asignados)')] },
     ],
   },
   {
