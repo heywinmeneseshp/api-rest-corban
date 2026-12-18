@@ -169,6 +169,17 @@ export const uploadAdjuntosMantenimiento = multer({
   },
 }).array('archivos', 10);
 
+// Evidencias de un incidente: fotos, videos, PDF, Word o Excel, hasta 10 de 60 MB en `archivos`.
+const ALLOWED_INCIDENTE_MIME = [...ALLOWED_MANTENIMIENTO_MIME, ...ALLOWED_ADJUNTO_MIME];
+export const uploadArchivosIncidente = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 60 * 1024 * 1024, files: 10 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_INCIDENTE_MIME.includes(file.mimetype)) cb(null, true);
+    else cb(Object.assign(new Error('Formato no soportado. Usa imágenes, video (MP4, MOV), PDF, Word o Excel'), { statusCode: 400 }));
+  },
+}).array('archivos', 10);
+
 // Fotos del sello de la mezcla (aspersión con dron): de 1 a 3 imágenes en el campo `foto`.
 export const uploadFotoSello = multer({
   storage: multer.memoryStorage(),

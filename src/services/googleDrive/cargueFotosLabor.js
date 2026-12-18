@@ -422,6 +422,31 @@ export async function cargarSoportesCajaMenor({ cajaNombre, fecha }, archivos) {
   }
 }
 
+// Evidencias de un incidente. Jerarquía: GOOGLE_DRIVE_FOLDER / Incidentes / Incidente_{numero} / incidente{numero}_{n}.ext
+export async function cargarArchivosIncidente({ numero }, archivos) {
+  try {
+    const drive = getDrive();
+    const carpetaId = await obtenerOCrearCarpeta(`Incidente_${numero}`, await obtenerCarpetaModulo('Incidentes'));
+    const subidos = [];
+    for (const archivo of archivos) {
+      if (!archivo.buffer?.length) continue;
+      const extension = path.extname(archivo.originalname || '').toLowerCase() || '.bin';
+      const creado = await drive.files.create({
+        resource: { name: `incidente${numero}_${Date.now().toString(36)}${subidos.length + 1}${extension}`, parents: [carpetaId] },
+        media: { mimeType: archivo.mimetype || 'application/octet-stream', body: Readable.from(archivo.buffer) },
+        fields: 'id, webViewLink',
+        supportsAllDrives: true,
+      });
+      subidos.push({ idDrive: creado.data.id, urlDrive: creado.data.webViewLink, nombreOriginal: archivo.originalname, mime: archivo.mimetype });
+    }
+    if (subidos.length === 0) throw new Error('Ninguno de los archivos recibidos tenía contenido válido');
+    return { archivos: subidos };
+  } catch (error) {
+    logger.error('Error al subir archivos de un incidente a Google Drive', { message: error.message });
+    throw normalizarErrorGoogleDrive(error);
+  }
+}
+
 const MODULO_FIRMAS = 'Firmas_Usuarios';
 
 // Sube la firma (PNG) de un usuario. Jerarquía en Drive: GOOGLE_DRIVE_FOLDER / Firmas_Usuarios / firma_{usuario}_{fecha}.png

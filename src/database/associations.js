@@ -83,6 +83,7 @@ import { CertAuditoriaRespuesta } from './models/certAuditoriaRespuesta.model.js
 import { CajaMenorGasto } from './models/cajaMenorGasto.model.js';
 import { CajaMenorLegalizacion } from './models/cajaMenorLegalizacion.model.js';
 import { Pqr, PqrMensaje } from './models/pqr.model.js';
+import { Incidente, IncidenteAccion, IncidenteAdjunto } from './models/incidente.model.js';
 import { CajaMenorSoporte } from './models/cajaMenorSoporte.model.js';
 import { CajaMenorGastoConcepto } from './models/cajaMenorGastoConcepto.model.js';
 import { CajaMenorConcepto } from './models/cajaMenorConcepto.model.js';
@@ -319,6 +320,17 @@ export const setupAssociations = () => {
   Pqr.hasMany(PqrMensaje, { foreignKey: 'pqrId', as: 'mensajes' });
   PqrMensaje.belongsTo(Pqr, { foreignKey: 'pqrId', as: 'pqr' });
   PqrMensaje.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
+  Incidente.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
+  Incidente.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
+  Incidente.belongsTo(User, { foreignKey: 'cerradoPorId', as: 'cerradoPor' });
+  Incidente.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  Incidente.belongsTo(Lote, { foreignKey: 'loteId', as: 'lote' });
+  Incidente.belongsTo(Equipo, { foreignKey: 'equipoId', as: 'equipo' });
+  Incidente.belongsTo(OrdenMantenimiento, { foreignKey: 'ordenId', as: 'orden' });
+  Incidente.hasMany(IncidenteAccion, { foreignKey: 'incidenteId', as: 'acciones' });
+  Incidente.hasMany(IncidenteAdjunto, { foreignKey: 'incidenteId', as: 'adjuntos' });
+  IncidenteAccion.belongsTo(User, { foreignKey: 'responsableId', as: 'responsable' });
+  IncidenteAccion.belongsTo(User, { foreignKey: 'cumplidaPorId', as: 'cumplidaPor' });
   Transportadora.hasMany(Finca, { foreignKey: 'transportadoraId', as: 'fincas' });
   FincaProducto.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
   FincaProducto.belongsTo(Producto, { foreignKey: 'productoId', as: 'producto' });
@@ -981,6 +993,9 @@ export {
   CajaMenorLegalizacion,
   Pqr,
   PqrMensaje,
+  Incidente,
+  IncidenteAccion,
+  IncidenteAdjunto,
   CajaMenorSoporte,
   CajaMenorGastoConcepto,
   CajaMenorConcepto,

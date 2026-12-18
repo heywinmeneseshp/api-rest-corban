@@ -288,6 +288,15 @@ export const PERMISOS_CATALOGO = [
     ],
   },
   {
+    id: 'incidentes',
+    nombre: 'Incidentes y accidentes',
+    codigo: null,
+    pantallas: [
+      // Todos los usuarios reportan y ven los suyos; este permiso deja ver todos (los de sus fincas), investigarlos y cerrarlos.
+      { nombre: 'Incidentes y accidentes', acceso: null, filas: [], especiales: [especial('incidente.gestionar', 'Ver, investigar y cerrar todos los incidentes')] },
+    ],
+  },
+  {
     id: 'precalibracion',
     nombre: 'Precalibración',
     codigo: null,
