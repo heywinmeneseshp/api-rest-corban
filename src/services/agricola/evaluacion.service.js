@@ -90,6 +90,91 @@ export async function semanasDelPeriodo(query, anio, hasta) {
   );
 }
 
+// Emisión foliar: hojas que emite una planta por semana. Por cada planta de seguimiento se toman sus evaluaciones seguidas
+// y en cada tramo hojas nuevas / semanas transcurridas (así una evaluación cada 2 semanas también cuenta bien). El ritmo es
+// la suma de hojas nuevas entre la suma de semanas (un tramo de 2 semanas pesa el doble). Solo cuentan las plantas vigentes:
+// por finca y número de planta, la creada más recientemente (código ...-S<semana>-<año>-<n°>); se descartan los tramos en
+// que las hojas bajan (error de digitación) o de más de 4 semanas. Ventana: las 4 semanas que terminan en `hasta`.
+const SEMANAS_EMISION = 4;
+const PATRON_PLANTA = /-S(\d+)-(\d{4})-(\d+)$/;
+async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
+  if (Array.isArray(fincaIds) && !fincaIds.length) return null;
+  const hastaD = new Date(`${String(hasta).slice(0, 10)}T00:00:00Z`);
+  const desdeVentana = new Date(hastaD.getTime() - (SEMANAS_EMISION * 7 - 1) * 86400000).toISOString().slice(0, 10);
+  // Se traen 4 semanas más atrás para tener la evaluación anterior del primer tramo.
+  const desdeConsulta = new Date(hastaD.getTime() - (SEMANAS_EMISION * 2 * 7) * 86400000).toISOString().slice(0, 10);
+  const filas = await sequelize.query(
+    `SELECT p.id plantaId, p.codigo, l.id loteId, l.uuid loteUuid, f.id fincaId, f.uuid fincaUuid, s.fecha_inicio fi, ef.hojas_totales hojas
+       FROM emision_foliar ef
+       JOIN evaluaciones e ON e.id = ef.evaluacion_id
+       JOIN semanas s ON s.id = e.semana_id
+       JOIN plantas p ON p.id = e.planta_id
+       JOIN lotes l ON l.id = p.lote_id
+       JOIN fincas f ON f.id = l.finca_id
+      WHERE s.fecha_inicio BETWEEN :desde AND :hasta
+        ${fincaIds ? 'AND f.id IN (:fincaIds)' : ''} ${loteId ? 'AND l.id = :loteId' : ''}
+      ORDER BY p.id, s.fecha_inicio`,
+    { replacements: { desde: desdeConsulta, hasta: String(hasta).slice(0, 10), fincaIds, loteId }, type: QueryTypes.SELECT },
+  );
+  // Planta vigente por finca + número.
+  const vigente = new Map();
+  for (const r of filas) {
+    const m = PATRON_PLANTA.exec(r.codigo);
+    if (!m) continue;
+    const k = `${r.fincaId}|${m[3]}`;
+    const orden = Number(m[2]) * 100 + Number(m[1]);
+    const act = vigente.get(k);
+    if (!act || orden > act.orden || (orden === act.orden && r.plantaId > act.id)) vigente.set(k, { orden, id: r.plantaId });
+  }
+  const vigentes = new Set([...vigente.values()].map((v) => v.id));
+  const porPlanta = new Map();
+  for (const r of filas) {
+    if (PATRON_PLANTA.test(r.codigo) && !vigentes.has(r.plantaId)) continue;
+    if (!porPlanta.has(r.plantaId)) porPlanta.set(r.plantaId, { ...r, ev: [] });
+    porPlanta.get(r.plantaId).ev.push({ fi: String(r.fi).slice(0, 10), hojas: Number(r.hojas) });
+  }
+  const acum = () => ({ hojas: 0, semanas: 0, tramos: 0, plantas: new Set() });
+  const total = acum();
+  const porFinca = new Map();
+  const porLote = new Map();
+  let descartados = 0;
+  for (const p of porPlanta.values()) {
+    for (let i = 1; i < p.ev.length; i++) {
+      const a = p.ev[i - 1];
+      const b = p.ev[i];
+      if (b.fi < desdeVentana) continue;
+      const ds = Math.round((new Date(`${b.fi}T00:00:00Z`) - new Date(`${a.fi}T00:00:00Z`)) / (7 * 86400000));
+      const dh = b.hojas - a.hojas;
+      if (ds <= 0) continue;
+      if (ds > SEMANAS_EMISION || dh < 0) {
+        descartados += 1;
+        continue;
+      }
+      for (const [mapa, clave] of [[null, null], [porFinca, p.fincaUuid], [porLote, p.loteUuid]]) {
+        let x = total;
+        if (mapa) {
+          if (!mapa.has(clave)) mapa.set(clave, acum());
+          x = mapa.get(clave);
+        }
+        x.hojas += dh;
+        x.semanas += ds;
+        x.tramos += 1;
+        x.plantas.add(p.plantaId);
+      }
+    }
+  }
+  const salida = (x) => (x.semanas > 0 ? { ritmo: Number((x.hojas / x.semanas).toFixed(2)), plantas: x.plantas.size, tramos: x.tramos } : null);
+  const aObjeto = (m) => Object.fromEntries([...m.entries()].map(([k, v]) => [k, salida(v)]));
+  return {
+    ...(salida(total) || { ritmo: null, plantas: 0, tramos: 0 }),
+    descartados,
+    desde: desdeVentana,
+    hasta: String(hasta).slice(0, 10),
+    porFinca: aObjeto(porFinca),
+    porLote: aObjeto(porLote),
+  };
+}
+
 export const evaluacionService = {
   // Fincas evaluadas por semana (Indicadores): cuántas fincas distintas tuvieron al menos una evaluación en cada semana del año
   // (por tipo de evaluación también), respetando las fincas que puede ver el usuario.
@@ -950,6 +1035,12 @@ export const evaluacionService = {
       precipitacion = Number(fila?.total) || 0;
     }
 
+    const emision = await calcularEmisionFoliar({
+      fincaIds: fincaIds ? fincaIds.filter((id) => idsConObjetivos.has(id)) : [...idsConObjetivos],
+      loteId: lote?.id,
+      hasta: semana?.fechaFin || new Date().toISOString().slice(0, 10),
+    });
+
     const porFinca = [...arbol.values()]
       .map((f) => ({
         finca: f.finca,
@@ -978,6 +1069,7 @@ export const evaluacionService = {
       evaluadores,
       porFinca,
       precipitacion,
+      emisionFoliar: emision,
       promedios: {
         indiceInfeccion: nIndice > 0 ? Number((sumaIndice / nIndice).toFixed(2)) : null,
         yli: nInfeccion > 0 ? Number((sumaYli / nInfeccion).toFixed(2)) : null,
