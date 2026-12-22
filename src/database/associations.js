@@ -9,6 +9,8 @@ import { Finca } from './models/finca.model.js';
 import { GrupoFinca } from './models/grupoFinca.model.js';
 import { Zona } from './models/zona.model.js';
 import { Lote } from './models/lote.model.js';
+// Registra los cambios de área bruta y de fumigación de cada lote (hooks).
+import './models/loteAreaHistorial.js';
 import { Planta } from './models/planta.model.js';
 import { CategoriaPlanta } from './models/categoriaPlanta.model.js';
 import { TipoEvaluacion } from './models/tipoEvaluacion.model.js';

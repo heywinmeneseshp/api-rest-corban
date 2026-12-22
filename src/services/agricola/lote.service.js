@@ -47,6 +47,20 @@ const parseEstado = (value) => {
 };
 
 export const loteService = {
+  // Cambios del área bruta y de fumigación de los lotes de una finca (lote_area_historial), del más reciente al más antiguo.
+  async historialAreas(query, user) {
+    if (!query.fincaUuid) throw ApiError.badRequest('Falta la finca');
+    const finca = await Finca.findOne({ where: { uuid: query.fincaUuid } });
+    if (!finca) throw ApiError.notFound('Finca no encontrada');
+    assertFincaPermitida(user, finca.id);
+    return sequelize.query(
+      `SELECT h.id, h.campo, h.anterior, h.nuevo, h.created_at fecha, l.uuid loteUuid, l.nombre lote, u.nombre usuario
+         FROM lote_area_historial h JOIN lotes l ON l.id = h.lote_id LEFT JOIN users u ON u.id = h.usuario_id
+        WHERE l.finca_id = ? ORDER BY h.created_at DESC, h.id DESC LIMIT 1000`,
+      { replacements: [finca.id], type: QueryTypes.SELECT },
+    );
+  },
+
   async listLotes(query, user) {
     const { page, limit, offset } = getPagination(query);
     const fincaId = query.fincaUuid ? (await findFincaByUuidOrFail(query.fincaUuid)).id : undefined;

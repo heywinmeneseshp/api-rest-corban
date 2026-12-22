@@ -48,6 +48,8 @@ router.post(
 
 // Manejo orgánico/convencional de los lotes de una finca. Va ANTES de '/:uuid'.
 router.get('/manejo', auth, validate(listManejoSchema), loteController.listManejo);
+// Cambios del área bruta y de fumigación de los lotes de una finca (?fincaUuid=). Va ANTES de '/:uuid'.
+router.get('/historial-areas', auth, permission(PERMISSIONS.LOTE_VER), loteController.historialAreas);
 router.post('/:uuid/manejo', auth, permission(PERMISSIONS.LOTE_EDITAR), validate(cambiarManejoSchema), loteController.cambiarManejo);
 
 // Actualización masiva de áreas (Maestros > Fincas): plantilla con las áreas

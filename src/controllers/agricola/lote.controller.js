@@ -5,6 +5,10 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { HTTP_STATUS } from '../../constants/httpStatus.constants.js';
 
 export const loteController = {
+  historialAreas: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { data: await loteService.historialAreas(req.query, req.user) });
+  }),
+
   list: asyncHandler(async (req, res) => {
     const { items, meta } = await loteService.listLotes(req.query, req.user);
     ApiResponse.send(res, { message: 'Lotes obtenidos correctamente', data: { items, meta } });
