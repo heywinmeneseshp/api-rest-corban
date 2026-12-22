@@ -77,6 +77,8 @@ router.post('/:uuid/cancelar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_
 router.post('/:uuid/revertir-ejecucion', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_REVERTIR), validate(revertirEjecucionSchema), aspersionProgramacionController.revertirEjecucion);
 router.post('/:uuid/reprogramar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_EDITAR), uploadPdfsAvisoAspersion, validate(reprogramarAspersionSchema), aspersionProgramacionController.reprogramar);
 // Revisión de la programación (su firma va en el aviso de aspersión).
+// Solo Administrador: deja la programación como Enviada sin mandar el correo (el aviso se dio por otro medio).
+router.post('/:uuid/marcar-enviada', auth, requireAdmin, validate(getAspersionSchema), aspersionProgramacionController.marcarEnviada);
 router.post('/:uuid/revisar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_REVISAR), validate(getAspersionSchema), aspersionProgramacionController.revisar);
 router.delete('/:uuid/revisar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_REVISAR), validate(getAspersionSchema), aspersionProgramacionController.quitarRevision);
 router.get('/:uuid/ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VER), validate(getAspersionSchema), aspersionProgramacionController.getCiclo);

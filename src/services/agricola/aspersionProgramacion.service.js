@@ -1,4 +1,5 @@
 import { sequelize } from '../../database/connection.js';
+import { logger } from '../../utils/logger.js';
 import { aspersionProgramacionRepository } from '../../repositories/agricola/aspersionProgramacion.repository.js';
 import { semanaRepository } from '../../repositories/agricola/semana.repository.js';
 import {
@@ -2178,6 +2179,20 @@ export const aspersionProgramacionService = {
 
     // En una cancelada se conserva la fecha del aviso original (de ella depende a quién se le avisa la cancelación).
     if (aspersion.estado !== 'CANCELADA') await aspersionProgramacionRepository.update(aspersion, { correoEnviadoEn: new Date() });
+    return aspersionProgramacionRepository.findByUuid(uuid);
+  },
+
+  // Deja la programación como Enviada sin mandar el correo (solo Administrador, ver la ruta): mismas condiciones
+  // que enviar el aviso. Queda en el registro quién lo hizo.
+  async marcarEnviada(uuid, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    if (aspersion.estado !== 'PROGRAMADA') throw ApiError.badRequest(`La aspersión ${aspersion.numero} no está programada`);
+    if (!aspersion.revisadoPorId) {
+      throw ApiError.badRequest(`La aspersión ${aspersion.numero} todavía no está revisada: márcala como revisada antes`);
+    }
+    if (aspersion.correoEnviadoEn) throw ApiError.badRequest(`La aspersión ${aspersion.numero} ya está enviada`);
+    await aspersionProgramacionRepository.update(aspersion, { correoEnviadoEn: new Date() });
+    logger.info('Aspersión marcada como enviada sin correo', { numero: aspersion.numero, userId: user?.id });
     return aspersionProgramacionRepository.findByUuid(uuid);
   },
 
