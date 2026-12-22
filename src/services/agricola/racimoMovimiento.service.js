@@ -387,9 +387,12 @@ export const racimoMovimientoService = {
           : ['Semana', 'Año', 'Finca', 'Lote', 'Edad', 'Novedad', 'Cantidad'];
 
     const datos = [...grupos.values()].map((g) => {
+      // Embolse: semana y año de la cinta (semana de embolse). En un embolse prematuro es la semana
+      // siguiente a la de registro. Los demás tipos llevan la semana de registro (la descargada).
+      const semanaFila = tipo === 'EMBOLSE' && g.semanaEmbolse ? g.semanaEmbolse : semana;
       const fila = {
-        Semana: pad2(semana.numeroSemana),
-        Año: semana.anio,
+        Semana: pad2(semanaFila.numeroSemana),
+        Año: semanaFila.anio,
         Finca: g.finca?.codigo || '',
         // A diferencia de Semana/Edad, el Lote va sin cero a la izquierda
         // (pedido explícito — antes también se le pedía con cero).
