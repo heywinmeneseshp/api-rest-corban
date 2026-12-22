@@ -10,6 +10,7 @@ import {
   createAspersionSchema,
   updateAspersionSchema,
   getAspersionSchema,
+  marcarEjecutadaSchema,
   reprogramarAspersionSchema,
   revertirEjecucionSchema,
   listAspersionSchema,
@@ -79,6 +80,8 @@ router.post('/:uuid/reprogramar', auth, permission(PERMISSIONS.SANIDAD_ASPERSION
 // Revisión de la programación (su firma va en el aviso de aspersión).
 // Solo Administrador: deja la programación como Enviada sin mandar el correo (el aviso se dio por otro medio).
 router.post('/:uuid/marcar-enviada', auth, requireAdmin, validate(getAspersionSchema), aspersionProgramacionController.marcarEnviada);
+// Solo Administrador: pasa a Ejecutada SIN tocar el inventario (insumos ya descontados o cubiertos por un conteo físico posterior).
+router.post('/:uuid/marcar-ejecutada', auth, requireAdmin, validate(marcarEjecutadaSchema), aspersionProgramacionController.marcarEjecutada);
 router.post('/:uuid/revisar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_REVISAR), validate(getAspersionSchema), aspersionProgramacionController.revisar);
 router.delete('/:uuid/revisar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_REVISAR), validate(getAspersionSchema), aspersionProgramacionController.quitarRevision);
 router.get('/:uuid/ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VER), validate(getAspersionSchema), aspersionProgramacionController.getCiclo);

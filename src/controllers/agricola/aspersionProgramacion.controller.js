@@ -84,6 +84,11 @@ export const aspersionProgramacionController = {
     ApiResponse.send(res, { message: 'Aspersión marcada como enviada sin correo', data: aspersion });
   }),
 
+  marcarEjecutada: asyncHandler(async (req, res) => {
+    const aspersion = await aspersionProgramacionService.marcarEjecutada(req.params.uuid, req.body || {}, req.user);
+    ApiResponse.send(res, { message: 'Aspersión marcada como ejecutada', data: aspersion });
+  }),
+
   quitarRevision: asyncHandler(async (req, res) => {
     const aspersion = await aspersionProgramacionService.revisar(req.params.uuid, req.user?.id, req.user, { quitar: true });
     ApiResponse.send(res, { message: 'Revisión quitada', data: aspersion });

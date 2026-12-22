@@ -2184,6 +2184,37 @@ export const aspersionProgramacionService = {
 
   // Deja la programación como Enviada sin mandar el correo (solo Administrador, ver la ruta): mismas condiciones
   // que enviar el aviso. Queda en el registro quién lo hizo.
+  // Solo Administrador: pasa una aspersión PROGRAMADA a EJECUTADA sin mover el inventario. Para no desajustarlo solo se
+  // permite si sus insumos ya salieron: (a) ya se descontaron (preparación) o (b) la programación es anterior a un ajuste
+  // por conteo físico (lo que se gastó ya quedó reflejado en lo contado). Nunca crea ni devuelve movimientos.
+  async marcarEjecutada(uuid, { fechaEjecucion } = {}, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    if (aspersion.estado !== 'PROGRAMADA') throw ApiError.badRequest(`La aspersión ${aspersion.numero} no está programada (está ${aspersion.estado.toLowerCase()})`);
+    let cubierta = Boolean(aspersion.insumosDescontados);
+    if (!cubierta) {
+      const [[conteo]] = await sequelize.query(
+        `SELECT MAX(m.fecha) fecha FROM movimientos_inventario m JOIN motivos mo ON mo.id = m.motivo_id
+          WHERE mo.codigo = 'AJUSTE_CONTEO' AND m.tipo IN ('AJUSTE_ENTRADA','AJUSTE_SALIDA')`,
+      );
+      cubierta = Boolean(conteo?.fecha && String(aspersion.fecha) < String(conteo.fecha).slice(0, 10));
+    }
+    if (!cubierta) {
+      throw ApiError.badRequest(
+        `La aspersión ${aspersion.numero} no tiene los insumos descontados: ejecútala por el flujo normal para que descuente el inventario`,
+      );
+    }
+    const fecha = fechaEjecucion ? new Date(fechaEjecucion).toISOString().slice(0, 10) : String(aspersion.fecha).slice(0, 10);
+    await aspersionProgramacionRepository.update(aspersion, {
+      estado: 'EJECUTADA',
+      fechaEjecucion: fecha,
+      // Si se descontó, el documento de sus salidas es su número (así «Revertir ejecución» devuelve solo lo que salió).
+      ...(aspersion.insumosDescontados && !aspersion.movimientoDocumento ? { movimientoDocumento: aspersion.numero } : {}),
+      updatedBy: user?.id,
+    });
+    logger.info('Aspersión marcada como ejecutada sin descontar', { numero: aspersion.numero, userId: user?.id, descontada: Boolean(aspersion.insumosDescontados) });
+    return aspersionProgramacionRepository.findByUuid(uuid);
+  },
+
   async marcarEnviada(uuid, user) {
     const aspersion = await this.getByUuid(uuid, user);
     if (aspersion.estado !== 'PROGRAMADA') throw ApiError.badRequest(`La aspersión ${aspersion.numero} no está programada`);

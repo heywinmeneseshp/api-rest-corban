@@ -90,6 +90,13 @@ export const reprogramarAspersionSchema = Joi.object({
   query: Joi.object({}),
 });
 
+// Solo Administrador: pasar a Ejecutada sin descontar inventario.
+export const marcarEjecutadaSchema = Joi.object({
+  body: Joi.object({ fechaEjecucion: Joi.date().iso().allow(null, '') }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
 export const getAspersionSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({ uuid: uuidParam }),
