@@ -210,7 +210,7 @@ export const uploadArchivosCertificacion = multer({
   },
 }).array('archivos', 10);
 
-// Soportes de una PQR o de un mensaje: imágenes, PDF, Word o Excel, hasta 5 de 10 MB en `soportes`.
+// Soportes de una PQRS o de un mensaje: imágenes, PDF, Word o Excel, hasta 5 de 10 MB en `soportes`.
 const ALLOWED_PQR_MIME = [
   ...ALLOWED_IMAGE_MIME,
   'application/pdf',

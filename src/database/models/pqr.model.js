@@ -1,7 +1,7 @@
 import { DataTypes, Model } from 'sequelize';
 import { sequelize } from '../connection.js';
 
-// PQR: petición, queja, reclamo o sugerencia de un usuario. ABIERTA → EN_PROCESO → CERRADA.
+// PQRS: petición, queja, reclamo o sugerencia de un usuario. ABIERTA → EN_PROCESO → CERRADA.
 export class Pqr extends Model {}
 
 Pqr.init(
@@ -34,13 +34,13 @@ PqrMensaje.init(
     pqrId: { type: DataTypes.INTEGER, allowNull: false, field: 'pqr_id' },
     usuarioId: { type: DataTypes.INTEGER, allowNull: false, field: 'usuario_id' },
     mensaje: { type: DataTypes.TEXT, allowNull: false },
-    // true = lo escribió alguien que gestiona PQR (respuesta); false = el usuario que la envió.
+    // true = lo escribió alguien que gestiona PQRS (respuesta); false = el usuario que la envió.
     esRespuesta: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'es_respuesta' },
   },
   { sequelize, modelName: 'PqrMensaje', tableName: 'pqr_mensajes', underscored: true, timestamps: true },
 );
 
-// Soporte (archivo en Drive) de la PQR (mensajeId null) o de un mensaje de la conversación.
+// Soporte (archivo en Drive) de la PQRS (mensajeId null) o de un mensaje de la conversación.
 export class PqrAdjunto extends Model {}
 
 PqrAdjunto.init(
@@ -58,7 +58,7 @@ PqrAdjunto.init(
   { sequelize, modelName: 'PqrAdjunto', tableName: 'pqr_adjuntos', underscored: true, timestamps: true },
 );
 
-// Usuario en copia: ve la PQR y escribe en el turno de quien la envió.
+// Usuario en copia: ve la PQRS y escribe en el turno de quien la envió.
 export class PqrCopia extends Model {}
 
 PqrCopia.init(

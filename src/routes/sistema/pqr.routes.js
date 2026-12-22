@@ -7,7 +7,7 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { uploadSoportesPqr } from '../../middlewares/upload.middleware.js';
 
-// PQR (/pqr): cualquier usuario autenticado envía y ve las suyas y las que tiene en copia; el servicio limita el resto con
+// PQRS (/pqr): cualquier usuario autenticado envía y ve las suyas y las que tiene en copia; el servicio limita el resto con
 // `pqr.gestionar`. Turnos, complemento y copias: ver services/sistema/pqr.service.js.
 const router = Router();
 const uuid = Joi.string().guid({ version: ['uuidv4', 'uuidv1'] });

@@ -280,11 +280,11 @@ export const PERMISOS_CATALOGO = [
   },
   {
     id: 'pqr',
-    nombre: 'PQR',
+    nombre: 'PQRS',
     codigo: null,
     pantallas: [
-      // Todos los usuarios envían PQR y ven las suyas; este permiso deja ver y responder las de todos.
-      { nombre: 'PQR', acceso: null, filas: [], especiales: [especial('pqr.gestionar', 'Ver y responder todas las PQR')] },
+      // Todos los usuarios envían PQRS y ven las suyas; este permiso deja ver y responder las de todos.
+      { nombre: 'PQRS', acceso: null, filas: [], especiales: [especial('pqr.gestionar', 'Ver y responder todas las PQR')] },
     ],
   },
   {

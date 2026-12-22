@@ -8,7 +8,7 @@ import { pushService } from './push.service.js';
 import { mailService } from './mail.service.js';
 import { logger } from '../../utils/logger.js';
 
-// PQR (como en Logística):
+// PQRS (como en Logística):
 // - Todos envían y ven las suyas y aquellas en las que están en copia. Quien tiene `pqr.gestionar` ve todas,
 //   responde y cambia el estado.
 // - Copias: las pone quien la envía (al crearla o mientras no esté cerrada) o quien la gestiona. Quien la envió
@@ -17,7 +17,7 @@ import { logger } from '../../utils/logger.js';
 //   descripción) es de ese lado, esperan la respuesta de quien gestiona; mientras tanto, el autor de ese último
 //   mensaje puede complementarlo.
 // - Cerrada: nadie escribe; quien la gestiona la pasa a «En proceso» para volver a escribir.
-// - Novedades: una PQR tiene novedades para un usuario si alguien más la cambió después de la última vez que la abrió.
+// - Novedades: una PQRS tiene novedades para un usuario si alguien más la cambió después de la última vez que la abrió.
 export const TIPOS_PQR = ['PETICION', 'QUEJA', 'RECLAMO', 'SUGERENCIA'];
 export const ESTADOS_PQR = ['ABIERTA', 'EN_PROCESO', 'CERRADA'];
 
@@ -175,7 +175,7 @@ export const pqrService = {
     return us.map((u) => ({ uuid: u.uuid, nombre: nombre(u), usuario: u.usuario }));
   },
 
-  // PQR con novedades sin ver (para el contador del menú).
+  // PQRS con novedades sin ver (para el contador del menú).
   async novedades(user) {
     const [r] = await sequelize.query(
       `SELECT COUNT(*) n FROM pqrs p WHERE p.deleted_at IS NULL AND ${SQL_NOVEDAD}${esGestor(user) ? '' : ` AND ${SQL_PROPIAS}`}`,
@@ -217,7 +217,7 @@ export const pqrService = {
     return { items: filas.map((p) => dto(p, user)), esGestor: esGestor(user) };
   },
 
-  // Archivo de un soporte (para verlo sin salir de la app): solo si se puede ver su PQR.
+  // Archivo de un soporte (para verlo sin salir de la app): solo si se puede ver su PQRS.
   async descargarSoporte(adjuntoUuid, user) {
     const a = await PqrAdjunto.findOne({ where: { uuid: adjuntoUuid } });
     if (!a) throw ApiError.notFound('Soporte no encontrado');
@@ -248,7 +248,7 @@ export const pqrService = {
       if (idsCopias.length) await PqrCopia.bulkCreate(idsCopias.map((id) => ({ pqrId: nueva.id, usuarioId: id, agregadoPorId: user.id })), { transaction });
       return nueva;
     });
-    // La PQR ya quedó guardada: si Drive falla no se devuelve error (al reintentar se duplicaría), se avisa para adjuntarlos en la conversación.
+    // La PQRS ya quedó guardada: si Drive falla no se devuelve error (al reintentar se duplicaría), se avisa para adjuntarlos en la conversación.
     let avisoSoportes = null;
     if (archivos?.length) {
       try {
@@ -256,20 +256,20 @@ export const pqrService = {
         await PqrAdjunto.bulkCreate(filasSoportes(subidos, p, null, user.id));
       } catch (error) {
         logger.error('No se pudieron guardar los soportes de la PQR', { numero: p.numero, message: error.message });
-        avisoSoportes = 'La PQR se envió, pero no se pudieron guardar los archivos. Adjúntalos de nuevo en la conversación.';
+        avisoSoportes = 'La PQRS se envió, pero no se pudieron guardar los archivos. Adjúntalos de nuevo en la conversación.';
       }
     }
     const autor = await User.findByPk(user.id, { attributes: USUARIO_ATTRS });
     await avisar(async () => {
       const gestores = await pushService.usuariosConPermiso(PERMISSIONS.PQR_GESTIONAR, { excluirUserId: user.id });
       await pushService.enviarAUsuarios(gestores, {
-        titulo: `Nueva PQR N.° ${p.numero}: ${TIPO_TEXTO[tipo]}`,
+        titulo: `Nueva PQRS N.° ${p.numero}: ${TIPO_TEXTO[tipo]}`,
         cuerpo: `${nombre(autor)} · ${asunto}`,
         data: { tipo: 'PQR', pqrUuid: p.uuid },
       });
       await mailService.sendAvisoPqr({
         destinatarios: await correosDe(gestores),
-        titulo: `Nueva PQR N.° ${p.numero}`,
+        titulo: `Nueva PQRS N.° ${p.numero}`,
         intro: `${nombre(autor)} envió una nueva ${TIPO_TEXTO[tipo].toLowerCase()}.`,
         numero: p.numero,
         tipo: TIPO_TEXTO[tipo],
@@ -281,7 +281,7 @@ export const pqrService = {
       const copiados = idsCopias.filter((id) => !gestores.includes(id));
       if (copiados.length) {
         await pushService.enviarAUsuarios(copiados, {
-          titulo: `Te pusieron en copia: PQR N.° ${p.numero}`,
+          titulo: `Te pusieron en copia: PQRS N.° ${p.numero}`,
           cuerpo: `${nombre(autor)} · ${asunto}`,
           data: { tipo: 'PQR', pqrUuid: p.uuid },
         });
@@ -294,16 +294,16 @@ export const pqrService = {
   async responder(uuid, { mensaje, estado }, user, archivos = []) {
     const p = await pqrAccesible(uuid, user);
     const gestor = esGestor(user);
-    if (estado && !gestor) throw ApiError.forbidden('Solo quien gestiona las PQR cambia el estado');
+    if (estado && !gestor) throw ApiError.forbidden('Solo quien gestiona las PQRS cambia el estado');
     const texto = String(mensaje || '').trim();
     const conMensaje = Boolean(texto || archivos?.length);
     if (!conMensaje && (!estado || estado === p.estado)) throw ApiError.badRequest('Escribe un mensaje o adjunta un soporte');
     // Reabrir (pasarla a Abierta o En proceso) y escribir en el mismo envío es válido para quien gestiona.
     const reabre = p.estado === 'CERRADA' && estado && estado !== 'CERRADA';
     if (conMensaje) {
-      if (p.estado === 'CERRADA' && !reabre) throw ApiError.badRequest('La PQR está cerrada: para escribir, quien la gestiona debe pasarla a «En proceso»');
+      if (p.estado === 'CERRADA' && !reabre) throw ApiError.badRequest('La PQRS está cerrada: para escribir, quien la gestiona debe pasarla a «En proceso»');
       const turno = turnoDe(reabre ? { ...p.get(), mensajes: p.mensajes, copias: p.copias, estado: estado } : p, user);
-      if (!turno.puedeEscribir) throw ApiError.forbidden('Debes esperar la respuesta de quien gestiona la PQR. Puedes complementar tu último mensaje.');
+      if (!turno.puedeEscribir) throw ApiError.forbidden('Debes esperar la respuesta de quien gestiona la PQRS. Puedes complementar tu último mensaje.');
     }
     const seguidores = seguidoresDe(p);
     const esRespuesta = !seguidores.has(user.id);
@@ -324,7 +324,7 @@ export const pqrService = {
       if (esRespuesta) {
         // Respuesta o cambio de estado de quien gestiona: se avisa a quien la envió y a los usuarios en copia.
         const ids = [...seguidores];
-        const titulo = conMensaje ? `Respuesta a la PQR N.° ${p.numero}` : `PQR N.° ${p.numero}: ${ESTADO_TEXTO[nuevoEstado]}`;
+        const titulo = conMensaje ? `Respuesta a la PQRS N.° ${p.numero}` : `PQRS N.° ${p.numero}: ${ESTADO_TEXTO[nuevoEstado]}`;
         await pushService.enviarAUsuarios(ids, {
           titulo,
           cuerpo: texto ? texto.slice(0, 200) : adjuntos || `Estado: ${ESTADO_TEXTO[nuevoEstado]}`,
@@ -346,7 +346,7 @@ export const pqrService = {
         const gestores = await pushService.usuariosConPermiso(PERMISSIONS.PQR_GESTIONAR, { excluirUserId: user.id });
         const ids = [...new Set([...gestores, ...[...seguidores].filter((id) => id !== user.id)])];
         await pushService.enviarAUsuarios(ids, {
-          titulo: `PQR N.° ${p.numero}: nuevo mensaje`,
+          titulo: `PQRS N.° ${p.numero}: nuevo mensaje`,
           cuerpo: `${nombre(quien)} · ${(texto || adjuntos).slice(0, 180)}`,
           data: { tipo: 'PQR', pqrUuid: p.uuid },
         });
@@ -373,9 +373,11 @@ export const pqrService = {
     });
     const quien = await User.findByPk(user.id, { attributes: USUARIO_ATTRS });
     await avisar(async () => {
+      // A quienes gestionan y a los demás del lado solicitante (quien la envió y los usuarios en copia).
       const gestores = await pushService.usuariosConPermiso(PERMISSIONS.PQR_GESTIONAR, { excluirUserId: user.id });
-      await pushService.enviarAUsuarios(gestores, {
-        titulo: `PQR N.° ${p.numero}: complementó su mensaje`,
+      const ids = [...new Set([...gestores, ...[...seguidoresDe(p)].filter((id) => id !== user.id)])];
+      await pushService.enviarAUsuarios(ids, {
+        titulo: `PQRS N.° ${p.numero}: complementó su mensaje`,
         cuerpo: `${nombre(quien)} · ${(extra || textoAdjuntos(subidos.length)).slice(0, 180)}`,
         data: { tipo: 'PQR', pqrUuid: p.uuid },
       });
@@ -391,7 +393,7 @@ export const pqrService = {
     const antes = (p.copias || []).map((c) => c.usuarioId);
     const nuevos = await idsDeCopias(usuarios, p.usuarioId, { permitidos: antes });
     if (!gestor && (p.copias || []).some((c) => copiaFija(p, c) && !nuevos.includes(c.usuarioId))) {
-      throw ApiError.forbidden('Ese usuario ya está fijo en copia: solo quien gestiona la PQR puede quitarlo');
+      throw ApiError.forbidden('Ese usuario ya está fijo en copia: solo quien gestiona la PQRS puede quitarlo');
     }
     const agregados = nuevos.filter((id) => !antes.includes(id));
     const quitados = antes.filter((id) => !nuevos.includes(id));
@@ -405,7 +407,7 @@ export const pqrService = {
       const quien = await User.findByPk(user.id, { attributes: USUARIO_ATTRS });
       await avisar(() =>
         pushService.enviarAUsuarios(agregados, {
-          titulo: `Te pusieron en copia: PQR N.° ${p.numero}`,
+          titulo: `Te pusieron en copia: PQRS N.° ${p.numero}`,
           cuerpo: `${nombre(quien)} · ${p.asunto}`,
           data: { tipo: 'PQR', pqrUuid: p.uuid },
         }),
