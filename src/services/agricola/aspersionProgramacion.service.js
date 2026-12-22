@@ -558,6 +558,15 @@ async function descontarFilas(aspersion, filas, documento, actorId, advertencias
 // Con dron la mezcla sale de inventario al PREPARARLA (no al ejecutar) y se sella. Antes de ejecutar cada parte, alguien verifica el
 // sello con una foto nueva; la parte restante de una ejecución suspendida hereda el sello y pide verificarlo otra vez.
 const esDron = (a) => a?.medio === 'DRON';
+// Fecha (AAAA-MM-DD) del último ajuste por conteo físico de inventario, o null.
+async function fechaUltimoConteoFisico() {
+  const [[fila]] = await sequelize.query(
+    `SELECT MAX(m.fecha) fecha FROM movimientos_inventario m JOIN motivos mo ON mo.id = m.motivo_id
+      WHERE mo.codigo = 'AJUSTE_CONTEO' AND m.tipo IN ('AJUSTE_ENTRADA','AJUSTE_SALIDA')`,
+  );
+  return fila?.fecha ? String(fila.fecha instanceof Date ? fila.fecha.toISOString() : fila.fecha).slice(0, 10) : null;
+}
+
 const estaPreparada = (a) => Boolean(a?.selloId && a?.insumosDescontados);
 
 // ─── Stock de la mezcla preparada (dron) ───
@@ -1220,14 +1229,14 @@ export const aspersionProgramacionService = {
   },
 
   // Marca la programación como revisada por el usuario (su firma sale en el aviso), o quita la revisión.
-  // Quitar la revisión la devuelve a Programada (editable) y deja el aviso como no enviado: si se cambia, hay que revisarla y
-  // enviarla de nuevo.
+  // Quitar la revisión la devuelve a Programada (editable). Si el aviso ya se había enviado se conserva como enviado: después de
+  // editarla y revisarla se puede ejecutar sin reenviarlo (reenviarlo es opcional, con «Reenviar aviso por correo»).
   async revisar(uuid, actorId, user, { quitar = false } = {}) {
     const aspersion = await this.getByUuid(uuid, user);
     assertProgramada(aspersion);
     await aspersionProgramacionRepository.update(
       aspersion,
-      quitar ? { revisadoPorId: null, revisadoEn: null, correoEnviadoEn: null } : { revisadoPorId: actorId, revisadoEn: new Date() },
+      quitar ? { revisadoPorId: null, revisadoEn: null } : { revisadoPorId: actorId, revisadoEn: new Date() },
     );
     return aspersionProgramacionRepository.findByUuid(uuid);
   },
@@ -1303,6 +1312,14 @@ export const aspersionProgramacionService = {
   async revertirEjecucion(uuid, { motivo }, actorId, user) {
     const aspersion = await this.getByUuid(uuid, user);
     if (aspersion.estado !== 'EJECUTADA') throw ApiError.badRequest('Solo se puede revertir una aspersión ejecutada');
+    // Programada antes del último inventario físico: su consumo ya quedó en lo contado. Devolverla inflaría el saldo
+    // (y al volver a ejecutarla se descontaría dos veces).
+    const conteo = await fechaUltimoConteoFisico();
+    if (conteo && String(aspersion.fecha).slice(0, 10) < conteo) {
+      throw ApiError.badRequest(
+        `La aspersión ${aspersion.numero} es anterior al inventario físico del ${conteo.split('-').reverse().join('-')}: su consumo ya quedó en el conteo y no se puede revertir`,
+      );
+    }
 
     return sequelize.transaction(async (t) => {
       const parte = await ComprobanteAspersionParte.findOne({
@@ -2192,11 +2209,8 @@ export const aspersionProgramacionService = {
     if (aspersion.estado !== 'PROGRAMADA') throw ApiError.badRequest(`La aspersión ${aspersion.numero} no está programada (está ${aspersion.estado.toLowerCase()})`);
     let cubierta = Boolean(aspersion.insumosDescontados);
     if (!cubierta) {
-      const [[conteo]] = await sequelize.query(
-        `SELECT MAX(m.fecha) fecha FROM movimientos_inventario m JOIN motivos mo ON mo.id = m.motivo_id
-          WHERE mo.codigo = 'AJUSTE_CONTEO' AND m.tipo IN ('AJUSTE_ENTRADA','AJUSTE_SALIDA')`,
-      );
-      cubierta = Boolean(conteo?.fecha && String(aspersion.fecha) < String(conteo.fecha).slice(0, 10));
+      const conteo = await fechaUltimoConteoFisico();
+      cubierta = Boolean(conteo && String(aspersion.fecha).slice(0, 10) < conteo);
     }
     if (!cubierta) {
       throw ApiError.badRequest(
