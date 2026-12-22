@@ -1,3 +1,4 @@
+import { requestContext } from '../utils/requestContext.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
@@ -31,6 +32,8 @@ export const auth = asyncHandler(async (req, _res, next) => {
       // Lugares de asistencia asignados (ver utils/fincaScope.js#getLugarIdsPermitidas). Tokens viejos: sin restricción.
       lugarIds: Array.isArray(payload.lugarIds) ? payload.lugarIds : null,
     };
+    // Quién hace la petición, para los historiales que se registran desde los modelos (ver utils/requestContext.js).
+    requestContext.enterWith({ userId: payload.id });
 
     // La app móvil (Corbana) NO aplica la restricción de "fincas que puede
     // ver": un evaluador de campo puede trabajar en cualquier finca. El

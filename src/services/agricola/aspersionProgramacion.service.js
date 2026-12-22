@@ -1764,6 +1764,63 @@ export const aspersionProgramacionService = {
   // ─── Ciclos (una aplicación en varias partes/días) ───
 
   // Todas las partes del ciclo de una aspersión, en orden.
+  // Historial de cambios de la aspersión (ver database/models/aspersionHistorial.js), del más reciente al más antiguo,
+  // con los ids traducidos a nombres.
+  async historial(uuid, user) {
+    const aspersion = await this.getByUuid(uuid, user);
+    const filas = await sequelize.query(
+      `SELECT h.id, h.accion, h.cambios, h.created_at fecha, u.nombre usuario
+         FROM aspersion_historial h LEFT JOIN users u ON u.id = h.usuario_id
+        WHERE h.aspersion_programacion_id = ? ORDER BY h.created_at DESC, h.id DESC`,
+      { replacements: [aspersion.id], type: sequelize.QueryTypes.SELECT },
+    );
+    const parse = (c) => (typeof c === 'string' ? JSON.parse(c) : c) || [];
+    const ids = { fincaId: new Set(), mezclaId: new Set(), almacenId: new Set(), pistaId: new Set(), revisadoPorId: new Set(), articuloId: new Set() };
+    for (const f of filas) for (const c of parse(f.cambios)) {
+      const k = c.campo === 'insumo' ? 'articuloId' : c.campo;
+      if (!ids[k]) continue;
+      if (c.campo === 'insumo') ids.articuloId.add(c.articuloId);
+      else for (const v of [c.anterior, c.nuevo]) if (v !== null && v !== undefined) ids[k].add(v);
+    }
+    const nombres = {};
+    const tablas = { fincaId: 'fincas', mezclaId: 'mezclas', almacenId: 'almacenes', pistaId: 'pistas', revisadoPorId: 'users', articuloId: 'articulos' };
+    for (const [k, set] of Object.entries(ids)) {
+      nombres[k] = {};
+      if (!set.size) continue;
+      const rows = await sequelize.query(`SELECT id, nombre FROM ${tablas[k]} WHERE id IN (?)`, { replacements: [[...set]], type: sequelize.QueryTypes.SELECT });
+      for (const r of rows) nombres[k][r.id] = r.nombre;
+    }
+    const ETIQUETA = {
+      fecha: 'Fecha', fincaId: 'Finca', hectareas: 'Hectáreas', mezclaId: 'Mezcla', almacenId: 'Bodega', medio: 'Medio', pistaId: 'Pista',
+      tipo: 'Tipo', cantidadCalculada: 'Cantidad de mezcla', estado: 'Estado', fechaEjecucion: 'Fecha de ejecución', observaciones: 'Observaciones',
+      revisadoPorId: 'Revisada por', correoEnviadoEn: 'Aviso enviado', insumosDescontados: 'Insumos descontados', selloId: 'Sello',
+      bloqueadaSello: 'Bloqueada por sello', cicloUuid: 'Ciclo', representanteCorbanaNombre: 'Representante Corbana', administradorFincaNombre: 'Administrador de finca',
+    };
+    const texto = (campo, v) => {
+      if (v === null || v === undefined || v === '') return '—';
+      if (nombres[campo]) return nombres[campo][v] || `#${v}`;
+      if (typeof v === 'boolean' || v === 0 || v === 1) {
+        if (['insumosDescontados', 'bloqueadaSello'].includes(campo)) return v ? 'Sí' : 'No';
+      }
+      if (campo === 'correoEnviadoEn') return 'Sí';
+      if (campo === 'selloId') return 'Con sello';
+      if (Array.isArray(v)) return v.join(', ');
+      if (typeof v === 'object') return JSON.stringify(v);
+      return String(v);
+    };
+    return filas.map((f) => ({
+      id: f.id,
+      accion: f.accion,
+      fecha: f.fecha,
+      usuario: f.usuario || 'Sistema',
+      cambios: parse(f.cambios).map((c) =>
+        c.campo === 'insumo'
+          ? { campo: `Insumo${c.adicional ? ' adicional' : ''}: ${nombres.articuloId[c.articuloId] || `#${c.articuloId}`}`, anterior: c.anterior === null || c.anterior === undefined ? '—' : String(c.anterior), nuevo: c.nuevo === null || c.nuevo === undefined ? '—' : String(c.nuevo) }
+          : { campo: ETIQUETA[c.campo] || c.campo, anterior: texto(c.campo, c.anterior), nuevo: texto(c.campo, c.nuevo) },
+      ),
+    }));
+  },
+
   async getCiclo(uuid, user) {
     const aspersion = await this.getByUuid(uuid, user);
     const partes = await AspersionProgramacion.findAll({

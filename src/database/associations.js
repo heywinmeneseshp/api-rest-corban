@@ -131,6 +131,8 @@ import { ConteoInventarioDetalle } from './models/conteoInventarioDetalle.model.
 import { Factura } from './models/factura.model.js';
 import { FacturaDetalle } from './models/facturaDetalle.model.js';
 import { AspersionProgramacion } from './models/aspersionProgramacion.model.js';
+// Registra el historial de cambios de cada aspersión (hooks).
+import './models/aspersionHistorial.js';
 import { AspersionSello } from './models/aspersionSello.model.js';
 import { AspersionSelloVerificacion } from './models/aspersionSelloVerificacion.model.js';
 import { AspersionProgramacionComponente } from './models/aspersionProgramacionComponente.model.js';

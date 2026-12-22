@@ -158,6 +158,10 @@ export const aspersionProgramacionController = {
   }),
 
   // Ciclo = una aplicación hecha en varias partes (días). Ver aspersionProgramacion.service.js.
+  historial: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { data: await aspersionProgramacionService.historial(req.params.uuid, req.user) });
+  }),
+
   getCiclo: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { data: await aspersionProgramacionService.getCiclo(req.params.uuid, req.user) });
   }),

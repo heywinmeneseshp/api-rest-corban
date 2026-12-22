@@ -84,6 +84,7 @@ router.post('/:uuid/marcar-enviada', auth, requireAdmin, validate(getAspersionSc
 router.post('/:uuid/marcar-ejecutada', auth, requireAdmin, validate(marcarEjecutadaSchema), aspersionProgramacionController.marcarEjecutada);
 router.post('/:uuid/revisar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_REVISAR), validate(getAspersionSchema), aspersionProgramacionController.revisar);
 router.delete('/:uuid/revisar', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_REVISAR), validate(getAspersionSchema), aspersionProgramacionController.quitarRevision);
+router.get('/:uuid/historial', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VER), validate(getAspersionSchema), aspersionProgramacionController.historial);
 router.get('/:uuid/ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VER), validate(getAspersionSchema), aspersionProgramacionController.getCiclo);
 router.get('/:uuid/candidatas-ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_VER), validate(getAspersionSchema), aspersionProgramacionController.candidatasCiclo);
 router.post('/:uuid/unir-ciclo', auth, permission(PERMISSIONS.SANIDAD_ASPERSIONES_EDITAR), validate(unirCicloSchema), aspersionProgramacionController.unirCiclo);
