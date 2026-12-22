@@ -91,6 +91,7 @@ export const reporteHectareasSchema = Joi.object({
 // Un recorrido (KML) puntual del comprobante.
 export const kmlComprobanteSchema = Joi.object({
   body: Joi.object({}),
-  params: Joi.object({ uuid: uuidParam, kmlUuid: uuidParam }),
+  // kmlUuid: cualquier versión de UUID (los recorridos migrados del KML único se crearon con UUID() de MySQL, versión 1).
+  params: Joi.object({ uuid: uuidParam, kmlUuid: Joi.string().guid().required() }),
   query: Joi.object({}),
 });
