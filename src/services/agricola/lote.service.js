@@ -185,13 +185,7 @@ export const loteService = {
       }
     }
 
-    // Al editar a mano el área de fumigación, no puede pasar del área bruta (la nueva si viene, si no la actual). Si solo se
-    // cambia otra cosa no se valida: el área de fumigación nunca se ajusta sola, puede haber quedado mayor tras bajar la bruta.
-    const bruta = payload.area !== undefined ? payload.area : lote.area;
-    const fumigacion = payload.areaFumigacion !== undefined ? payload.areaFumigacion : null;
-    if (fumigacion !== null && fumigacion !== undefined && bruta !== null && bruta !== undefined && Number(fumigacion) > Number(bruta) + 0.005) {
-      throw ApiError.badRequest(`El área de fumigación (${Number(fumigacion)} ha) no puede ser mayor que el área bruta (${Number(bruta)} ha)`);
-    }
+    // El área de fumigación se edita libremente a mano: puede ser mayor que el área bruta.
 
     if (payload.nombre) {
       const fincaId = data.fincaId ?? lote.fincaId;
