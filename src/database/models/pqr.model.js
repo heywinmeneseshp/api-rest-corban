@@ -15,6 +15,9 @@ Pqr.init(
     estado: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'ABIERTA' },
     usuarioId: { type: DataTypes.INTEGER, allowNull: false, field: 'usuario_id' },
     cerradaEn: { type: DataTypes.DATE, allowNull: true, field: 'cerrada_en' },
+    // Último cambio de una persona (mensaje, complemento, copias o estado): las demás la ven «con novedades».
+    actualizadoPorId: { type: DataTypes.INTEGER, allowNull: true, field: 'actualizado_por_id' },
+    actualizadoEn: { type: DataTypes.DATE, allowNull: true, field: 'actualizado_en' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },
@@ -53,6 +56,19 @@ PqrAdjunto.init(
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
   },
   { sequelize, modelName: 'PqrAdjunto', tableName: 'pqr_adjuntos', underscored: true, timestamps: true },
+);
+
+// Usuario en copia: ve la PQR y escribe en el turno de quien la envió.
+export class PqrCopia extends Model {}
+
+PqrCopia.init(
+  {
+    id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+    pqrId: { type: DataTypes.INTEGER, allowNull: false, field: 'pqr_id' },
+    usuarioId: { type: DataTypes.INTEGER, allowNull: false, field: 'usuario_id' },
+    agregadoPorId: { type: DataTypes.INTEGER, allowNull: true, field: 'agregado_por_id' },
+  },
+  { sequelize, modelName: 'PqrCopia', tableName: 'pqr_copias', underscored: true, timestamps: true },
 );
 
 export default Pqr;
