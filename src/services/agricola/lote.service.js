@@ -6,7 +6,7 @@ import { loteAreaProduccionRepository } from '../../repositories/agricola/loteAr
 import { semanaRepository } from '../../repositories/agricola/semana.repository.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { ROLES } from '../../constants/roles.constants.js';
-import { ajusteFumigacion, brutaNoSuperaProduccion, mensajeBrutaProduccion } from '../../utils/areaLote.js';
+import { brutaNoSuperaProduccion, mensajeBrutaProduccion } from '../../utils/areaLote.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getPagination, buildPaginationMeta } from '../../utils/pagination.js';
 import { parseBulkFile } from '../../utils/bulkFileParser.js';
@@ -185,9 +185,10 @@ export const loteService = {
       }
     }
 
-    // El área de fumigación no puede pasar del área bruta (la nueva si viene, si no la actual).
+    // Al editar a mano el área de fumigación, no puede pasar del área bruta (la nueva si viene, si no la actual). Si solo se
+    // cambia otra cosa no se valida: el área de fumigación nunca se ajusta sola, puede haber quedado mayor tras bajar la bruta.
     const bruta = payload.area !== undefined ? payload.area : lote.area;
-    const fumigacion = payload.areaFumigacion !== undefined ? payload.areaFumigacion : lote.areaFumigacion;
+    const fumigacion = payload.areaFumigacion !== undefined ? payload.areaFumigacion : null;
     if (fumigacion !== null && fumigacion !== undefined && bruta !== null && bruta !== undefined && Number(fumigacion) > Number(bruta) + 0.005) {
       throw ApiError.badRequest(`El área de fumigación (${Number(fumigacion)} ha) no puede ser mayor que el área bruta (${Number(bruta)} ha)`);
     }
@@ -602,7 +603,8 @@ export const loteService = {
           );
           // El total del lote solo se actualiza al editar la semana actual.
           if (a.esActual && a.totalCambia && a.total !== null) {
-            await a.lote.update({ area: a.total, ...ajusteFumigacion(a.lote, a.total), updatedBy: actorId }, { transaction });
+            // El área de fumigación NO se toca: solo se edita a mano.
+            await a.lote.update({ area: a.total, updatedBy: actorId }, { transaction });
           }
         }
       });
