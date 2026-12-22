@@ -5,6 +5,14 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 import { HTTP_STATUS } from '../../constants/httpStatus.constants.js';
 
 export const loteController = {
+  fumigacionApp: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { data: await loteService.fumigacionApp(req.user) });
+  }),
+
+  revisarFumigacionApp: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Área de fumigación revisada', data: await loteService.revisarFumigacionApp(req.body || {}, req.user) });
+  }),
+
   historialAreas: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { data: await loteService.historialAreas(req.query, req.user) });
   }),

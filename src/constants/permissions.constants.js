@@ -195,6 +195,7 @@ export const PERMISSIONS = {
   AREA_LOTE_EDITAR_SEMANAS_ANTERIORES: 'area_lote.editar_semanas_anteriores',
   // Actualización MASIVA de áreas por Excel (Maestros > Fincas): exige elegir la semana.
   AREA_LOTE_ACTUALIZAR_MASIVO: 'area_lote.actualizar_masivo',
+  AREA_LOTE_FUMIGACION_APP: 'area_lote.fumigacion_app',
 
   CATEGORIA_LABOR_VER: 'categoria_labor.ver',
   CATEGORIA_LABOR_CREAR: 'categoria_labor.crear',
@@ -579,6 +580,7 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.AREA_LOTE_APROBAR, nombre: 'Aprobar o rechazar cambios de área de lotes' },
   { codigo: PERMISSIONS.AREA_LOTE_EDITAR_SEMANAS_ANTERIORES, nombre: 'Editar el área de lotes de semanas anteriores' },
   { codigo: PERMISSIONS.AREA_LOTE_ACTUALIZAR_MASIVO, nombre: 'Actualización masiva de áreas de lotes (Excel)' },
+  { codigo: PERMISSIONS.AREA_LOTE_FUMIGACION_APP, nombre: 'Revisar y actualizar el área de fumigación desde la app móvil (fincas asignadas)' },
 
   { codigo: PERMISSIONS.CATEGORIA_LABOR_VER, nombre: 'Ver categorías de labor' },
   { codigo: PERMISSIONS.CATEGORIA_LABOR_CREAR, nombre: 'Crear categorías de labor' },

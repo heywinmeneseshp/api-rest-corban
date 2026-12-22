@@ -49,6 +49,9 @@ router.post(
 // Manejo orgánico/convencional de los lotes de una finca. Va ANTES de '/:uuid'.
 router.get('/manejo', auth, validate(listManejoSchema), loteController.listManejo);
 // Cambios del área bruta y de fumigación de los lotes de una finca (?fincaUuid=). Va ANTES de '/:uuid'.
+// App móvil: revisión semanal del área de fumigación de las fincas asignadas. Van ANTES de '/:uuid'.
+router.get('/fumigacion-app', auth, permission(PERMISSIONS.AREA_LOTE_FUMIGACION_APP), loteController.fumigacionApp);
+router.post('/fumigacion-app/revisar', auth, permission(PERMISSIONS.AREA_LOTE_FUMIGACION_APP), loteController.revisarFumigacionApp);
 router.get('/historial-areas', auth, permission(PERMISSIONS.LOTE_VER), loteController.historialAreas);
 router.post('/:uuid/manejo', auth, permission(PERMISSIONS.LOTE_EDITAR), validate(cambiarManejoSchema), loteController.cambiarManejo);
 

@@ -50,6 +50,7 @@ export const PERMISOS_CATALOGO = [
           especial('area_lote.aprobar', 'Aprobar o rechazar cambios de área'),
           especial('area_lote.editar_semanas_anteriores', 'Editar el área de semanas anteriores', { sensible: true }),
           especial('area_lote.actualizar_masivo', 'Actualización masiva desde Excel', { sensible: true }),
+          especial('area_lote.fumigacion_app', 'Revisar y actualizar el área de fumigación (app móvil, fincas asignadas)'),
         ],
       },
       {

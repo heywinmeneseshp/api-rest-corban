@@ -47,6 +47,72 @@ const parseEstado = (value) => {
 };
 
 export const loteService = {
+  // App móvil: fincas asignadas al usuario (sin asignación = todas las propias) con el área de fumigación de sus lotes activos y
+  // si ya la revisó esta semana. La app pide la revisión cada vez que se abre mientras quede alguna finca pendiente.
+  async fumigacionApp(user) {
+    const hoy = new Date().toISOString().slice(0, 10);
+    const semana = await semanaRepository.findByFecha(hoy);
+    const permitidas = getFincaIdsPermitidas(user);
+    const fincas = await Finca.findAll({
+      where: { esExterna: false, ...(permitidas ? { id: { [Op.in]: permitidas.length ? permitidas : [0] } } : {}) },
+      attributes: ['id', 'uuid', 'codigo', 'nombre'],
+      order: [['nombre', 'ASC']],
+    });
+    if (!fincas.length) return { semana: semana ? { uuid: semana.uuid, codigo: semana.codigo } : null, pendientes: 0, fincas: [] };
+    const ids = fincas.map((f) => f.id);
+    const lotes = await Lote.findAll({ where: { fincaId: { [Op.in]: ids }, estado: true }, attributes: ['uuid', 'nombre', 'fincaId', 'area', 'areaFumigacion'] });
+    const revisadas = semana
+      ? new Set(
+          (await sequelize.query('SELECT finca_id fincaId FROM fumigacion_revisiones WHERE usuario_id = ? AND semana_id = ?', {
+            replacements: [user.id, semana.id],
+            type: QueryTypes.SELECT,
+          })).map((r) => r.fincaId),
+        )
+      : new Set();
+    const salida = fincas
+      .map((f) => {
+        const ls = lotes
+          .filter((l) => l.fincaId === f.id)
+          .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es', { numeric: true }))
+          .map((l) => ({ uuid: l.uuid, nombre: l.nombre, area: l.area === null ? null : Number(l.area), areaFumigacion: l.areaFumigacion === null ? null : Number(l.areaFumigacion) }));
+        const total = Math.round(ls.reduce((s, l) => s + (l.areaFumigacion || 0), 0) * 100) / 100;
+        return { uuid: f.uuid, codigo: f.codigo, nombre: f.nombre, areaFumigacion: total, revisada: revisadas.has(f.id), lotes: ls };
+      })
+      .filter((f) => f.lotes.length);
+    return { semana: semana ? { uuid: semana.uuid, codigo: semana.codigo } : null, pendientes: salida.filter((f) => !f.revisada).length, fincas: salida };
+  },
+
+  // Confirma (sin cambios) o corrige el área de fumigación de los lotes de una finca y la marca como revisada esta semana.
+  // body: { fincaUuid, lotes: [{ uuid, areaFumigacion }] } — solo se guardan los lotes cuyo valor cambió.
+  async revisarFumigacionApp({ fincaUuid, lotes = [] }, user) {
+    if (!fincaUuid) throw ApiError.badRequest('Falta la finca');
+    const finca = await Finca.findOne({ where: { uuid: fincaUuid } });
+    if (!finca) throw ApiError.notFound('Finca no encontrada');
+    assertFincaPermitida(user, finca.id);
+    const semana = await semanaRepository.findByFecha(new Date().toISOString().slice(0, 10));
+    if (!semana) throw ApiError.badRequest('No hay semana creada para hoy');
+    let cambiados = 0;
+    await sequelize.transaction(async (transaction) => {
+      for (const x of Array.isArray(lotes) ? lotes : []) {
+        const lote = await Lote.findOne({ where: { uuid: x.uuid, fincaId: finca.id }, transaction });
+        if (!lote) throw ApiError.badRequest('Hay un lote que no es de esta finca');
+        const v = x.areaFumigacion === null || x.areaFumigacion === '' || x.areaFumigacion === undefined ? null : Number(x.areaFumigacion);
+        if (v !== null && (!Number.isFinite(v) || v < 0)) throw ApiError.badRequest(`Área de fumigación inválida en el lote ${lote.nombre}`);
+        const nuevo = v === null ? null : Math.round(v * 100) / 100;
+        const actual = lote.areaFumigacion === null ? null : Number(lote.areaFumigacion);
+        if (nuevo === actual) continue;
+        await lote.update({ areaFumigacion: nuevo, updatedBy: user.id }, { transaction });
+        cambiados += 1;
+      }
+      await sequelize.query(
+        `INSERT INTO fumigacion_revisiones (usuario_id, finca_id, semana_id, lotes_cambiados) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE lotes_cambiados = lotes_cambiados + VALUES(lotes_cambiados), updated_at = NOW()`,
+        { replacements: [user.id, finca.id, semana.id, cambiados], transaction },
+      );
+    });
+    return { fincaUuid, cambiados };
+  },
+
   // Cambios del área bruta y de fumigación de los lotes de una finca (lote_area_historial), del más reciente al más antiguo.
   async historialAreas(query, user) {
     if (!query.fincaUuid) throw ApiError.badRequest('Falta la finca');
