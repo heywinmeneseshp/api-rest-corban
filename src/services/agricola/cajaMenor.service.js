@@ -549,7 +549,12 @@ export const cajaMenorService = {
         { model: User, as: 'reembolsadoPor', attributes: USUARIO_ATTRS },
         { model: User, as: 'responsable', attributes: USUARIO_ATTRS },
       ],
-      order: [[{ model: CajaMenorGasto, as: 'gastos' }, 'fecha', 'ASC']],
+      // Mismo orden en la tabla del formato y en los soportes anexos: por fecha y, el mismo día, por orden de registro.
+      order: [
+        [{ model: CajaMenorGasto, as: 'gastos' }, 'fecha', 'ASC'],
+        [{ model: CajaMenorGasto, as: 'gastos' }, 'id', 'ASC'],
+        [{ model: CajaMenorGasto, as: 'gastos' }, { model: CajaMenorSoporte, as: 'soportes' }, 'id', 'ASC'],
+      ],
     });
     if (!leg) throw ApiError.notFound('Legalización no encontrada');
     const caja = await cajaAccesible((await CajaMenor.findByPk(leg.cajaId))?.uuid, user);
