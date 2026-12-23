@@ -18,10 +18,12 @@ export const emisionFoliarService = {
     const existing = await emisionFoliarRepository.findByEvaluacionId(evaluacion.id);
     if (existing) throw ApiError.conflict('Esta evaluación ya tiene una emisión foliar registrada');
 
+    // Hojas con decimales (2.4): la candela ya está incluida, no se guarda aparte.
+    const conDecimales = !Number.isInteger(Number(payload.hojasTotales));
     return emisionFoliarRepository.create({
       evaluacionId: evaluacion.id,
       hojasTotales: payload.hojasTotales,
-      candela: payload.candela,
+      candela: conDecimales ? null : payload.candela,
       estado: true,
       createdBy: actorId,
     });
@@ -36,6 +38,7 @@ export const emisionFoliarService = {
     if (payload.hojasTotales !== undefined) data.hojasTotales = payload.hojasTotales;
     if (payload.candela !== undefined) data.candela = payload.candela;
     if (payload.estado !== undefined) data.estado = payload.estado;
+    if (data.hojasTotales !== undefined && !Number.isInteger(Number(data.hojasTotales))) data.candela = null;
     return emisionFoliarRepository.update(emision, data);
   },
 
@@ -113,7 +116,7 @@ export const emisionFoliarService = {
           numeroSemana: ev.semana.numeroSemana,
         },
         fechaInicio: ev.semana.fechaInicio,
-        hojasTotales: f.hojasTotales,
+        hojasTotales: Number(f.hojasTotales),
         candela: f.candela === null ? null : Number(f.candela),
       });
     }
@@ -122,7 +125,7 @@ export const emisionFoliarService = {
       p.semanas.sort((a, b) => String(a.fechaInicio).localeCompare(String(b.fechaInicio)));
       p.semanas = p.semanas.map((s, i, arr) => ({
         ...s,
-        variacionHojas: i === 0 ? null : s.hojasTotales - arr[i - 1].hojasTotales,
+        variacionHojas: i === 0 ? null : Number((s.hojasTotales - arr[i - 1].hojasTotales).toFixed(2)),
       }));
       return p;
     });

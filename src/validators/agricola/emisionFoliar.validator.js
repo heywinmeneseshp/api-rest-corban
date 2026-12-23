@@ -15,7 +15,7 @@ export const getEmisionSchema = Joi.object({
 
 export const createEmisionSchema = Joi.object({
   body: Joi.object({
-    hojasTotales: Joi.number().integer().min(0).required(),
+    hojasTotales: Joi.number().min(0).max(999).precision(2).required(),
     candela,
   }),
   params: Joi.object({ uuid: uuidParam }),
@@ -24,7 +24,7 @@ export const createEmisionSchema = Joi.object({
 
 export const updateEmisionSchema = Joi.object({
   body: Joi.object({
-    hojasTotales: Joi.number().integer().min(0),
+    hojasTotales: Joi.number().min(0).max(999).precision(2),
     candela,
     estado: Joi.boolean(),
   }).min(1),
