@@ -44,7 +44,7 @@ const gasto = {
   nit: Joi.string().trim().max(30).allow('', null),
   numeroFactura: Joi.string().trim().max(50).allow('', null),
   observacion: Joi.string().trim().max(500).allow('', null),
-  tipoDocumento: Joi.string().valid('FACTURA', 'CUENTA_COBRO'),
+  tipoDocumento: Joi.string().valid('FACTURA', 'CUENTA_COBRO', 'RECIBO_CAJA'),
   retenciones: Joi.alternatives().try(
     Joi.string().max(5000),
     Joi.array().max(10).items(Joi.object({

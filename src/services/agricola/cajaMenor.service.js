@@ -402,7 +402,7 @@ export const cajaMenorService = {
       concepto: payload.concepto.trim(),
       proveedor: prov.proveedor,
       nit: prov.nit,
-      tipoDocumento: payload.tipoDocumento === 'CUENTA_COBRO' ? 'CUENTA_COBRO' : 'FACTURA',
+      tipoDocumento: (['CUENTA_COBRO', 'RECIBO_CAJA'].includes(payload.tipoDocumento) ? payload.tipoDocumento : 'FACTURA'),
       numeroFactura: payload.numeroFactura?.trim() || null,
       observacion: payload.observacion?.trim() || null,
       valorBruto: conc.valor,
@@ -448,7 +448,7 @@ export const cajaMenorService = {
       });
       payload = { ...payload, proveedor: prov.proveedor, nit: prov.nit };
     }
-    if (payload.tipoDocumento !== undefined) data.tipoDocumento = payload.tipoDocumento === 'CUENTA_COBRO' ? 'CUENTA_COBRO' : 'FACTURA';
+    if (payload.tipoDocumento !== undefined) data.tipoDocumento = (['CUENTA_COBRO', 'RECIBO_CAJA'].includes(payload.tipoDocumento) ? payload.tipoDocumento : 'FACTURA');
     if (rets) Object.assign(data, { valorBruto: payload.valorBruto, totalRetenciones: payload.totalRetenciones });
     for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura', 'observacion']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
     if (payload.valor !== undefined) data.valor = r2(payload.valor);

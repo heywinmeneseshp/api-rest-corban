@@ -27,7 +27,7 @@ export async function anexarSoportesLegalizacion(pdfBase, gastosConSoportes) {
     const suave = rgb(0.82, 0.93, 0.85);
     // Banda verde: a la izquierda el gasto y el documento; a la derecha el valor y la página del soporte.
     p.drawRectangle({ x: MARGEN, y: tope - 34, width: ancho, height: 34, color: VERDE });
-    const docTxt = g.tipoDocumento === 'CUENTA_COBRO' ? 'Cuenta de cobro' : 'Factura';
+    const docTxt = g.tipoDocumento === 'CUENTA_COBRO' ? 'Cuenta de cobro' : g.tipoDocumento === 'RECIBO_CAJA' ? 'Recibo de caja menor' : 'Factura';
     const titulo = limpio(`Soporte del gasto ${i + 1} de ${total} · ${docTxt} ${g.numeroFactura || 's/n'}`);
     p.drawText(titulo, { x: MARGEN + 10, y: tope - 14, size: 11, font: negrita, color: blanco });
     const sub = limpio(`${fecha(g.fecha)}  ·  ${g.proveedor || 'Sin proveedor'}${g.nit ? `  ·  NIT ${g.nit}` : ''}`).slice(0, 95);
