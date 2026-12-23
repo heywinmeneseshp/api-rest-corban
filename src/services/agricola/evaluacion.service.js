@@ -95,6 +95,7 @@ export async function semanasDelPeriodo(query, anio, hasta) {
 // la suma de hojas nuevas entre la suma de semanas (un tramo de 2 semanas pesa el doble). Solo cuentan las plantas vigentes:
 // por finca y número de planta, la creada más recientemente (código ...-S<semana>-<año>-<n°>); se descartan los tramos en
 // que las hojas bajan (error de digitación) o de más de 4 semanas. Ventana: las 4 semanas que terminan en `hasta`.
+// Hojas de cada evaluación = hojas totales + candela (p. ej. 4 hojas y candela 0,4 = 4,4).
 const SEMANAS_EMISION = 4;
 const PATRON_PLANTA = /-S(\d+)-(\d{4})-(\d+)$/;
 async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
@@ -104,7 +105,7 @@ async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
   // Se traen 4 semanas más atrás para tener la evaluación anterior del primer tramo.
   const desdeConsulta = new Date(hastaD.getTime() - (SEMANAS_EMISION * 2 * 7) * 86400000).toISOString().slice(0, 10);
   const filas = await sequelize.query(
-    `SELECT p.id plantaId, p.codigo, l.id loteId, l.uuid loteUuid, l.nombre loteNombre, f.id fincaId, f.uuid fincaUuid, f.nombre fincaNombre, s.fecha_inicio fi, s.codigo semana, ef.hojas_totales hojas
+    `SELECT p.id plantaId, p.codigo, l.id loteId, l.uuid loteUuid, l.nombre loteNombre, f.id fincaId, f.uuid fincaUuid, f.nombre fincaNombre, s.fecha_inicio fi, s.codigo semana, (ef.hojas_totales + COALESCE(ef.candela, 0)) hojas
        FROM emision_foliar ef
        JOIN evaluaciones e ON e.id = ef.evaluacion_id
        JOIN semanas s ON s.id = e.semana_id
@@ -146,7 +147,7 @@ async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
       const b = p.ev[i];
       if (b.fi < desdeVentana) continue;
       const ds = Math.round((new Date(`${b.fi}T00:00:00Z`) - new Date(`${a.fi}T00:00:00Z`)) / (7 * 86400000));
-      const dh = b.hojas - a.hojas;
+      const dh = Number((b.hojas - a.hojas).toFixed(2));
       if (ds <= 0) continue;
       const fila = { finca: p.fincaNombre, lote: p.loteNombre, planta: p.codigo, semanaAnterior: a.semana, semana: b.semana, hojasAnterior: a.hojas, hojas: b.hojas, hojasNuevas: dh, semanas: ds, ritmo: Number((dh / ds).toFixed(2)), descartado: null };
       if (ds > SEMANAS_EMISION || dh < 0) {
@@ -619,7 +620,7 @@ export const evaluacionService = {
     if (Array.isArray(fincaIds) && !fincaIds.length) return [];
     const anio = query.anio ? Number(query.anio) : new Date().getFullYear();
     const filas = await sequelize.query(
-      `SELECT e.planta_id plantaId, s.id semanaId, s.uuid semanaUuid, s.codigo, s.numero_semana numeroSemana, s.anio, s.fecha_inicio fi, ef.hojas_totales hojas
+      `SELECT e.planta_id plantaId, s.id semanaId, s.uuid semanaUuid, s.codigo, s.numero_semana numeroSemana, s.anio, s.fecha_inicio fi, (ef.hojas_totales + COALESCE(ef.candela, 0)) hojas
          FROM emision_foliar ef
          JOIN evaluaciones e ON e.id = ef.evaluacion_id
          JOIN semanas s ON s.id = e.semana_id
@@ -635,7 +636,7 @@ export const evaluacionService = {
       const b = filas[i];
       if (a.plantaId !== b.plantaId || Number(b.anio) !== anio) continue;
       const ds = Math.round((new Date(b.fi) - new Date(a.fi)) / (7 * 86400000));
-      const dh = Number(b.hojas) - Number(a.hojas);
+      const dh = Number((Number(b.hojas) - Number(a.hojas)).toFixed(2));
       if (ds <= 0 || ds > SEMANAS_EMISION || dh < 0) continue;
       const x = porSemana.get(b.semanaId) || { semanaCodigo: b.codigo, semanaUuid: b.semanaUuid, numeroSemana: b.numeroSemana, anio, hojas: 0, semanas: 0, plantas: new Set() };
       x.hojas += dh;
