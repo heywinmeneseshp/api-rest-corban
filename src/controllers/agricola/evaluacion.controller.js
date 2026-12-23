@@ -60,6 +60,11 @@ export const evaluacionController = {
     });
   }),
 
+  emisionFoliarSemanal: asyncHandler(async (req, res) => {
+    const items = await evaluacionService.emisionFoliarPorSemana(req.query, req.user);
+    ApiResponse.send(res, { message: 'Emisión foliar por semana', data: { items } });
+  }),
+
   promedioInfeccion: asyncHandler(async (req, res) => {
     const items = await evaluacionService.promedioInfeccionPorSemana(req.query, req.user);
     ApiResponse.send(res, {

@@ -195,6 +195,9 @@ router.get(
   evaluacionController.promedioConteo,
 );
 
+// Emisión foliar (hojas nuevas por semana) por semana del año, para Gráficos.
+router.get('/emision-foliar-semanal', auth, permission(...VER_EVALUACIONES), validate(promedioPorSemanaSchema), evaluacionController.emisionFoliarSemanal);
+
 /**
  * @openapi
  * /evaluaciones/infeccion-promedio:

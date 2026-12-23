@@ -611,6 +611,43 @@ export const evaluacionService = {
 
   // Promedio de hojas funcionales (Conteo de Hojas) por semana de registro y
   // edad de la planta (semanas transcurridas desde su semana de embolse).
+  // Emisión foliar por semana (Gráficos): por cada planta, cada tramo entre dos evaluaciones seguidas se asigna a la semana de
+  // la evaluación más reciente; el valor de la semana es Σ hojas nuevas ÷ Σ semanas de sus tramos. Mismos descartes que el
+  // indicador: hojas que bajan o más de 4 semanas entre evaluaciones.
+  async emisionFoliarPorSemana(query, user) {
+    const fincaIds = await resolverFincaIds(query, user);
+    if (Array.isArray(fincaIds) && !fincaIds.length) return [];
+    const anio = query.anio ? Number(query.anio) : new Date().getFullYear();
+    const filas = await sequelize.query(
+      `SELECT e.planta_id plantaId, s.id semanaId, s.uuid semanaUuid, s.codigo, s.numero_semana numeroSemana, s.anio, s.fecha_inicio fi, ef.hojas_totales hojas
+         FROM emision_foliar ef
+         JOIN evaluaciones e ON e.id = ef.evaluacion_id
+         JOIN semanas s ON s.id = e.semana_id
+         JOIN plantas p ON p.id = e.planta_id
+         JOIN lotes l ON l.id = p.lote_id
+        WHERE s.fecha_inicio BETWEEN :desde AND :hasta ${fincaIds ? 'AND l.finca_id IN (:fincaIds)' : ''}
+        ORDER BY e.planta_id, s.fecha_inicio`,
+      { replacements: { desde: `${anio - 1}-11-15`, hasta: `${anio}-12-31`, fincaIds }, type: QueryTypes.SELECT },
+    );
+    const porSemana = new Map();
+    for (let i = 1; i < filas.length; i++) {
+      const a = filas[i - 1];
+      const b = filas[i];
+      if (a.plantaId !== b.plantaId || Number(b.anio) !== anio) continue;
+      const ds = Math.round((new Date(b.fi) - new Date(a.fi)) / (7 * 86400000));
+      const dh = Number(b.hojas) - Number(a.hojas);
+      if (ds <= 0 || ds > SEMANAS_EMISION || dh < 0) continue;
+      const x = porSemana.get(b.semanaId) || { semanaCodigo: b.codigo, semanaUuid: b.semanaUuid, numeroSemana: b.numeroSemana, anio, hojas: 0, semanas: 0, plantas: new Set() };
+      x.hojas += dh;
+      x.semanas += ds;
+      x.plantas.add(b.plantaId);
+      porSemana.set(b.semanaId, x);
+    }
+    return [...porSemana.values()]
+      .map((x) => ({ semanaCodigo: x.semanaCodigo, semanaUuid: x.semanaUuid, numeroSemana: x.numeroSemana, anio: x.anio, promedio: Number((x.hojas / x.semanas).toFixed(2)), plantas: x.plantas.size }))
+      .sort((p, q) => p.numeroSemana - q.numeroSemana);
+  },
+
   async promedioConteoPorSemana(query, user) {
     const fincaIds = await resolverFincaIds(query, user);
     const anio = query.anio ? Number(query.anio) : undefined;
