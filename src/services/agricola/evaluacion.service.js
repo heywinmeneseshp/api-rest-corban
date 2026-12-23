@@ -104,7 +104,7 @@ async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
   // Se traen 4 semanas más atrás para tener la evaluación anterior del primer tramo.
   const desdeConsulta = new Date(hastaD.getTime() - (SEMANAS_EMISION * 2 * 7) * 86400000).toISOString().slice(0, 10);
   const filas = await sequelize.query(
-    `SELECT p.id plantaId, p.codigo, l.id loteId, l.uuid loteUuid, f.id fincaId, f.uuid fincaUuid, s.fecha_inicio fi, ef.hojas_totales hojas
+    `SELECT p.id plantaId, p.codigo, l.id loteId, l.uuid loteUuid, l.nombre loteNombre, f.id fincaId, f.uuid fincaUuid, f.nombre fincaNombre, s.fecha_inicio fi, s.codigo semana, ef.hojas_totales hojas
        FROM emision_foliar ef
        JOIN evaluaciones e ON e.id = ef.evaluacion_id
        JOIN semanas s ON s.id = e.semana_id
@@ -131,13 +131,15 @@ async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
   for (const r of filas) {
     if (PATRON_PLANTA.test(r.codigo) && !vigentes.has(r.plantaId)) continue;
     if (!porPlanta.has(r.plantaId)) porPlanta.set(r.plantaId, { ...r, ev: [] });
-    porPlanta.get(r.plantaId).ev.push({ fi: String(r.fi).slice(0, 10), hojas: Number(r.hojas) });
+    porPlanta.get(r.plantaId).ev.push({ fi: String(r.fi).slice(0, 10), semana: r.semana, hojas: Number(r.hojas) });
   }
   const acum = () => ({ hojas: 0, semanas: 0, tramos: 0, plantas: new Set() });
   const total = acum();
   const porFinca = new Map();
   const porLote = new Map();
   let descartados = 0;
+  // Detalle de cada tramo (las dos evaluaciones que se comparan), para mostrar de dónde sale el cálculo.
+  const detalle = [];
   for (const p of porPlanta.values()) {
     for (let i = 1; i < p.ev.length; i++) {
       const a = p.ev[i - 1];
@@ -146,10 +148,14 @@ async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
       const ds = Math.round((new Date(`${b.fi}T00:00:00Z`) - new Date(`${a.fi}T00:00:00Z`)) / (7 * 86400000));
       const dh = b.hojas - a.hojas;
       if (ds <= 0) continue;
+      const fila = { finca: p.fincaNombre, lote: p.loteNombre, planta: p.codigo, semanaAnterior: a.semana, semana: b.semana, hojasAnterior: a.hojas, hojas: b.hojas, hojasNuevas: dh, semanas: ds, ritmo: Number((dh / ds).toFixed(2)), descartado: null };
       if (ds > SEMANAS_EMISION || dh < 0) {
         descartados += 1;
+        fila.descartado = dh < 0 ? 'Las hojas bajan (posible error de digitación)' : `Más de ${SEMANAS_EMISION} semanas entre evaluaciones`;
+        detalle.push(fila);
         continue;
       }
+      detalle.push(fila);
       for (const [mapa, clave] of [[null, null], [porFinca, p.fincaUuid], [porLote, p.loteUuid]]) {
         let x = total;
         if (mapa) {
@@ -172,6 +178,7 @@ async function calcularEmisionFoliar({ fincaIds, loteId, hasta }) {
     hasta: String(hasta).slice(0, 10),
     porFinca: aObjeto(porFinca),
     porLote: aObjeto(porLote),
+    detalle: detalle.sort((x, y) => String(x.finca).localeCompare(String(y.finca)) || String(x.lote).localeCompare(String(y.lote), 'es', { numeric: true }) || String(x.planta).localeCompare(String(y.planta)) || String(x.semana).localeCompare(String(y.semana))),
   };
 }
 
