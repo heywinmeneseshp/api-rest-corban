@@ -135,6 +135,7 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
   const ALTO_ENC = 5.5;
   const tam = (it) => (it.size || 10.5) * 0.88;
   const fila = (items) => {
+    if (!items.length) return;
     const total = items.reduce((a, it) => a + (it.ratio || 1), 0);
     // Columnas de igual ancho: un recuadro de N columnas también ocupa los N-1 espacios entre ellas (los bordes coinciden entre filas).
     const unidad = (contentWidth - GAP * (total - 1)) / total;
@@ -324,14 +325,21 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
     { titulo: "ANCHO DE DEPOSICIÓN", valor: vacio(c.anchoDeposicion) ? "—" : `${numero(c.anchoDeposicion, 1)} m`, size: T },
     // Dividida en equipos: la temperatura, el viento y la humedad van en la tabla de equipos.
     ...(conEquipos ? [] : [{ titulo: "TEMPERATURA INICIAL - FINAL", valor: par(c.temperaturaInicial, c.temperaturaFinal, (v) => `${numero(v, 1)} °C`), ratio: conAvion ? 1 : terrestre ? 3 : 2, size: T }]),
+    // Con la tabla de aplicación caben los cuatro en una sola fila.
+    ...(conEquipos ? [
+      { titulo: "TIEMPO DE REENTRADA", valor: vacio(c.tiempoReentrada) ? "—" : `${numero(c.tiempoReentrada, 0)} h`, size: T },
+      { titulo: "TIEMPO DE CARENCIA", valor: vacio(c.tiempoCarencia) ? "—" : `${numero(c.tiempoCarencia, 0)} h`, size: T },
+    ] : []),
   ]);
 
   // ── Condiciones y seguridad ──
   fila([
     ...(conEquipos ? [] : [{ titulo: "VELOCIDAD DEL VIENTO", valor: vacio(c.velocidadViento) ? "—" : `${numero(c.velocidadViento, 1)} km/h`, size: T }]),
     ...(conEquipos ? [] : [{ titulo: "HUMEDAD RELATIVA FINAL", valor: vacio(c.humedadRelativaFinal) ? "—" : `${numero(c.humedadRelativaFinal, 1)} %`, size: T }]),
-    { titulo: "TIEMPO DE REENTRADA", valor: vacio(c.tiempoReentrada) ? "—" : `${numero(c.tiempoReentrada, 0)} h`, size: T },
-    { titulo: "TIEMPO DE CARENCIA", valor: vacio(c.tiempoCarencia) ? "—" : `${numero(c.tiempoCarencia, 0)} h`, size: T },
+    ...(conEquipos ? [] : [
+      { titulo: "TIEMPO DE REENTRADA", valor: vacio(c.tiempoReentrada) ? "—" : `${numero(c.tiempoReentrada, 0)} h`, size: T },
+      { titulo: "TIEMPO DE CARENCIA", valor: vacio(c.tiempoCarencia) ? "—" : `${numero(c.tiempoCarencia, 0)} h`, size: T },
+    ]),
   ]);
   fila([
     // Quien aprueba (emite) el comprobante; mientras sea borrador, queda pendiente.
