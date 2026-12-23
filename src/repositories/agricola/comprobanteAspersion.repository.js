@@ -15,6 +15,7 @@ import {
   ComprobanteAspersionParticipante,
   ComprobanteAspersionParte,
   ComprobanteAspersionKml,
+  ComprobanteAspersionEquipo,
   IngredienteActivo,
 } from '../../database/associations.js';
 
@@ -167,7 +168,16 @@ export const comprobanteAspersionRepository = {
       attributes: { exclude: ['kml'] },
       include: [
         // Recorridos (sin el archivo original, que se descarga aparte).
-        { model: ComprobanteAspersionKml, as: 'kmls', attributes: ['id', 'uuid', 'nombre', 'geometria', 'subidoEn'] },
+        { model: ComprobanteAspersionKml, as: 'kmls', attributes: ['id', 'uuid', 'nombre', 'geometria', 'subidoEn', 'equipoId'] },
+        // Equipos de una aspersión dividida (piloto, dron, hectáreas y asistentes).
+        {
+          model: ComprobanteAspersionEquipo,
+          as: 'equipos',
+          include: [
+            { model: Colaborador, as: 'pilotoColaborador', attributes: COLABORADOR_ATTRS, paranoid: false },
+            { model: Colaborador, as: 'pilotoVisible', attributes: COLABORADOR_ATTRS, paranoid: false },
+          ],
+        },
         aspersionInclude(undefined, { conInsumos: true }),
         ...USUARIOS_INCLUDE,
         PARTICIPANTES_INCLUDE,

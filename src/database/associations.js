@@ -142,6 +142,7 @@ import { ComprobanteAspersion } from './models/comprobanteAspersion.model.js';
 import { ComprobanteAspersionParticipante } from './models/comprobanteAspersionParticipante.model.js';
 import { ComprobanteAspersionParte } from './models/comprobanteAspersionParte.model.js';
 import { ComprobanteAspersionKml } from './models/comprobanteAspersionKml.model.js';
+import { ComprobanteAspersionEquipo } from './models/comprobanteAspersionEquipo.model.js';
 import { AsistenciaAvisoJornada } from './models/asistenciaAvisoJornada.model.js';
 import { AsistenciaAvisoSuperior } from './models/asistenciaAvisoSuperior.model.js';
 import { AsistenciaNovedad } from './models/asistenciaNovedad.model.js';
@@ -955,6 +956,12 @@ export const setupAssociations = () => {
   ComprobanteAspersion.hasMany(ComprobanteAspersionParte, { foreignKey: 'comprobanteId', as: 'partes' });
   ComprobanteAspersion.hasMany(ComprobanteAspersionKml, { foreignKey: 'comprobanteId', as: 'kmls' });
   ComprobanteAspersionKml.belongsTo(ComprobanteAspersion, { foreignKey: 'comprobanteId', as: 'comprobante' });
+  // Aspersión con dron dividida entre varios equipos (piloto + dron + asistentes); cada KML puede ser de un equipo.
+  ComprobanteAspersion.hasMany(ComprobanteAspersionEquipo, { foreignKey: 'comprobanteId', as: 'equipos' });
+  ComprobanteAspersionEquipo.belongsTo(ComprobanteAspersion, { foreignKey: 'comprobanteId', as: 'comprobante' });
+  ComprobanteAspersionEquipo.belongsTo(Colaborador, { foreignKey: 'pilotoColaboradorId', as: 'pilotoColaborador' });
+  ComprobanteAspersionEquipo.belongsTo(Colaborador, { foreignKey: 'pilotoVisibleColaboradorId', as: 'pilotoVisible' });
+  ComprobanteAspersionKml.belongsTo(ComprobanteAspersionEquipo, { foreignKey: 'equipoId', as: 'equipo' });
   ComprobanteAspersionParte.belongsTo(AspersionProgramacion, { foreignKey: 'aspersionProgramacionId', as: 'aspersion' });
   ComprobanteAspersionParte.belongsTo(ComprobanteAspersion, { foreignKey: 'comprobanteId', as: 'comprobante' });
   AspersionCantidadAjuste.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
@@ -1133,6 +1140,7 @@ export {
   ComprobanteAspersionParticipante,
   ComprobanteAspersionParte,
   ComprobanteAspersionKml,
+  ComprobanteAspersionEquipo,
   AspersionCantidadAjuste,
   AsistenciaAvisoJornada,
   AsistenciaAvisoSuperior,

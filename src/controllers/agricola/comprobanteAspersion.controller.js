@@ -36,7 +36,7 @@ export const comprobanteAspersionController = {
   }),
 
   subirKml: asyncHandler(async (req, res) => {
-    const comprobante = await comprobanteAspersionService.subirKml(req.params.uuid, req.file, req.body?.geometria, req.user?.id, req.user);
+    const comprobante = await comprobanteAspersionService.subirKml(req.params.uuid, req.file, req.body?.geometria, req.user?.id, req.user, req.body?.equipoUuid || null);
     ApiResponse.send(res, { message: 'Recorrido (KML) guardado', data: comprobante });
   }),
 

@@ -10,6 +10,8 @@ ComprobanteAspersionKml.init(
     id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
     uuid: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, allowNull: false, unique: true },
     comprobanteId: { type: DataTypes.INTEGER, allowNull: false, field: 'comprobante_id' },
+    // Equipo (piloto y dron) al que pertenece el recorrido, cuando la aspersión se dividió entre varios.
+    equipoId: { type: DataTypes.INTEGER, allowNull: true, field: 'equipo_id' },
     nombre: { type: DataTypes.STRING(200), allowNull: false },
     kml: { type: DataTypes.TEXT('long'), allowNull: false },
     geometria: { type: DataTypes.JSON, allowNull: true },

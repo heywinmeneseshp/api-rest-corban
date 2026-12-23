@@ -6,6 +6,7 @@ import {
   Equipo,
   EquipoTipo,
   ComprobanteAspersionKml,
+  ComprobanteAspersionEquipo,
   ComprobanteAspersion,
   ComprobanteAspersionParticipante,
   ComprobanteAspersionParte,
@@ -181,9 +182,39 @@ function aDto(comprobante, principalArticuloId, { puedeRegenerar = false, secund
   }));
   if (json.aspersion) delete json.aspersion.componentes;
   // Recorridos (KML), en el orden en que se subieron. `kmlNombre` sigue indicando si tiene alguno (lo usan los avisos de «falta el KML»).
+  // Equipos de una aspersión dividida, con los nombres de sus asistentes.
+  const colabPorId = new Map((json.participantes || []).filter((p) => p.colaborador).map((p) => [p.colaboradorId, p.colaborador]));
+  const equipoPorId = new Map();
+  json.equipos = [...(json.equipos || [])]
+    .sort((a, b) => a.orden - b.orden)
+    .map((e) => {
+      const dto = {
+        uuid: e.uuid,
+        orden: e.orden,
+        piloto: e.pilotoColaborador ? { uuid: e.pilotoColaborador.uuid, nombre: nombreColaborador(e.pilotoColaborador) } : null,
+        pilotoVisible: e.pilotoVisible ? { uuid: e.pilotoVisible.uuid, nombre: nombreColaborador(e.pilotoVisible) } : null,
+        aeronave: e.aeronave,
+        hectareas: Number(e.hectareas),
+        asistentes: (e.asistentesIds || []).map((id) => colabPorId.get(id)).filter(Boolean).map((c) => ({ uuid: c.uuid, nombre: nombreColaborador(c) })),
+        temperaturaInicial: e.temperaturaInicial !== null && e.temperaturaInicial !== undefined ? Number(e.temperaturaInicial) : null,
+        temperaturaFinal: e.temperaturaFinal !== null && e.temperaturaFinal !== undefined ? Number(e.temperaturaFinal) : null,
+        velocidadViento: e.velocidadViento !== null && e.velocidadViento !== undefined ? Number(e.velocidadViento) : null,
+        humedadRelativaFinal: e.humedadRelativaFinal !== null && e.humedadRelativaFinal !== undefined ? Number(e.humedadRelativaFinal) : null,
+        horaInicio: e.horaInicio || null,
+        horaFinal: e.horaFinal || null,
+      };
+      equipoPorId.set(e.id, dto);
+      return dto;
+    });
   json.kmls = [...(json.kmls || [])]
     .sort((a, b) => new Date(a.subidoEn) - new Date(b.subidoEn) || (a.id || 0) - (b.id || 0))
-    .map((k) => ({ uuid: k.uuid, nombre: k.nombre, subidoEn: k.subidoEn, ...(k.geometria !== undefined ? { geometria: k.geometria } : {}) }));
+    .map((k) => ({
+      uuid: k.uuid,
+      nombre: k.nombre,
+      subidoEn: k.subidoEn,
+      equipoUuid: k.equipoId ? equipoPorId.get(k.equipoId)?.uuid || null : null,
+      ...(k.geometria !== undefined ? { geometria: k.geometria } : {}),
+    }));
   json.kmlNombre = json.kmls.length ? json.kmls.map((k) => k.nombre).join(', ') : null;
   json.kmlSubidoEn = json.kmls.length ? json.kmls[json.kmls.length - 1].subidoEn : null;
   delete json.kmlGeometria;
@@ -197,6 +228,116 @@ function aDto(comprobante, principalArticuloId, { puedeRegenerar = false, secund
       .map((p) => ({ rol: p.rol, colaborador: { uuid: p.colaborador.uuid, nombre: nombreColaborador(p.colaborador), cargo: p.colaborador.cargo || null } }));
   }
   return json;
+}
+
+// ── Aspersión con dron dividida entre varios equipos ──
+// `datos.equipos`: [{ pilotoColaboradorUuid, aeronave, hectareas, asistentesUuids }] (2 o más). Cada equipo es un piloto con su
+// dron, las hectáreas que asperjó y sus asistentes; un mismo asistente puede ir en varios equipos. Devuelve null si no se dividió.
+async function prepararEquipos(datos, medio, hectareasTotal, { transaction } = {}) {
+  const lista = Array.isArray(datos?.equipos) ? datos.equipos : [];
+  if (medio !== 'DRON' || lista.length < 2) return null;
+  const equipos = [];
+  for (const [i, e] of lista.entries()) {
+    const n = i + 1;
+    if (!e?.pilotoColaboradorUuid) throw ApiError.badRequest(`Equipo ${n}: elige el piloto`);
+    const piloto = await colaboradorActivoOFallar(e.pilotoColaboradorUuid, { transaction });
+    if (!esPilotoDeDron(piloto)) throw ApiError.badRequest(`${nombreColaborador(piloto)} no tiene el cargo «${CARGO_PILOTO_DRON}»`);
+    if (!String(e.aeronave || '').trim()) throw ApiError.badRequest(`Equipo ${n}: elige el dron`);
+    const hectareas = Math.round(Number(e.hectareas) * 100) / 100;
+    if (!(hectareas > 0)) throw ApiError.badRequest(`Equipo ${n}: las hectáreas deben ser mayores a 0`);
+    const asistentes = [];
+    for (const uuid of [...new Set(e.asistentesUuids || [])]) {
+      const a = await colaboradorActivoOFallar(uuid, { transaction });
+      if (a.id !== piloto.id && !asistentes.some((x) => x.id === a.id)) asistentes.push(a);
+    }
+    const n2 = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+    const hora = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : null);
+    equipos.push({
+      piloto,
+      aeronave: String(e.aeronave).trim().slice(0, 150),
+      hectareas,
+      asistentes,
+      // Clima y horario del vuelo de este equipo (las observaciones son del comprobante).
+      temperaturaInicial: n2(e.temperaturaInicial),
+      temperaturaFinal: n2(e.temperaturaFinal),
+      velocidadViento: n2(e.velocidadViento),
+      humedadRelativaFinal: n2(e.humedadRelativaFinal),
+      horaInicio: hora(e.horaInicio),
+      horaFinal: hora(e.horaFinal),
+    });
+  }
+  const suma = Math.round(equipos.reduce((s, e) => s + e.hectareas, 0) * 100) / 100;
+  if (Math.abs(suma - Number(hectareasTotal)) > 0.01) {
+    throw ApiError.badRequest(`Las hectáreas de los equipos (${suma}) deben sumar las hectáreas aplicadas (${Number(hectareasTotal)})`);
+  }
+  return equipos;
+}
+
+// Datos generales del comprobante a partir de los equipos: piloto y dron (todos), la hora de inicio más temprana y la final más
+// tarde, la temperatura inicial del equipo que empezó primero y la final y la humedad del que terminó de último, y el viento máximo.
+// Si el trabajo pasa de medianoche (un equipo termina a una hora menor que la de inicio, p. ej. 23:00 a 03:00), las horas de la
+// madrugada (antes de las 12:00) cuentan como del día siguiente para ordenar.
+function datosDeEquipos(equipos) {
+  const min = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+  const cruza = equipos.some((e) => e.horaInicio && e.horaFinal && min(e.horaFinal) < min(e.horaInicio));
+  const pos = (h) => (cruza && min(h) < 12 * 60 ? min(h) + 24 * 60 : min(h));
+  const conInicio = equipos.filter((e) => e.horaInicio).sort((a, b) => pos(a.horaInicio) - pos(b.horaInicio));
+  const conFinal = equipos.filter((e) => e.horaFinal).sort((a, b) => pos(b.horaFinal) - pos(a.horaFinal));
+  const vientos = equipos.map((e) => e.velocidadViento).filter((v) => v !== null && v !== undefined);
+  const primero = (lista, k) => lista.find((e) => e[k] !== null && e[k] !== undefined)?.[k] ?? equipos.find((e) => e[k] !== null && e[k] !== undefined)?.[k] ?? null;
+  return {
+    piloto: [...new Set(equipos.map((e) => nombreColaborador(e.piloto)))].join(' / ').slice(0, 150),
+    aeronave: [...new Set(equipos.map((e) => e.aeronave))].join(', ').slice(0, 150),
+    horaInicio: conInicio[0]?.horaInicio || null,
+    horaFinal: conFinal[0]?.horaFinal || null,
+    temperaturaInicial: primero(conInicio, 'temperaturaInicial'),
+    temperaturaFinal: primero(conFinal, 'temperaturaFinal'),
+    humedadRelativaFinal: primero(conFinal, 'humedadRelativaFinal'),
+    velocidadViento: vientos.length ? Math.max(...vientos) : null,
+  };
+}
+
+// Cada persona suma las hectáreas de los equipos en que estuvo (el piloto las de su equipo; el asistente, las de todos sus equipos).
+async function sumarParticipantesEquipos(comprobante, equipos, previas, actorId, { transaction } = {}) {
+  const actuales = await ComprobanteAspersionParticipante.findAll({ where: { comprobanteId: comprobante.id }, transaction });
+  for (const p of actuales) if (p.hectareas === null) await p.update({ hectareas: previas }, { transaction });
+  const suma = new Map(); // colaboradorId -> { rol, hectareas }
+  for (const e of equipos) {
+    for (const [c, rol] of [[e.piloto, 'PILOTO'], ...e.asistentes.map((a) => [a, 'ASISTENTE'])]) {
+      const x = suma.get(c.id);
+      if (x) { x.hectareas += e.hectareas; if (rol === 'PILOTO') x.rol = 'PILOTO'; } else suma.set(c.id, { rol, hectareas: e.hectareas });
+    }
+  }
+  for (const [colaboradorId, { rol, hectareas }] of suma) {
+    const fila = actuales.find((p) => p.colaboradorId === colaboradorId);
+    if (fila) await fila.update({ hectareas: Number(fila.hectareas) + hectareas, ...(rol === 'PILOTO' ? { rol } : {}) }, { transaction });
+    else await ComprobanteAspersionParticipante.create({ comprobanteId: comprobante.id, colaboradorId, rol, hectareas, createdBy: actorId }, { transaction });
+  }
+}
+
+async function guardarEquipos(comprobante, equipos, actorId, { transaction } = {}) {
+  const previos = await ComprobanteAspersionEquipo.count({ where: { comprobanteId: comprobante.id }, transaction });
+  for (const [i, e] of equipos.entries()) {
+    await ComprobanteAspersionEquipo.create(
+      {
+        comprobanteId: comprobante.id,
+        orden: previos + i + 1,
+        pilotoColaboradorId: e.piloto.id,
+        pilotoVisibleColaboradorId: await resolverPilotoVisible(e.piloto, { transaction }),
+        aeronave: e.aeronave,
+        hectareas: e.hectareas,
+        asistentesIds: e.asistentes.map((a) => a.id),
+        temperaturaInicial: e.temperaturaInicial,
+        temperaturaFinal: e.temperaturaFinal,
+        velocidadViento: e.velocidadViento,
+        humedadRelativaFinal: e.humedadRelativaFinal,
+        horaInicio: e.horaInicio,
+        horaFinal: e.horaFinal,
+        createdBy: actorId,
+      },
+      { transaction },
+    );
+  }
 }
 
 // Suma una parte ejecutada al comprobante: hectáreas, galones y las hectáreas de quienes participaron en esa parte.
@@ -215,7 +356,11 @@ async function agregarParte(comprobante, aspersion, datos, actorId, { transactio
     },
     { transaction },
   );
-  if (comprobante.medio === 'DRON') {
+  const equipos = await prepararEquipos(datos, comprobante.medio, hectareas, { transaction });
+  if (equipos) {
+    await sumarParticipantesEquipos(comprobante, equipos, previas, actorId, { transaction });
+    await guardarEquipos(comprobante, equipos, actorId, { transaction });
+  } else if (comprobante.medio === 'DRON') {
     const actuales = await ComprobanteAspersionParticipante.findAll({ where: { comprobanteId: comprobante.id }, transaction });
     for (const p of actuales) if (p.hectareas === null) await p.update({ hectareas: previas }, { transaction });
     const piloto = datos?.pilotoColaboradorUuid ? await colaboradorActivoOFallar(datos.pilotoColaboradorUuid, { transaction }) : null;
@@ -244,9 +389,12 @@ async function agregarParte(comprobante, aspersion, datos, actorId, { transactio
 // Con dron, el KML que se entrega (descarga y KMZ del correo) lleva como «Pilot Name» de cada vuelo el piloto del comprobante,
 // el mismo que sale en su PDF (aunque el registro del dron traiga otro, o lo hayan cambiado en el comprobante). El KML
 // guardado no se modifica.
-function pilotoEnKml(texto, comprobante) {
+// Si el recorrido es de un equipo (aspersión dividida), lleva el piloto de ese equipo.
+function pilotoEnKml(texto, comprobante, equipo = null) {
   const medio = comprobante.medio || comprobante.aspersion?.medio;
-  const piloto = comprobante.pilotoVisible?.nombre || comprobante.pilotoColaborador?.nombre || comprobante.piloto;
+  const piloto = equipo
+    ? nombreColaborador(equipo.pilotoVisible || equipo.pilotoColaborador)
+    : comprobante.pilotoVisible?.nombre || comprobante.pilotoColaborador?.nombre || comprobante.piloto;
   if (medio !== 'DRON' || !piloto || !texto) return texto;
   const xml = String(piloto).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return String(texto).replace(/(<Data name="Pilot Name">\s*<value>)[\s\S]*?(<\/value>)/g, `$1${xml}$2`);
@@ -345,6 +493,11 @@ export const comprobanteAspersionService = {
     }
 
     const galonesAuto = await galonesDeAspersion(aspersion, { transaction });
+    // Dividida entre varios equipos (pilotos y drones): el comprobante lista todos.
+    const equipos = await prepararEquipos(datos, aspersion.medio, datos?.hectareasAplicadas ?? aspersion.hectareas, { transaction });
+    const deEquipos = equipos ? datosDeEquipos(equipos) : null;
+    const pilotosTxt = deEquipos?.piloto || null;
+    const dronesTxt = deEquipos?.aeronave || null;
     const numero = await generarCorrelativo(ComprobanteAspersion, { prefijo: PREFIJO, columna: 'numero', transaction });
     const creado = await comprobanteAspersionRepository.create(
       {
@@ -352,18 +505,18 @@ export const comprobanteAspersionService = {
         aspersionProgramacionId: aspersion.id,
         estado: 'BORRADOR',
         medio: aspersion.medio || null,
-        piloto: aspersion.medio === 'TERRESTRE' ? null : datos?.piloto?.trim() || null,
+        piloto: aspersion.medio === 'TERRESTRE' ? null : pilotosTxt || datos?.piloto?.trim() || null,
         hectareasProgramadas: datos?.hectareasProgramadasTotal ?? aspersion.hectareas,
         hectareasAplicadas: datos?.hectareasAplicadas ?? aspersion.hectareas,
         galonesTotales: datos?.galonesTotales ?? galonesAuto,
         observaciones: datos?.observaciones?.trim() || null,
-        aeronave: aspersion.medio === 'TERRESTRE' ? null : datos?.aeronave?.trim() || null,
-        temperaturaInicial: datos?.temperaturaInicial ?? null,
-        temperaturaFinal: datos?.temperaturaFinal ?? null,
-        velocidadViento: datos?.velocidadViento ?? null,
-        humedadRelativaFinal: datos?.humedadRelativaFinal ?? null,
-        horaInicio: datos?.horaInicio || null,
-        horaFinal: datos?.horaFinal || null,
+        aeronave: aspersion.medio === 'TERRESTRE' ? null : dronesTxt || datos?.aeronave?.trim() || null,
+        temperaturaInicial: deEquipos ? deEquipos.temperaturaInicial : datos?.temperaturaInicial ?? null,
+        temperaturaFinal: deEquipos ? deEquipos.temperaturaFinal : datos?.temperaturaFinal ?? null,
+        velocidadViento: deEquipos ? deEquipos.velocidadViento : datos?.velocidadViento ?? null,
+        humedadRelativaFinal: deEquipos ? deEquipos.humedadRelativaFinal : datos?.humedadRelativaFinal ?? null,
+        horaInicio: deEquipos ? deEquipos.horaInicio : datos?.horaInicio || null,
+        horaFinal: deEquipos ? deEquipos.horaFinal : datos?.horaFinal || null,
         volumenAplicacionHa: datos?.volumenAplicacionHa ?? (await volumenConfiguradoGalHa(aspersion, { transaction })),
         ejecutadoPorId: actorId,
         ejecutadoEn: new Date(),
@@ -371,8 +524,16 @@ export const comprobanteAspersionService = {
       },
       { transaction },
     );
-    // Con dron: piloto (del listado) y asistentes.
-    const extra = await aplicarParticipantes(
+    // Con dron: piloto (del listado) y asistentes; dividida, los de cada equipo (el primer piloto queda como el del comprobante).
+    if (equipos) {
+      await sumarParticipantesEquipos(creado, equipos, 0, actorId, { transaction });
+      await guardarEquipos(creado, equipos, actorId, { transaction });
+      await creado.update(
+        { pilotoColaboradorId: equipos[0].piloto.id, pilotoVisibleColaboradorId: await resolverPilotoVisible(equipos[0].piloto, { transaction }) },
+        { transaction },
+      );
+    }
+    const extra = equipos ? {} : await aplicarParticipantes(
       creado,
       creado.medio,
       { pilotoColaboradorUuid: datos?.pilotoColaboradorUuid ?? undefined, asistentesUuids: datos?.asistentesUuids ?? undefined },
@@ -475,8 +636,40 @@ export const comprobanteAspersionService = {
     await sequelize.transaction(async (transaction) => {
       const medio = data.medio !== undefined ? data.medio : comprobante.medio;
       // Con varias partes cada persona lleva sus hectáreas: el piloto y los asistentes quedan como se registraron al ejecutar.
-      const extra =
-        (comprobante.partes?.length || 0) > 1
+      // Equipos (aspersión dividida) desde el borrador: `equipos` con 2 o más los reemplaza; vacío quita la división.
+      let conEquipos = (comprobante.equipos?.length || 0) > 0;
+      let extraEquipos = {};
+      if (payload.equipos !== undefined && medio === 'DRON') {
+        if ((comprobante.partes?.length || 0) > 1) throw ApiError.badRequest('Este comprobante tiene varias partes: los equipos se registran al ejecutar cada parte');
+        const equipos = await prepararEquipos({ equipos: payload.equipos }, medio, comprobante.hectareasAplicadas, { transaction });
+        // Los recorridos ya subidos se conservan ligados al equipo de la misma posición (equipo 1, 2...).
+        const ordenPorEquipo = new Map((comprobante.equipos || []).map((e) => [e.id, e.orden]));
+        const kmlsConEquipo = (comprobante.kmls || []).filter((k) => k.equipoId).map((k) => ({ id: k.id, orden: ordenPorEquipo.get(k.equipoId) }));
+        await ComprobanteAspersionKml.update({ equipoId: null }, { where: { comprobanteId: comprobante.id }, transaction });
+        await ComprobanteAspersionEquipo.destroy({ where: { comprobanteId: comprobante.id }, transaction });
+        if (equipos) {
+          await ComprobanteAspersionParticipante.destroy({ where: { comprobanteId: comprobante.id }, transaction });
+          await sumarParticipantesEquipos(comprobante, equipos, 0, actorId, { transaction });
+          await guardarEquipos(comprobante, equipos, actorId, { transaction });
+          const nuevos = await ComprobanteAspersionEquipo.findAll({ where: { comprobanteId: comprobante.id }, transaction });
+          for (const k of kmlsConEquipo) {
+            const e = nuevos.find((x) => x.orden === k.orden);
+            if (e) await ComprobanteAspersionKml.update({ equipoId: e.id }, { where: { id: k.id }, transaction });
+          }
+          extraEquipos = {
+            ...datosDeEquipos(equipos),
+            pilotoColaboradorId: equipos[0].piloto.id,
+            pilotoVisibleColaboradorId: await resolverPilotoVisible(equipos[0].piloto, { transaction }),
+          };
+        } else if (conEquipos) {
+          // Se quitó la división: vuelve a un solo piloto y sus asistentes (las hectáreas de cada uno, las del comprobante).
+          await ComprobanteAspersionParticipante.destroy({ where: { comprobanteId: comprobante.id }, transaction });
+        }
+        conEquipos = Boolean(equipos);
+      }
+      const extra = conEquipos
+        ? extraEquipos
+        : (comprobante.partes?.length || 0) > 1
           ? {}
           : await aplicarParticipantes(
               comprobante,
@@ -506,6 +699,12 @@ export const comprobanteAspersionService = {
     if (comprobante.medio !== 'TERRESTRE' && !(comprobante.kmls || []).length) {
       throw ApiError.badRequest('Sube el recorrido (KML o KMZ) antes de aprobar el comprobante');
     }
+    // Dividida entre equipos: cada equipo debe tener su recorrido.
+    const sinKml = (comprobante.equipos || []).filter((e) => !(comprobante.kmls || []).some((k) => k.equipoId === e.id));
+    if (sinKml.length) {
+      const nombres = sinKml.map((e) => `${e.orden} (${nombreColaborador(e.pilotoColaborador)})`).join(', ');
+      throw ApiError.badRequest(`Falta el recorrido (KML) del equipo ${nombres}`);
+    }
     if (comprobante.medio === 'DRON' && !comprobante.pilotoColaboradorId) {
       throw ApiError.badRequest('Con dron, elige el piloto del listado de colaboradores antes de emitir el comprobante');
     }
@@ -525,9 +724,15 @@ export const comprobanteAspersionService = {
 
   // Recorrido (KML) del borrador: el archivo original y la geometría simplificada que calculó el navegador ({ lineas, poligonos,
   // puntos } en [lat, lng]). Su mapa sale en la segunda hoja del PDF.
-  async subirKml(uuid, archivo, geometriaTexto, actorId, user) {
+  async subirKml(uuid, archivo, geometriaTexto, actorId, user, equipoUuid = null) {
     const comprobante = await cargarOFallar(uuid, user);
     assertBorrador(comprobante);
+    // Dividida entre equipos: cada recorrido es de un equipo.
+    let equipo = null;
+    if ((comprobante.equipos || []).length) {
+      equipo = comprobante.equipos.find((e) => e.uuid === equipoUuid);
+      if (!equipo) throw ApiError.badRequest('Elige de qué equipo (piloto y dron) es el recorrido');
+    }
     if (!archivo?.buffer?.length) throw ApiError.badRequest('Adjunta el archivo KML del recorrido');
     const texto = archivo.buffer.toString('utf8');
     if (!/<kml[\s>]/i.test(texto)) throw ApiError.badRequest('El archivo no es un KML válido');
@@ -559,6 +764,7 @@ export const comprobanteAspersionService = {
     if ((comprobante.kmls || []).length >= 20) throw ApiError.badRequest('Un comprobante admite hasta 20 recorridos');
     await ComprobanteAspersionKml.create({
       comprobanteId: comprobante.id,
+      equipoId: equipo?.id ?? null,
       nombre: String(archivo.originalname || 'recorrido.kml').slice(0, 200),
       kml: texto,
       geometria: limpia,
@@ -625,13 +831,15 @@ export const comprobanteAspersionService = {
       order: [['subidoEn', 'ASC'], ['id', 'ASC']],
     });
     if (!k) throw ApiError.notFound('Este comprobante no tiene KML');
-    return { texto: pilotoEnKml(k.kml, comprobante), nombre: k.nombre || `${comprobante.numero}.kml` };
+    const equipo = k.equipoId ? (comprobante.equipos || []).find((e) => e.id === k.equipoId) : null;
+    return { texto: pilotoEnKml(k.kml, comprobante, equipo), nombre: k.nombre || `${comprobante.numero}.kml` };
   },
 
   // Pilotos (colaboradores activos con cargo «Piloto de Dron») y asistentes (colaboradores activos) para elegir.
+  // Solo los colaboradores del módulo Sanidad Vegetal (los que salen en Sanidad Vegetal → Colaboradores).
   async participantesDisponibles() {
     const activos = await Colaborador.findAll({
-      where: { estado: true },
+      where: { estado: true, modulo: 'SANIDAD_VEGETAL' },
       attributes: ['uuid', 'nombre', 'apellido', 'cargo', 'documento', 'modulo'],
       order: [['nombre', 'ASC'], ['apellido', 'ASC']],
     });

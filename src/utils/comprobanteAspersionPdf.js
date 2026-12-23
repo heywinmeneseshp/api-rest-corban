@@ -96,7 +96,6 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
   const contentWidth = pageWidth - margin * 2;
   const asp = c.aspersion || {};
   const medio = c.medio || asp.medio;
-  const etiquetaPiloto = `PILOTO DEL ${medio === "DRON" ? "DRON" : "AVIÓN"}`;
   const emitido = c.estado === "EMITIDO";
   const anulado = c.estado === "ANULADO";
 
@@ -192,6 +191,30 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
   const asistentes = (c.participantes || []).filter((p) => p.rol === "ASISTENTE").map((p) => p.colaborador?.nombre).filter(Boolean);
   const manipuladores = (c.manipuladores || []).filter((m) => m?.nombre);
 
+  // Piloto, aeronave y condiciones: siempre en la misma tabla, una fila por equipo (dividida entre varios pilotos y drones) o una
+  // sola fila con los datos del comprobante. Terrestre no tiene piloto ni aeronave.
+  const equiposPdf = (c.equipos || []).length
+    ? c.equipos
+    : medio !== "TERRESTRE"
+      ? [
+          {
+            orden: 1,
+            pilotoVisible: { nombre: c.pilotoVisible?.nombre || c.pilotoColaborador?.nombre || c.piloto || "—" },
+            aeronave: c.aeronave,
+            hectareas: c.hectareasAplicadas,
+            horaInicio: c.horaInicio,
+            horaFinal: c.horaFinal,
+            temperaturaInicial: c.temperaturaInicial,
+            temperaturaFinal: c.temperaturaFinal,
+            velocidadViento: c.velocidadViento,
+            humedadRelativaFinal: c.humedadRelativaFinal,
+            asistentes: asistentes.map((nombre) => ({ nombre })),
+          },
+        ]
+      : [];
+  // Con la tabla de aplicación, la aeronave y el horario ya van ahí (no se repiten en tarjetas).
+  const conTabla = equiposPdf.length > 0;
+
   // ── Datos generales de la finca ──
   fila([
     { titulo: "FINCA", valor: asp.finca?.nombre || "—", claro: true, size: 10.5 },
@@ -201,12 +224,12 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
     { titulo: "CULTIVO", valor: "Banano", claro: true, size: 10.5 },
   ]);
   fila([
-    { titulo: "COORDENADA GEOGRÁFICA", valor: lat && lng ? `Lat: ${lat}   Long: ${lng}` : "—", ratio: 2, claro: true, size: 9, normal: true },
+    { titulo: "COORDENADA GEOGRÁFICA", valor: lat && lng ? `Lat: ${lat}   Long: ${lng}` : "—", ratio: conTabla ? 4 : 2, claro: true, size: 9, normal: true },
     // Tipo (Dron o Avión) antes del nombre de la aeronave.
     // Terrestre: no hay aeronave, solo el medio.
-    medio === "TERRESTRE"
+    ...(conTabla ? [] : [medio === "TERRESTRE"
       ? { titulo: "MEDIO DE APLICACIÓN", valor: "Terrestre", ratio: 2, claro: true, size: T }
-      : { titulo: "AERONAVE", valor: c.aeronave ? `${MEDIO_LABEL[medio] ? `${MEDIO_LABEL[medio]} ` : ""}${c.aeronave}` : MEDIO_LABEL[medio] || "—", ratio: 2, claro: true, size: T },
+      : { titulo: "AERONAVE", valor: c.aeronave ? `${MEDIO_LABEL[medio] ? `${MEDIO_LABEL[medio]} ` : ""}${c.aeronave}` : MEDIO_LABEL[medio] || "—", ratio: 2, claro: true, size: T }]),
   ]);
   fila([{ titulo: "MEZCLA APLICADA", valor: asp.mezcla?.nombre || asp.mezcla?.codigo || "—", claro: true, size: 10.5 }]);
 
@@ -231,21 +254,67 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
   if (principal && principal.mostrarEnComprobante !== false) filaProducto(principal, false);
   for (const sec of (c.insumos || []).filter((i) => i.esSecundario && i.mostrarEnComprobante !== false)) filaProducto(sec, true);
   fila([
-    { titulo: "HECTÁREAS APLICADAS", valor: numero(c.hectareasAplicadas), size: 11 },
-    { titulo: "VOLUMEN POR HECTÁREA", valor: vacio(c.volumenAplicacionHa) ? "—" : `${numero(c.volumenAplicacionHa)} gal/ha`, size: 11 },
-    { titulo: "HORA INICIO - FINAL", valor: par(c.horaInicio, c.horaFinal, (v) => v), ratio: 2, size: T },
+    { titulo: "HECTÁREAS APLICADAS", valor: numero(c.hectareasAplicadas), size: 11, ratio: conTabla ? 2 : 1 },
+    { titulo: "VOLUMEN POR HECTÁREA", valor: vacio(c.volumenAplicacionHa) ? "—" : `${numero(c.volumenAplicacionHa)} gal/ha`, size: 11, ratio: conTabla ? 2 : 1 },
+    ...(conTabla ? [] : [{ titulo: "HORA INICIO - FINAL", valor: par(c.horaInicio, c.horaFinal, (v) => v), ratio: 2, size: T }]),
   ]);
 
   // ── Equipo y operación ──
   // Terrestre: sin piloto.
-  if (medio !== "TERRESTRE")
-    fila([
-      { titulo: etiquetaPiloto, valor: c.pilotoVisible?.nombre || c.pilotoColaborador?.nombre || c.piloto || "—", ratio: 4, size: T },
-    ]);
-  // Con dron: los asistentes del piloto (colaboradores).
-  if (asistentes.length) fila([{ titulo: "ASISTENTES", valor: asistentes.join(", "), normal: true, size: T }]);
+  if (equiposPdf.length) {
+    const conDron = medio === "DRON";
+    const sub = (t) => ({ content: t, styles: { fillColor: VERDE_CLARO, textColor: VERDE, fontStyle: "bold", fontSize: 6.5, halign: "center" } });
+    const body = [];
+    const filasAsistentes = new Set();
+    for (const e of equiposPdf) {
+      body.push([
+        { content: String(e.orden), styles: { fontStyle: "bold" } },
+        { content: e.pilotoVisible?.nombre || e.piloto?.nombre || "—", styles: { fontStyle: "bold", halign: "left" } },
+        e.aeronave || "—",
+        { content: numero(e.hectareas), styles: { fontStyle: "bold" } },
+        par(e.horaInicio, e.horaFinal, (v) => v),
+        par(e.temperaturaInicial, e.temperaturaFinal, (v) => numero(v, 1)),
+        vacio(e.velocidadViento) ? "—" : `${numero(e.velocidadViento, 1)} km/h`,
+        vacio(e.humedadRelativaFinal) ? "—" : `${numero(e.humedadRelativaFinal, 1)} %`,
+      ]);
+      if (!(e.asistentes || []).length) continue;
+      filasAsistentes.add(body.length);
+      body.push([
+        "",
+        { content: `Asistentes: ${e.asistentes.map((x) => x.nombre).join(", ")}`, colSpan: 7, styles: { halign: "left", fontSize: 7.5, textColor: GRIS_TEXTO } },
+      ]);
+    }
+    // Mismo estilo de las tarjetas: banda verde con esquinas redondeadas arriba y borde redondeado alrededor; adentro solo
+    // las líneas que separan filas y columnas (sin el borde cuadrado de la tabla).
+    const y0 = y;
+    const altoBanda = ALTO_ENC + 0.5;
+    bandaTitulo(doc, margin, y0, contentWidth, altoBanda, VERDE);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.2);
+    doc.setTextColor(...BLANCO);
+    doc.text(equiposPdf.length > 1 ? `EQUIPOS DE APLICACIÓN (PILOTO, ${conDron ? "DRON" : "AERONAVE"} Y CONDICIONES DE CADA VUELO)` : `APLICACIÓN (PILOTO, ${conDron ? "DRON" : "AERONAVE"} Y CONDICIONES)`, margin + contentWidth / 2, y0 + altoBanda / 2 + 1, { align: "center" });
+    doc.setTextColor(0, 0, 0);
+    const filasBody = body.length;
+    autoTable(doc, {
+      ...base,
+      startY: y0 + altoBanda,
+      styles: { ...base.styles, fontSize: 8.5, lineColor: GRIS_BORDE, lineWidth: 0, valign: "middle" },
+      head: [[sub("EQ."), sub(conDron ? "PILOTO DEL DRON" : "PILOTO DEL AVIÓN"), sub(conDron ? "DRON" : "AERONAVE"), sub("HA"), sub("HORA"), sub("TEMP. °C"), sub("VIENTO"), sub("HR FINAL")]],
+      body,
+      columnStyles: { 0: { cellWidth: 9 }, 2: { cellWidth: 20 }, 3: { cellWidth: 15 }, 4: { cellWidth: 25 }, 5: { cellWidth: 22 }, 6: { cellWidth: 19 }, 7: { cellWidth: 17 } },
+      didParseCell: (data) => {
+        const ultimaFila = data.section === "body" && data.row.index === filasBody - 1;
+        data.cell.styles.lineWidth = { top: 0, right: 0, bottom: ultimaFila ? 0 : 0.2, left: data.column.index > 0 && !(data.section === "body" && filasAsistentes.has(data.row.index)) ? 0.2 : 0 };
+      },
+    });
+    const yFin = doc.lastAutoTable.finalY;
+    bordeRedondeado(doc, margin, y0, contentWidth, yFin - y0);
+    y = yFin + GAP;
+  }
+
   // La pista solo aplica a las aspersiones con avión.
   const conAvion = medio !== "DRON" && medio !== "TERRESTRE";
+  const conEquipos = conTabla;
   const terrestre = medio === "TERRESTRE";
   fila([
     ...(conAvion ? [{ titulo: "PISTA", valor: asp.pista?.nombre || "—", size: T }] : []),
@@ -253,13 +322,14 @@ export function generarComprobanteAspersionPdf(c, { mapas = [] } = {}) {
     // Terrestre: sin altura de vuelo.
     ...(terrestre ? [] : [{ titulo: "ALTURA DE VUELO", valor: c.alturaVuelo ? (/^\s*\d+([.,]\d+)?\s*$/.test(c.alturaVuelo) ? `${String(c.alturaVuelo).trim()} m` : c.alturaVuelo) : "—", size: T }]),
     { titulo: "ANCHO DE DEPOSICIÓN", valor: vacio(c.anchoDeposicion) ? "—" : `${numero(c.anchoDeposicion, 1)} m`, size: T },
-    { titulo: "TEMPERATURA INICIAL - FINAL", valor: par(c.temperaturaInicial, c.temperaturaFinal, (v) => `${numero(v, 1)} °C`), ratio: conAvion ? 1 : terrestre ? 3 : 2, size: T },
+    // Dividida en equipos: la temperatura, el viento y la humedad van en la tabla de equipos.
+    ...(conEquipos ? [] : [{ titulo: "TEMPERATURA INICIAL - FINAL", valor: par(c.temperaturaInicial, c.temperaturaFinal, (v) => `${numero(v, 1)} °C`), ratio: conAvion ? 1 : terrestre ? 3 : 2, size: T }]),
   ]);
 
   // ── Condiciones y seguridad ──
   fila([
-    { titulo: "VELOCIDAD DEL VIENTO", valor: vacio(c.velocidadViento) ? "—" : `${numero(c.velocidadViento, 1)} km/h`, size: T },
-    { titulo: "HUMEDAD RELATIVA FINAL", valor: vacio(c.humedadRelativaFinal) ? "—" : `${numero(c.humedadRelativaFinal, 1)} %`, size: T },
+    ...(conEquipos ? [] : [{ titulo: "VELOCIDAD DEL VIENTO", valor: vacio(c.velocidadViento) ? "—" : `${numero(c.velocidadViento, 1)} km/h`, size: T }]),
+    ...(conEquipos ? [] : [{ titulo: "HUMEDAD RELATIVA FINAL", valor: vacio(c.humedadRelativaFinal) ? "—" : `${numero(c.humedadRelativaFinal, 1)} %`, size: T }]),
     { titulo: "TIEMPO DE REENTRADA", valor: vacio(c.tiempoReentrada) ? "—" : `${numero(c.tiempoReentrada, 0)} h`, size: T },
     { titulo: "TIEMPO DE CARENCIA", valor: vacio(c.tiempoCarencia) ? "—" : `${numero(c.tiempoCarencia, 0)} h`, size: T },
   ]);

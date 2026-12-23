@@ -146,6 +146,23 @@ export const ejecutarAspersionSchema = Joi.object({
       // Con dron: piloto (cargo «Piloto de Dron») y asistentes del listado de colaboradores.
       pilotoColaboradorUuid: Joi.string().guid({ version: 'uuidv4' }).allow(null),
       asistentesUuids: Joi.array().items(Joi.string().guid({ version: 'uuidv4' })).max(30),
+      // Aspersión con dron dividida entre equipos (2 o más): piloto, dron, hectáreas y asistentes de cada uno.
+      equipos: Joi.array()
+        .items(
+          Joi.object({
+            pilotoColaboradorUuid: Joi.string().guid({ version: 'uuidv4' }).required(),
+            aeronave: Joi.string().trim().max(150).required(),
+            hectareas: Joi.number().positive().required(),
+            asistentesUuids: Joi.array().items(Joi.string().guid({ version: 'uuidv4' })).max(30).default([]),
+            temperaturaInicial: Joi.number().min(-10).max(60).allow(null),
+            temperaturaFinal: Joi.number().min(-10).max(60).allow(null),
+            velocidadViento: Joi.number().min(0).allow(null),
+            humedadRelativaFinal: Joi.number().min(0).max(100).allow(null),
+            horaInicio: Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/).allow(null, ''),
+            horaFinal: Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/).allow(null, ''),
+          }),
+        )
+        .max(20),
       hectareasAplicadas: Joi.number().positive(),
       galonesTotales: Joi.number().min(0),
       observaciones: Joi.string().allow(null, '').max(1000),
