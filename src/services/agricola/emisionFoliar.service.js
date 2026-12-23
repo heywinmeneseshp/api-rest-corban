@@ -87,7 +87,7 @@ export const emisionFoliarService = {
               where: plantaWhere,
               attributes: ['id', 'uuid', 'codigo'],
               include: [
-                { model: Lote, as: 'lote', required: true, where: loteWhere, attributes: ['id', 'uuid', 'codigo', 'nombre'] },
+                { model: Lote, as: 'lote', required: true, where: loteWhere, attributes: ['id', 'uuid', 'codigo', 'nombre'], include: [{ model: Finca, as: 'finca', attributes: ['uuid', 'nombre'] }] },
               ],
             },
             {
@@ -110,6 +110,7 @@ export const emisionFoliarService = {
         porPlanta.set(key, {
           planta: { uuid: ev.planta.uuid, codigo: ev.planta.codigo },
           lote: { uuid: ev.planta.lote.uuid, codigo: ev.planta.lote.codigo, nombre: ev.planta.lote.nombre },
+          finca: ev.planta.lote.finca ? { uuid: ev.planta.lote.finca.uuid, nombre: ev.planta.lote.finca.nombre } : null,
           semanas: [],
         });
       }
