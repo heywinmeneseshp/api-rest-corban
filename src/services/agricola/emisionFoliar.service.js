@@ -5,6 +5,15 @@ import { ApiError } from '../../utils/ApiError.js';
 import { getFincaIdsPermitidas, expandirFincaIds } from '../../utils/fincaScope.js';
 import { findEvaluacionByUuidOrFail } from './evaluacionLookup.js';
 
+// Las hojas se guardan enteras. Si llegan con decimales (2.4), la parte decimal es la candela: 2 hojas y candela 0.4.
+function separarCandela(hojas, candela) {
+  const n = Number(hojas);
+  const entero = Math.floor(n);
+  const decimal = Number((n - entero).toFixed(2));
+  if (decimal > 0) return { hojasTotales: entero, candela: decimal };
+  return { hojasTotales: entero, candela: candela === undefined ? undefined : candela };
+}
+
 export const emisionFoliarService = {
   async getByEvaluacionUuid(evaluacionUuid, user) {
     const evaluacion = await findEvaluacionByUuidOrFail(evaluacionUuid, user);
@@ -18,10 +27,11 @@ export const emisionFoliarService = {
     const existing = await emisionFoliarRepository.findByEvaluacionId(evaluacion.id);
     if (existing) throw ApiError.conflict('Esta evaluación ya tiene una emisión foliar registrada');
 
+    const { hojasTotales, candela } = separarCandela(payload.hojasTotales, payload.candela);
     return emisionFoliarRepository.create({
       evaluacionId: evaluacion.id,
-      hojasTotales: payload.hojasTotales,
-      candela: payload.candela,
+      hojasTotales,
+      candela,
       estado: true,
       createdBy: actorId,
     });
@@ -33,8 +43,8 @@ export const emisionFoliarService = {
     if (!emision) throw ApiError.notFound('La evaluación no tiene emisión foliar registrada');
 
     const data = { updatedBy: actorId };
-    if (payload.hojasTotales !== undefined) data.hojasTotales = payload.hojasTotales;
-    if (payload.candela !== undefined) data.candela = payload.candela;
+    if (payload.hojasTotales !== undefined) Object.assign(data, separarCandela(payload.hojasTotales, payload.candela));
+    else if (payload.candela !== undefined) data.candela = payload.candela;
     if (payload.estado !== undefined) data.estado = payload.estado;
     return emisionFoliarRepository.update(emision, data);
   },
