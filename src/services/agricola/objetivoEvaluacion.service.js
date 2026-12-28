@@ -398,11 +398,13 @@ export const objetivoEvaluacionService = {
     for (const { finca, objetivos: lista } of porFinca.values()) {
       const evs = await evaluacionRepository.findAllPorSemana({ fincaIds: [finca.id], semanaId: semana.id });
       const faltantes = [];
+      const metas = []; // Todos los objetivos (cumplidos o no), para el % de cumplimiento.
       for (const o of lista) {
         const evsObjetivo = o.fincaId ? evs : evs.filter((ev) => ev.planta?.lote?.id === o.loteId);
         const { realizadas, faltan } = construirProgreso(evsObjetivo, o);
-        if (faltan <= 0) continue;
         const meta = o.edadMinima !== null && o.edadMaxima !== null ? o.cantidad * (o.edadMaxima - o.edadMinima + 1) : o.cantidad;
+        metas.push({ tipo: o.tipoEvaluacion?.nombre, meta, faltan: Math.max(0, Math.min(meta, faltan)) });
+        if (faltan <= 0) continue;
         // Estaciones pendientes (objetivos de finca por estación): las que aún no están completas en la semana.
         let estacionesPendientes = null;
         const e = estaciones.get(finca.id);
@@ -419,7 +421,7 @@ export const objetivoEvaluacionService = {
         faltantes.push({ tipo: o.tipoEvaluacion?.nombre, ambito: o.fincaId ? 'Finca' : `Lote ${o.lote?.nombre}`, meta, realizadas, faltan, estacionesPendientes });
       }
       const ef = estaciones.get(finca.id);
-      todas.push({ fincaId: finca.id, fincaUuid: finca.uuid, finca: finca.nombre, faltantes, objetivos: lista.length, estaciones: porEstacion && ef && !ef.totalFijo ? Math.max(1, ef.estaciones || 0) : null });
+      todas.push({ fincaId: finca.id, fincaUuid: finca.uuid, finca: finca.nombre, faltantes, metas, objetivos: lista.length, estaciones: porEstacion && ef && !ef.totalFijo ? Math.max(1, ef.estaciones || 0) : null });
     }
     todas.sort((a, b) => a.finca.localeCompare(b.finca, 'es'));
     return { todas };

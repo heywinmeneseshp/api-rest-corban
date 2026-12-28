@@ -959,6 +959,27 @@ export const evaluacionService = {
       }
     }
 
+    // Mensual: % de cumplimiento de objetivos del mes por finca y tipo = (meta − faltante) ÷ meta, sumando las semanas del mes.
+    let cumplimientoMes = null;
+    if (periodoMes?.ids.length) {
+      const acum = {}; // { fincaUuid: { tipo: { meta, hecho } } }
+      const sems = await Semana.findAll({ where: { id: { [Op.in]: periodoMes.ids } }, attributes: ['id', 'codigo'] });
+      for (const s of sems) {
+        const { todas } = await objetivoEvaluacionService.cumplimientoSemana({ id: s.id, codigo: s.codigo });
+        for (const f of todas) {
+          for (const m of f.metas || []) {
+            if (!m.tipo || !(m.meta > 0)) continue;
+            const x = ((acum[f.fincaUuid] ??= {})[m.tipo] ??= { meta: 0, hecho: 0 });
+            x.meta += m.meta;
+            x.hecho += m.meta - m.faltan;
+          }
+        }
+      }
+      cumplimientoMes = Object.fromEntries(
+        Object.entries(acum).map(([u, tipos]) => [u, Object.fromEntries(Object.entries(tipos).map(([t, x]) => [t, Number(((x.hecho / x.meta) * 100).toFixed(1))]))]),
+      );
+    }
+
     const todasEvaluaciones = await evaluacionRepository.findAllPorSemana({
       fincaIds,
       anio,
@@ -1135,6 +1156,7 @@ export const evaluacionService = {
       fincasConObjetivos: [...fincasConObjetivos.keys()],
       faltantesPorFinca,
       estacionesPorFinca,
+      cumplimientoMes,
       evaluadores,
       porFinca,
       precipitacion,
