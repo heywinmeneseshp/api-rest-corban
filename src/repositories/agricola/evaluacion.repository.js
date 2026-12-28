@@ -102,7 +102,7 @@ export const evaluacionRepository = {
   // puntual); `fincaId`/`fincaIds` filtran por ubicación.
   // `solo`: alias de los datos de evaluación a traer (ej. ['sumaBruta']); las gráficas piden solo el suyo y así no cargan
   // las demás tablas de todo el año (era lo que las hacía lentas). Con `solo`, solo vienen las evaluaciones que lo tienen.
-  async findAllPorSemana({ fincaId, fincaIds, anio, semanaId, loteId, solo }) {
+  async findAllPorSemana({ fincaId, fincaIds, anio, semanaId, semanaIds, loteId, solo }) {
     const DATOS = ['infeccion', 'conteoHojas', 'emisionFoliar', 'sumaBruta', 'usuario', 'tipoEvaluacion'];
     const base = buildIncludes({ fincaId, fincaIds, loteId })
       .filter((inc) => !solo || !DATOS.includes(inc.as) || solo.includes(inc.as))
@@ -113,7 +113,7 @@ export const evaluacionRepository = {
           model: Semana,
           as: 'semana',
           attributes: ['id', 'uuid', 'codigo', 'numeroSemana', 'anio', 'fechaInicio', 'color'],
-          where: anio ? { anio } : semanaId ? { id: semanaId } : undefined,
+          where: semanaIds ? { id: { [Op.in]: semanaIds } } : anio ? { anio } : semanaId ? { id: semanaId } : undefined,
         };
       }
       if (inc.as === 'conteoHojas') {
@@ -134,7 +134,7 @@ export const evaluacionRepository = {
     });
 
     return Evaluacion.findAll({
-      where: semanaId ? { semanaId } : undefined,
+      where: semanaIds ? { semanaId: { [Op.in]: semanaIds } } : semanaId ? { semanaId } : undefined,
       include: includes,
       order: [[{ model: Semana, as: 'semana' }, 'fechaInicio', 'ASC']],
     });

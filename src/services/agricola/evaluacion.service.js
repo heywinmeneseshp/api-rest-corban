@@ -906,8 +906,29 @@ export const evaluacionService = {
     const fincaId = query.fincaUuid ? (await findFincaByUuidOrFail(query.fincaUuid)).id : undefined;
     if (fincaId) assertFincaPermitida(user, fincaId);
     const fincaIds = fincaId ? await expandirFincaIds([fincaId]) : getFincaIdsPermitidas(user);
-    const semana = query.semanaUuid ? await findSemanaByUuidOrFail(query.semanaUuid) : undefined;
+    // Mensual: con `mes` y `anio` se toman las semanas del mes (la semana es del mes en que cae su jueves).
+    const mesNum = query.mes ? Number(query.mes) : null;
+    const semana = !mesNum && query.semanaUuid ? await findSemanaByUuidOrFail(query.semanaUuid) : undefined;
     const anio = query.anio ? Number(query.anio) : semana?.anio;
+    let periodoMes = null;
+    if (mesNum) {
+      if (!anio) throw ApiError.badRequest('Para ver un mes indica también el año');
+      const mesTxt = `${anio}-${String(mesNum).padStart(2, '0')}`;
+      const sems = await sequelize.query(
+        `SELECT id, codigo, fecha_inicio AS fechaInicio, fecha_fin AS fechaFin FROM semanas
+          WHERE deleted_at IS NULL AND IF(YEAR(fecha_inicio) = 2027 AND MONTH(fecha_inicio) = 6, '2027-06', DATE_FORMAT(DATE_ADD(fecha_inicio, INTERVAL 3 DAY), '%Y-%m')) = :mesTxt
+          ORDER BY fecha_inicio`,
+        { replacements: { mesTxt }, type: QueryTypes.SELECT },
+      );
+      periodoMes = {
+        anio,
+        mes: mesNum,
+        ids: sems.map((x) => x.id),
+        semanas: sems.map((x) => x.codigo),
+        desde: sems[0]?.fechaInicio || null,
+        hasta: sems[sems.length - 1]?.fechaFin || null,
+      };
+    }
     const usuarioId = query.usuarioUuid ? (await findUsuarioByUuidOrFail(query.usuarioUuid)).id : undefined;
     const lote = query.loteUuid ? await findLoteByUuidOrFail(query.loteUuid) : undefined;
     if (lote) assertFincaPermitida(user, lote.fincaId);
@@ -942,6 +963,7 @@ export const evaluacionService = {
       fincaIds,
       anio,
       semanaId: semana?.id,
+      semanaIds: periodoMes ? (periodoMes.ids.length ? periodoMes.ids : [0]) : undefined,
       loteId: lote?.id,
     });
     const evaluaciones = todasEvaluaciones.filter((ev) => idsConObjetivos.has(ev.planta?.lote?.finca?.id));
@@ -1061,11 +1083,12 @@ export const evaluacionService = {
     // del alcance (la finca puntual ya viene expandida a su Grupo de Finca
     // en `fincaIds`). Se toma exclusivamente de la tabla `clima`.
     let precipitacion = null;
-    if (semana) {
+    const rango = semana ? { desde: semana.fechaInicio, hasta: semana.fechaFin } : periodoMes?.desde ? { desde: periodoMes.desde, hasta: periodoMes.hasta } : null;
+    if (rango) {
       const fincaUuids = fincaIds
         ? (await Finca.findAll({ where: { id: { [Op.in]: fincaIds } }, attributes: ['uuid'] })).map((f) => f.uuid)
         : null;
-      const replacements = { desde: semana.fechaInicio, hasta: semana.fechaFin };
+      const replacements = { ...rango };
       let whereFinca = '';
       if (fincaUuids?.length) {
         whereFinca = ' AND finca_uuid IN (:fincaUuids)';
@@ -1083,7 +1106,7 @@ export const evaluacionService = {
     const emision = await calcularEmisionFoliar({
       fincaIds: fincaIds ? fincaIds.filter((id) => idsConObjetivos.has(id)) : [...idsConObjetivos],
       loteId: lote?.id,
-      hasta: semana?.fechaFin || new Date().toISOString().slice(0, 10),
+      hasta: semana?.fechaFin || periodoMes?.hasta || new Date().toISOString().slice(0, 10),
     });
 
     const porFinca = [...arbol.values()]
@@ -1107,6 +1130,7 @@ export const evaluacionService = {
       semana: semana
         ? { uuid: semana.uuid, codigo: semana.codigo, numeroSemana: semana.numeroSemana, anio: semana.anio }
         : null,
+      mes: periodoMes ? { anio: periodoMes.anio, mes: periodoMes.mes, desde: periodoMes.desde, hasta: periodoMes.hasta, semanas: periodoMes.semanas } : null,
       totalEvaluaciones: filtradas.length,
       fincasConObjetivos: [...fincasConObjetivos.keys()],
       faltantesPorFinca,
