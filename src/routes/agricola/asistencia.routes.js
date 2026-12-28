@@ -375,6 +375,16 @@ router.get(
     ApiResponse.send(res, { message: 'Informe obtenido correctamente', data: await asistenciaInformeService.informe(req.query, req.user) });
   }),
 );
+// Enviar ahora el informe del periodo elegido a los destinatarios de la configuración de asistencia (solo Administrador).
+router.post(
+  '/informe/enviar',
+  auth,
+  requireAdmin,
+  validate(informeAsistenciaSchema),
+  asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Informe enviado', data: await asistenciaInformeService.enviarInformes(req.query) });
+  }),
+);
 const CONFIGURA_DIAS = [PERMISSIONS.COLABORADOR_EDITAR, PERMISSIONS.SV_COLABORADOR_EDITAR, PERMISSIONS.ASISTENCIA_NOVEDADES_GESTIONAR];
 router.get(
   '/dias-laborales',
