@@ -731,6 +731,80 @@ export const mailService = {
   },
 
   // Resumen al superior: colaboradores con jornada incompleta. `filas`: [{ colaborador, lugar, detalle }].
+  // Informe semanal o mensual de asistencia (resumen, ausentismo sin justificar, jornadas incompletas y por sitio).
+  async sendInformeAsistencia({ destinatario, nombre, periodo, anteriorEtiqueta, resumen, anterior, sitios, alertas, incompletas }) {
+    const { nombre: marca, nombreHtml: marcaHtml, from } = await obtenerMarca();
+    const n = (v, d = 1) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: d }));
+    const fc = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
+    const celda = 'padding: 6px 8px; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: top;';
+    const cab = 'padding: 6px 8px; border-bottom: 2px solid #d1d5db; text-align: left; background: #f3f4f6; font-size: 12px;';
+    const delta = (a, b, inverso, suf = '') => {
+      if (a === null || a === undefined || b === null || b === undefined) return '';
+      const d = Math.round((a - b) * 10) / 10;
+      if (!d) return '<div style="font-size: 11px; color: #6b7280;">igual que antes</div>';
+      const bueno = inverso ? d < 0 : d > 0;
+      return `<div style="font-size: 11px; color: ${bueno ? '#15803d' : '#b91c1c'};">${d > 0 ? '+' : ''}${n(d)}${suf} vs. ${escaparHtml(anteriorEtiqueta || 'anterior')}</div>`;
+    };
+    const tarjeta = (titulo, valor, extra = '', color = '#111827') =>
+      `<td style="width: 33%; padding: 6px;"><div style="border: 1px solid #e5e7eb; border-radius: 8px; padding: 10px;"><div style="font-size: 12px; color: #6b7280;">${titulo}</div><div style="font-size: 20px; font-weight: 700; color: ${color};">${valor}</div>${extra}</div></td>`;
+    const a = anterior || {};
+    const tarjetas = `
+      <table style="width: 100%; border-collapse: collapse;"><tr>
+        ${tarjeta('% de asistencia', `${n(resumen.pctAsistencia)} %`, delta(resumen.pctAsistencia, a.pctAsistencia, false, ' pts'), '#166534')}
+        ${tarjeta('% ausentismo sin justificar', `${n(resumen.pctAusentismo)} %`, delta(resumen.pctAusentismo, a.pctAusentismo, true, ' pts'), resumen.pctAusentismo > 5 ? '#b91c1c' : '#111827')}
+        ${tarjeta('Horas laboradas', n(resumen.horas, 0), delta(resumen.horas, a.horas, false, ' h'))}
+      </tr><tr>
+        ${tarjeta('Días sin justificar', resumen.injustificados, delta(resumen.injustificados, a.injustificados, true))}
+        ${tarjeta('Jornadas incompletas', resumen.incompletas, delta(resumen.incompletas, a.incompletas, true), resumen.incompletas ? '#b45309' : '#111827')}
+        ${tarjeta('Horas extra estimadas', n(resumen.horasExtra, 0), '<div style="font-size: 11px; color: #6b7280;">más de 8 h en el día</div>')}
+      </tr></table>`;
+    const MAX = 40;
+    const filasAlertas = alertas
+      .slice(0, MAX)
+      .map((i) => `<tr><td style="${celda}"><strong>${escaparHtml(i.colaborador.nombre)}</strong><br><span style="color:#6b7280;font-size:11px;">${escaparHtml(i.sitio || '')}</span></td><td style="${celda} text-align:center;">${i.injustificados}</td><td style="${celda} text-align:center;">${i.rachaMaxima}</td><td style="${celda} font-size:11px;">${i.fechasInjustificadas.map(fc).join(', ')}</td></tr>`)
+      .join('');
+    const filasInc = incompletas
+      .slice(0, MAX)
+      .map((i) => `<tr><td style="${celda}"><strong>${escaparHtml(i.colaborador.nombre)}</strong><br><span style="color:#6b7280;font-size:11px;">${escaparHtml(i.sitio || '')}</span></td><td style="${celda} text-align:center;">${i.incompletas}</td><td style="${celda} font-size:11px;">${i.fechasIncompletas.map(fc).join(', ')}</td></tr>`)
+      .join('');
+    const filasSitio = sitios
+      .map((x) => `<tr><td style="${celda}">${escaparHtml(x.sitio)}</td><td style="${celda} text-align:center;">${x.colaboradores}</td><td style="${celda} text-align:center;">${n(x.horas, 0)}</td><td style="${celda} text-align:center;">${n(x.pctAsistencia)} %</td><td style="${celda} text-align:center;">${x.injustificados}</td><td style="${celda} text-align:center;">${x.incompletas}</td></tr>`)
+      .join('');
+    const mas = (lista) => (lista.length > MAX ? `<p style="font-size:12px;color:#6b7280;">… y ${lista.length - MAX} más. Míralos completos en el sistema.</p>` : '');
+    const titulo = periodo.tipo === 'mes' ? `Informe mensual de asistencia — ${periodo.etiqueta}` : `Informe semanal de asistencia — semana ${periodo.etiqueta}`;
+    const html = `
+      <div style="font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; max-width: 720px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 12px rgba(0,0,0,.08);">
+        <div style="background: linear-gradient(135deg, #166534 0%, #22a35e 100%); padding: 24px 32px; text-align: center;">
+          <h1 style="color: #fff; margin: 0; font-size: 22px; font-weight: 700;">${marcaHtml}</h1>
+          <p style="color: rgba(255,255,255,.9); margin: 4px 0 0; font-size: 14px;">${escaparHtml(titulo)}</p>
+        </div>
+        <div style="padding: 24px 28px; color: #374151; font-size: 14px; line-height: 1.5;">
+          <p style="margin: 0 0 8px;">Hola, ${escaparHtml(nombre)}:</p>
+          <p style="margin: 0 0 12px;">Este es el informe de asistencia del <strong>${formatearFechaLarga(periodo.desde)}</strong> al <strong>${formatearFechaLarga(periodo.hasta)}</strong> de los colaboradores de tus fincas y oficinas (${resumen.colaboradores} colaboradores; ${resumen.asistieron} asistieron).</p>
+          ${tarjetas}
+          <h3 style="font-size: 15px; margin: 20px 0 6px; color: #b91c1c;">Ausentismo sin justificar (${alertas.length})</h3>
+          <p style="margin: 0 0 6px; font-size: 12px; color: #6b7280;">Colaboradores con 2 o más días seguidos o 3 o más días que debían trabajar, sin marcar y sin novedad registrada.</p>
+          ${alertas.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="${cab}">Colaborador</th><th style="${cab} text-align:center;">Días</th><th style="${cab} text-align:center;">Seguidos</th><th style="${cab}">Fechas</th></tr></thead><tbody>${filasAlertas}</tbody></table>${mas(alertas)}` : '<p style="font-size:13px;color:#15803d;">Ninguno. 👍</p>'}
+          <h3 style="font-size: 15px; margin: 20px 0 6px; color: #b45309;">Jornadas incompletas (${resumen.incompletas})</h3>
+          ${incompletas.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="${cab}">Colaborador</th><th style="${cab} text-align:center;">Incompletas</th><th style="${cab}">Fechas</th></tr></thead><tbody>${filasInc}</tbody></table>${mas(incompletas)}` : '<p style="font-size:13px;color:#15803d;">Ninguna.</p>'}
+          <h3 style="font-size: 15px; margin: 20px 0 6px;">Por finca u oficina</h3>
+          <table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th style="${cab}">Sitio</th><th style="${cab} text-align:center;">Colab.</th><th style="${cab} text-align:center;">Horas</th><th style="${cab} text-align:center;">Asistencia</th><th style="${cab} text-align:center;">Sin justificar</th><th style="${cab} text-align:center;">Incompletas</th></tr></thead><tbody>${filasSitio}</tbody></table>
+          <p style="margin: 20px 0 0; text-align: center;"><a href="${APP_URL}/asistencia" style="background:#166534;color:#fff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:13px;">Ver el informe completo</a></p>
+          <p style="margin: 12px 0 0; font-size: 11px; color: #6b7280;">Una ausencia sin justificar es un día que el colaborador debía trabajar (según sus días laborales, sin festivos) en que no marcó y no tiene novedad (vacaciones, incapacidad, permiso…). Si alguien no usa la asistencia con rostro, márcalo como «No marca asistencia» en Asistencia → Informes → Días laborales.</p>
+        </div>
+        <div style="background: #f9fafb; padding: 14px 32px; text-align: center; border-top: 1px solid #e5e7eb;">
+          <p style="margin: 0; color: #9ca3af; font-size: 11px;">Este mensaje se generó automáticamente, por favor no respondas a este correo.</p>
+        </div>
+      </div>
+    `;
+    const asunto = `${marca} — ${titulo}`;
+    if (!isConfigured || !transporter) {
+      console.log(`📧  MAIL SERVICE (no configurado) — ${asunto} → ${destinatario}: ${resumen.colaboradores} colab., ${alertas.length} alertas, ${incompletas.length} con incompletas`);
+      return;
+    }
+    await transporter.sendMail({ from, to: destinatario, subject: asunto, html });
+  },
+
   async sendResumenJornadasIncompletas({ destinatario, nombre, fecha, filas }) {
     const { nombre: marca, nombreHtml: marcaHtml, from } = await obtenerMarca();
     const celda = 'padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: left;';

@@ -1,5 +1,9 @@
 import { Op } from 'sequelize';
-import { Colaborador, Finca, AsistenciaLugar, Semana } from '../../database/associations.js';
+import { Colaborador, Finca, AsistenciaLugar, Semana, User, Role } from '../../database/associations.js';
+import { configuracionService } from '../sistema/configuracion.service.js';
+import { configuracionRepository } from '../../repositories/sistema/configuracion.repository.js';
+import { mailService } from '../sistema/mail.service.js';
+import { logger } from '../../utils/logger.js';
 import { asistenciaService } from './asistencia.service.js';
 import { asistenciaNovedadService, whereColaboradores } from './asistenciaNovedad.service.js';
 import { esFestivo } from '../../utils/festivosColombia.js';
@@ -67,6 +71,56 @@ async function todasLasJornadas(query, user) {
   return out;
 }
 
+// Resumen y tabla por sitio a partir de las filas por colaborador (sirve también para el subconjunto de cada destinatario).
+function agregar(items, noMarcan = 0) {
+  const marcan = items.filter((i) => i.marcaAsistencia);
+  const suma = (arr, k) => arr.reduce((t, i) => t + (i[k] || 0), 0);
+  const esperadosTotal = suma(marcan, 'esperados');
+  const novedadesTotal = {};
+  for (const i of items) for (const [k, v] of Object.entries(i.novedades)) novedadesTotal[k] = (novedadesTotal[k] || 0) + v;
+  const resumen = {
+    colaboradores: items.length,
+    noMarcan,
+    asistieron: items.filter((i) => i.diasTrabajados > 0).length,
+    horas: r1(suma(items, 'horas')),
+    horasPorColaborador: items.length ? r1(suma(items, 'horas') / Math.max(1, items.filter((i) => i.diasTrabajados > 0).length)) : null,
+    horasExtra: r1(suma(items, 'horasExtra')),
+    jornadas: suma(items, 'diasTrabajados'),
+    incompletas: suma(items, 'incompletas'),
+    injustificados: suma(marcan, 'injustificados'),
+    conAlerta: items.filter((i) => i.alerta).length,
+    diasNovedad: suma(items, 'diasNovedad'),
+    novedades: novedadesTotal,
+    pctAsistencia: pct(suma(marcan, 'diasTrabajadosProgramados'), esperadosTotal),
+    pctAusentismo: pct(suma(marcan, 'injustificados'), esperadosTotal),
+    fueraPerimetro: suma(items, 'fueraPerimetro'),
+    sinGps: suma(items, 'sinGps'),
+    domingosFestivos: suma(items, 'domingosFestivos'),
+  };
+
+  // Por sitio habitual del colaborador.
+  const porSitio = new Map();
+  for (const i of items) {
+    const k = i.sitio || 'Sin sitio asignado';
+    const s = porSitio.get(k) || { sitio: k, colaboradores: 0, horas: 0, incompletas: 0, injustificados: 0, trabajados: 0, esperados: 0, diasNovedad: 0 };
+    s.colaboradores += 1;
+    s.horas += i.horas;
+    s.incompletas += i.incompletas;
+    s.injustificados += i.marcaAsistencia ? i.injustificados : 0;
+    s.diasNovedad += i.diasNovedad;
+    if (i.marcaAsistencia) {
+      s.trabajados += i.diasTrabajadosProgramados;
+      s.esperados += i.esperados;
+    }
+    porSitio.set(k, s);
+  }
+  const sitios = [...porSitio.values()]
+    .map((s) => ({ sitio: s.sitio, colaboradores: s.colaboradores, horas: r1(s.horas), incompletas: s.incompletas, injustificados: s.injustificados, diasNovedad: s.diasNovedad, pctAsistencia: pct(s.trabajados, s.esperados), pctAusentismo: pct(s.injustificados, s.esperados) }))
+    .sort((a, b) => a.sitio.localeCompare(b.sitio, 'es'));
+
+  return { resumen, sitios };
+}
+
 async function calcular(query, user, desde, hasta) {
   const hoy = diaBogota(Date.now());
   const ayer = sumarDias(hoy, -1);
@@ -107,6 +161,8 @@ async function calcular(query, user, desde, hasta) {
     const x = {
       colaborador: { uuid: c.uuid, nombre: nombre(c), documento: c.documento, cargo: c.cargo || null },
       sitio: c.finca?.nombre || c.lugar?.nombre || null,
+      _fincaId: c.fincaId,
+      _lugarId: c.lugarId,
       diasLaborales: patron,
       marcaAsistencia: c.marcaAsistencia,
       diasProgramados: 0,
@@ -189,52 +245,8 @@ async function calcular(query, user, desde, hasta) {
   });
   items.sort((a, b) => a.colaborador.nombre.localeCompare(b.colaborador.nombre, 'es'));
 
-  const marcan = items.filter((i) => i.marcaAsistencia);
-  const suma = (arr, k) => arr.reduce((t, i) => t + (i[k] || 0), 0);
-  const esperadosTotal = suma(marcan, 'esperados');
-  const novedadesTotal = {};
-  for (const i of items) for (const [k, v] of Object.entries(i.novedades)) novedadesTotal[k] = (novedadesTotal[k] || 0) + v;
-  const resumen = {
-    colaboradores: items.length,
-    noMarcan: colaboradores.filter((c) => !c.marcaAsistencia && enSitio(c)).length,
-    asistieron: items.filter((i) => i.diasTrabajados > 0).length,
-    horas: r1(suma(items, 'horas')),
-    horasPorColaborador: items.length ? r1(suma(items, 'horas') / Math.max(1, items.filter((i) => i.diasTrabajados > 0).length)) : null,
-    horasExtra: r1(suma(items, 'horasExtra')),
-    jornadas: suma(items, 'diasTrabajados'),
-    incompletas: suma(items, 'incompletas'),
-    injustificados: suma(marcan, 'injustificados'),
-    conAlerta: items.filter((i) => i.alerta).length,
-    diasNovedad: suma(items, 'diasNovedad'),
-    novedades: novedadesTotal,
-    pctAsistencia: pct(suma(marcan, 'diasTrabajadosProgramados'), esperadosTotal),
-    pctAusentismo: pct(suma(marcan, 'injustificados'), esperadosTotal),
-    fueraPerimetro: suma(items, 'fueraPerimetro'),
-    sinGps: suma(items, 'sinGps'),
-    domingosFestivos: suma(items, 'domingosFestivos'),
-  };
-
-  // Por sitio habitual del colaborador.
-  const porSitio = new Map();
-  for (const i of items) {
-    const k = i.sitio || 'Sin sitio asignado';
-    const s = porSitio.get(k) || { sitio: k, colaboradores: 0, horas: 0, incompletas: 0, injustificados: 0, trabajados: 0, esperados: 0, diasNovedad: 0 };
-    s.colaboradores += 1;
-    s.horas += i.horas;
-    s.incompletas += i.incompletas;
-    s.injustificados += i.marcaAsistencia ? i.injustificados : 0;
-    s.diasNovedad += i.diasNovedad;
-    if (i.marcaAsistencia) {
-      s.trabajados += i.diasTrabajadosProgramados;
-      s.esperados += i.esperados;
-    }
-    porSitio.set(k, s);
-  }
-  const sitios = [...porSitio.values()]
-    .map((s) => ({ sitio: s.sitio, colaboradores: s.colaboradores, horas: r1(s.horas), incompletas: s.incompletas, injustificados: s.injustificados, diasNovedad: s.diasNovedad, pctAsistencia: pct(s.trabajados, s.esperados), pctAusentismo: pct(s.injustificados, s.esperados) }))
-    .sort((a, b) => a.sitio.localeCompare(b.sitio, 'es'));
-
-  return { resumen, items, sitios };
+  const noMarcan = colaboradores.filter((c) => !c.marcaAsistencia && enSitio(c)).length;
+  return { ...agregar(items, noMarcan), items };
 }
 
 export const asistenciaInformeService = {
@@ -247,7 +259,96 @@ export const asistenciaInformeService = {
       anterior: p.anterior ? { ...p.anterior, resumen: anterior } : null,
       horasJornada: HORAS_JORNADA,
       ...actual,
+      items: actual.items.map(({ _fincaId, _lugarId, ...i }) => i),
     };
+  },
+
+  // Envía el informe (semanal o mensual) a los usuarios y roles de la configuración de asistencia (tuerca → copia de las alertas).
+  // Cada uno recibe solo los colaboradores cuyo sitio habitual es una de sus fincas u oficinas asignadas; sin ninguna asignada, todos.
+  async enviarInformes(query) {
+    const p = await resolverPeriodo(query);
+    const sistema = { id: null, roles: ['Administrador'], permissions: [], fincaIds: null, lugarIds: null };
+    const actual = await calcular({}, sistema, p.desde, p.hasta);
+    const previo = p.anterior ? await calcular({}, sistema, p.anterior.desde, p.anterior.hasta) : null;
+
+    const { jornadaIncompleta: cfg } = await configuracionService.getAsistenciaAlertasDestinatarios();
+    const asignaciones = [
+      { model: Finca, as: 'fincas', attributes: ['id'], through: { attributes: [] } },
+      { model: AsistenciaLugar, as: 'lugares', attributes: ['id'], through: { attributes: [] }, paranoid: false },
+    ];
+    const porRol = cfg.rolesUuids?.length
+      ? await User.findAll({
+          where: { estado: true },
+          attributes: ['id', 'nombre', 'apellido', 'usuario', 'email'],
+          include: [{ model: Role, as: 'roles', attributes: ['id'], required: true, where: { uuid: cfg.rolesUuids }, through: { attributes: [] } }, ...asignaciones],
+        })
+      : [];
+    const porUsuario = cfg.usuariosUuids?.length
+      ? await User.findAll({ where: { estado: true, uuid: cfg.usuariosUuids }, attributes: ['id', 'nombre', 'apellido', 'usuario', 'email'], include: asignaciones })
+      : [];
+    const usuarios = [...new Map([...porRol, ...porUsuario].map((u) => [u.id, u])).values()].filter((u) => u.email?.trim());
+
+    const r = { periodo: p.etiqueta, destinatarios: usuarios.length, enviados: 0, sinColaboradores: 0, fallidos: 0, correos: [] };
+    for (const u of usuarios) {
+      const fincas = new Set(u.fincas.map((f) => f.id));
+      const lugares = new Set(u.lugares.map((l) => l.id));
+      const veTodo = !fincas.size && !lugares.size;
+      const suyo = (i) => veTodo || fincas.has(i._fincaId) || lugares.has(i._lugarId);
+      const items = actual.items.filter(suyo);
+      if (!items.length) {
+        r.sinColaboradores += 1;
+        continue;
+      }
+      const { resumen, sitios } = agregar(items);
+      const anterior = previo ? agregar(previo.items.filter(suyo)).resumen : null;
+      try {
+        await mailService.sendInformeAsistencia({
+          destinatario: u.email.trim(),
+          nombre: `${u.nombre || ''} ${u.apellido || ''}`.trim() || u.usuario,
+          periodo: { tipo: p.tipo, etiqueta: p.etiqueta, desde: p.desde, hasta: p.hasta },
+          anteriorEtiqueta: p.anterior?.etiqueta || null,
+          resumen,
+          anterior,
+          sitios,
+          alertas: items.filter((i) => i.alerta).sort((a, b) => b.injustificados - a.injustificados),
+          incompletas: items.filter((i) => i.incompletas).sort((a, b) => b.incompletas - a.incompletas),
+        });
+        r.enviados += 1;
+        r.correos.push(u.email.trim());
+      } catch (error) {
+        r.fallidos += 1;
+        logger.error('No se pudo enviar el informe de asistencia', { userId: u.id, message: error.message });
+      }
+    }
+    return r;
+  },
+
+  // Job: el semanal sale el lunes desde las 7:00 a. m. (semana anterior) y el mensual el día 1 (mes anterior). Queda anotado lo enviado
+  // en la configuración para no repetirlo.
+  async enviarProgramados() {
+    const bogota = new Date(Date.now() - 5 * 3600000);
+    if (bogota.getUTCHours() < 7) return [];
+    const hoy = bogota.toISOString().slice(0, 10);
+    const hechos = [];
+    if (bogota.getUTCDay() === 1) {
+      const semana = await Semana.findOne({ where: { fechaFin: { [Op.lt]: hoy } }, order: [['fechaFin', 'DESC']] });
+      const clave = 'asistencia_informe_semanal_enviado';
+      if (semana && (await configuracionRepository.findByClave(clave))?.valor !== semana.codigo) {
+        await configuracionRepository.upsert(clave, semana.codigo, null);
+        hechos.push(await this.enviarInformes({ periodo: 'semana', semanaUuid: semana.uuid }));
+      }
+    }
+    if (bogota.getUTCDate() <= 3) {
+      const anio = bogota.getUTCMonth() === 0 ? bogota.getUTCFullYear() - 1 : bogota.getUTCFullYear();
+      const mes = bogota.getUTCMonth() === 0 ? 12 : bogota.getUTCMonth();
+      const marca = `${anio}-${String(mes).padStart(2, '0')}`;
+      const clave = 'asistencia_informe_mensual_enviado';
+      if ((await configuracionRepository.findByClave(clave))?.valor !== marca) {
+        await configuracionRepository.upsert(clave, marca, null);
+        hechos.push(await this.enviarInformes({ periodo: 'mes', anio, mes }));
+      }
+    }
+    return hechos;
   },
 
   // Días laborales y «marca asistencia» de varios colaboradores a la vez.
