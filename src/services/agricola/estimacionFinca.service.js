@@ -682,12 +682,25 @@ export const estimacionFincaService = {
       else if (Number(e.cajas20kg) !== f.cajas20kg || (e.observaciones || null) !== (f.observaciones || null)) reestimaciones.push({ f, e });
     }
 
+    // Después del límite de envío, las estimaciones nuevas también quedan pendientes de aprobación (no se guardan hasta aprobarse).
+    const { limite: limiteEnvio } = await configuracionService.getEstimacionConfig();
+    const topeEnvio = limiteDeLaSemana(semanaActual, limiteEnvio);
+    const fueraDePlazo = filas.length > 0 && Boolean(topeEnvio) && Date.now() > topeEnvio.instante.getTime();
+    const nuevasTardias = fueraDePlazo ? nuevas.splice(0) : [];
+
     if (nuevas.length > 0) await estimacionFincaRepository.bulkUpsert(nuevas);
     for (const { f, e } of reestimaciones) {
-      const datos = { cajasNueva: f.cajas20kg, observaciones: f.observaciones, solicitadoBy: actorId, cajasAnterior: e.cajas20kg };
+      const datos = { cajasNueva: f.cajas20kg, observaciones: f.observaciones, solicitadoBy: actorId, cajasAnterior: e.cajas20kg, fueraDePlazo };
       const pendiente = await EstimacionFincaCambio.findOne({ where: { estimacionId: e.id, estado: 'PENDIENTE' } });
-      if (pendiente) await pendiente.update(datos);
+      if (pendiente) await pendiente.update({ ...datos, fueraDePlazo: pendiente.fueraDePlazo || fueraDePlazo });
       else await EstimacionFincaCambio.create({ ...datos, estimacionId: e.id, semanaId: f.semanaId, fincaId: f.fincaId, semanaRegistroId: f.semanaRegistroId });
+    }
+    for (const f of nuevasTardias) {
+      const datos = { cajasNueva: f.cajas20kg, observaciones: f.observaciones, solicitadoBy: actorId, cajasAnterior: null, fueraDePlazo: true };
+      const clave = { estimacionId: null, semanaId: f.semanaId, fincaId: f.fincaId, semanaRegistroId: f.semanaRegistroId, estado: 'PENDIENTE' };
+      const pendiente = await EstimacionFincaCambio.findOne({ where: clave });
+      if (pendiente) await pendiente.update(datos);
+      else await EstimacionFincaCambio.create({ ...clave, ...datos });
     }
 
     // Avisos por correo: re-estimación y envío fuera del plazo configurado.
@@ -700,16 +713,14 @@ export const estimacionFincaService = {
         filas: reestimaciones.map(({ f, e }) => ({ finca: nombreFinca.get(f.fincaId), semana: codigoSemana.get(f.semanaId), anterior: e.cajas20kg, nueva: f.cajas20kg })),
       });
     }
-    let fueraDePlazo = false;
-    if (filas.length > 0) {
-      const { limite } = await configuracionService.getEstimacionConfig();
-      const tope = limiteDeLaSemana(semanaActual, limite);
-      if (tope && Date.now() > tope.instante.getTime()) {
-        fueraDePlazo = true;
+    if (fueraDePlazo) {
+      {
+        const limite = limiteEnvio;
+        const tope = topeEnvio;
         await enviarAvisoEstimacion({
           tipo: 'TARDIA',
           solicitanteId: actorId,
-          detalle: `El límite era el ${DIAS_SEMANA[Number(limite.dia)]} ${tope.fecha} a las ${limite.hora} (hora de Bogotá).`,
+          detalle: `El límite era el ${DIAS_SEMANA[Number(limite.dia)]} ${tope.fecha} a las ${limite.hora} (hora de Bogotá). Queda pendiente de aprobación.`,
           filas: filas.map((f) => ({ finca: nombreFinca.get(f.fincaId), semana: codigoSemana.get(f.semanaId), anterior: porClave.get(claveDe(f))?.cajas20kg ?? null, nueva: f.cajas20kg })),
         });
       }
@@ -718,6 +729,7 @@ export const estimacionFincaService = {
     return {
       guardadas: nuevas.length,
       pendientesAprobacion: reestimaciones.length,
+      pendientesFueraDePlazo: nuevasTardias.length,
       fueraDePlazo,
       errores: errores.length > 0 ? errores : undefined,
     };
@@ -778,7 +790,8 @@ export const estimacionFincaService = {
         uuid: c.uuid,
         finca: c.finca,
         semana: c.semana,
-        cajasAnterior: Number(c.cajasAnterior),
+        cajasAnterior: c.cajasAnterior === null ? null : Number(c.cajasAnterior),
+        fueraDePlazo: Boolean(c.fueraDePlazo),
         cajasNueva: Number(c.cajasNueva),
         observaciones: c.observaciones,
         estado: c.estado,
@@ -816,6 +829,11 @@ export const estimacionFincaService = {
     const cambios = estimaciones.length
       ? await EstimacionFincaCambio.findAll({ where: { estimacionId: { [Op.in]: estimaciones.map((e) => e.id) } }, raw: true, order: [['createdAt', 'ASC']] })
       : [];
+    // Fuera de plazo sin estimación todavía (pendientes o rechazadas): van como una «estimación» sin valor vigente.
+    const tardias = await EstimacionFincaCambio.findAll({ where: { ...where, estimacionId: null }, raw: true, order: [['createdAt', 'ASC']] });
+    cambios.push(...tardias);
+    for (const t of tardias) estimaciones.push({ id: `t${t.id}`, semanaId: t.semanaId, fincaId: t.fincaId, semanaRegistroId: t.semanaRegistroId, cajas20kg: null, createdAt: t.createdAt, createdBy: t.solicitadoBy, soloCambio: true });
+    for (const t of tardias) t.estimacionId = `t${t.id}`;
     const idsSemana = [...new Set(estimaciones.map((e) => e.semanaRegistroId))];
     const idsUsuario = [...new Set([...estimaciones.map((e) => e.createdBy), ...cambios.flatMap((c) => [c.solicitadoBy, c.resueltoBy])].filter(Boolean))];
     const [semanasReg, fincas, usuarios] = await Promise.all([
@@ -848,17 +866,19 @@ export const estimacionFincaService = {
         // Lo que se ingresó: si después hubo re-estimaciones, la primera guarda el valor que había antes.
         const ingresado = cs.length ? num(cs[0].cajasAnterior) : num(e.cajas20kg);
         const base = { finca: finca.get(e.fincaId), semana: semana.get(e.semanaId)?.codigo, semanaRegistro: semana.get(e.semanaRegistroId)?.codigo };
-        eventos.push({ ...base, tipo: vigente === null ? 'INGRESO' : 'NUEVA_SEMANA', fecha: e.createdAt, anterior: vigente, nueva: ingresado, usuario: usuario.get(e.createdBy) || null, estado: 'VIGENTE', observaciones: cs.length ? null : e.observaciones });
+        // Primera de esa semana de registro enviada fuera de plazo: no hubo un ingreso directo, el evento es la solicitud.
+        const tardiaInicial = cs.length > 0 && cs[0].cajasAnterior === null;
+        if (!tardiaInicial) eventos.push({ ...base, tipo: vigente === null ? 'INGRESO' : 'NUEVA_SEMANA', fecha: e.createdAt, anterior: vigente, nueva: ingresado, usuario: usuario.get(e.createdBy) || null, estado: 'VIGENTE', observaciones: cs.length ? null : e.observaciones });
         let actual = ingresado;
         for (const c of cs) {
-          eventos.push({ ...base, tipo: 'REESTIMACION', fecha: c.createdAt, anterior: num(c.cajasAnterior), nueva: num(c.cajasNueva), usuario: usuario.get(c.solicitadoBy) || null, estado: c.estado, resueltoPor: usuario.get(c.resueltoBy) || null, resueltoAt: c.resueltoAt, motivoRechazo: c.motivoRechazo, observaciones: c.observaciones });
+          eventos.push({ ...base, tipo: c.cajasAnterior === null ? 'FUERA_DE_PLAZO' : 'REESTIMACION', fueraDePlazo: Boolean(c.fueraDePlazo), fecha: c.createdAt, anterior: c.cajasAnterior === null ? vigente : num(c.cajasAnterior), nueva: num(c.cajasNueva), usuario: usuario.get(c.solicitadoBy) || null, estado: c.estado, resueltoPor: usuario.get(c.resueltoBy) || null, resueltoAt: c.resueltoAt, motivoRechazo: c.motivoRechazo, observaciones: c.observaciones });
           if (c.estado === 'APROBADA') actual = num(c.cajasNueva);
         }
-        vigente = num(e.cajas20kg) ?? actual;
+        if (!(tardiaInicial && actual === null)) vigente = num(e.cajas20kg) ?? actual;
       }
     }
     eventos.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-    const lista = query.tipo === 'CAMBIOS' ? eventos.filter((x) => x.anterior !== null && x.anterior !== x.nueva) : query.tipo === 'REESTIMACION' ? eventos.filter((x) => x.tipo === 'REESTIMACION') : eventos;
+    const lista = query.tipo === 'CAMBIOS' ? eventos.filter((x) => x.anterior !== null && x.anterior !== x.nueva) : query.tipo === 'REESTIMACION' ? eventos.filter((x) => x.tipo === 'REESTIMACION' || x.tipo === 'FUERA_DE_PLAZO') : eventos;
     const total = lista.length;
     return {
       items: lista.slice((page - 1) * limit, page * limit).map((x) => ({ ...x, finca: x.finca ? { uuid: x.finca.uuid, codigo: x.finca.codigo, nombre: x.finca.nombre } : null, diferencia: x.anterior === null ? null : Math.round((x.nueva - x.anterior) * 100) / 100 })),
@@ -879,11 +899,21 @@ export const estimacionFincaService = {
     assertFincaPermitida(user, cambio.fincaId);
     if (cambio.estado !== 'PENDIENTE') throw ApiError.conflict('Este cambio ya fue resuelto');
     if (!aprobar && !String(motivo || '').trim()) throw ApiError.badRequest('Escribe el motivo del rechazo');
-    const estimacion = await EstimacionFinca.findByPk(cambio.estimacionId);
+    const estimacion = cambio.estimacionId ? await EstimacionFinca.findByPk(cambio.estimacionId) : null;
     await sequelize.transaction(async (transaction) => {
       if (aprobar) {
-        if (!estimacion) throw ApiError.conflict('La estimación original ya no existe');
-        await estimacion.update({ cajas20kg: cambio.cajasNueva, observaciones: cambio.observaciones, updatedBy: actorId }, { transaction });
+        if (cambio.estimacionId) {
+          if (!estimacion) throw ApiError.conflict('La estimación original ya no existe');
+          await estimacion.update({ cajas20kg: cambio.cajasNueva, observaciones: cambio.observaciones, updatedBy: actorId }, { transaction });
+        } else {
+          // Estimación nueva enviada fuera de plazo: se crea al aprobarla (o se actualiza si mientras tanto ya existe).
+          const clave = { semanaId: cambio.semanaId, fincaId: cambio.fincaId, semanaRegistroId: cambio.semanaRegistroId };
+          const existente = await EstimacionFinca.findOne({ where: clave, transaction });
+          const creada = existente
+            ? await existente.update({ cajas20kg: cambio.cajasNueva, observaciones: cambio.observaciones, updatedBy: actorId }, { transaction })
+            : await EstimacionFinca.create({ ...clave, cajas20kg: cambio.cajasNueva, observaciones: cambio.observaciones, createdBy: cambio.solicitadoBy, updatedBy: actorId }, { transaction });
+          await cambio.update({ estimacionId: creada.id }, { transaction });
+        }
       }
       await cambio.update({ estado: aprobar ? 'APROBADA' : 'RECHAZADA', motivoRechazo: aprobar ? null : String(motivo).trim(), resueltoBy: actorId, resueltoAt: new Date() }, { transaction });
     });
