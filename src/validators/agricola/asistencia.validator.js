@@ -204,3 +204,37 @@ export const saldoNovedadSchema = Joi.object({
     excluirUuid: uuidRef.allow(''),
   }),
 });
+
+// Informe semanal (semanaUuid) o mensual (anio + mes) de asistencia.
+export const informeAsistenciaSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({}),
+  query: Joi.object({
+    periodo: Joi.string().valid('semana', 'mes').required(),
+    semanaUuid: uuidRef,
+    anio: Joi.number().integer().min(2020).max(2100),
+    mes: Joi.number().integer().min(1).max(12),
+    fincaUuid: uuidRef,
+    lugarUuid: uuidRef,
+    colaboradorUuid: uuidRef,
+    modulo: Joi.string().valid('GENERAL', 'SANIDAD_VEGETAL'),
+    search: Joi.string().allow('').max(150),
+  }),
+});
+
+export const listarDiasLaboralesSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({}),
+  query: Joi.object({ modulo: Joi.string().valid('GENERAL', 'SANIDAD_VEGETAL'), search: Joi.string().allow('').max(150) }),
+});
+
+// Días laborales (lunes→domingo, '1'/'0') y si marca asistencia, para varios colaboradores a la vez.
+export const configurarDiasLaboralesSchema = Joi.object({
+  params: Joi.object({}),
+  query: Joi.object({}),
+  body: Joi.object({
+    colaboradorUuids: Joi.array().items(Joi.string().guid()).min(1).max(2000).required(),
+    diasLaborales: Joi.string().pattern(/^[01]{7}$/).allow(null),
+    marcaAsistencia: Joi.boolean(),
+  }).or('diasLaborales', 'marcaAsistencia'),
+});

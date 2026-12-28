@@ -26,6 +26,9 @@ Colaborador.init(
     fincaId: { type: DataTypes.INTEGER, allowNull: true, field: 'finca_id' },
     lugarId: { type: DataTypes.INTEGER, allowNull: true, field: 'lugar_id' },
     estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    // Días que debe trabajar, lunes→domingo ('1'/'0'); null = lunes a sábado. Sin marcar asistencia no cuenta para ausentismo.
+    diasLaborales: { type: DataTypes.STRING(7), allowNull: true, field: 'dias_laborales' },
+    marcaAsistencia: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true, field: 'marca_asistencia' },
     // Certificado como piloto de dron.
     pilotoCertificado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'piloto_certificado' },
     // Fincas cuya precipitación diaria revisa/aprueba en la app móvil (ids). Vacía o nula = todas.

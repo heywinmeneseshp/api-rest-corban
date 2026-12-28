@@ -5,6 +5,7 @@ import { validate } from '../../middlewares/validate.middleware.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
 import { asistenciaService } from '../../services/agricola/asistencia.service.js';
 import { asistenciaNovedadService } from '../../services/agricola/asistenciaNovedad.service.js';
+import { asistenciaInformeService } from '../../services/agricola/asistenciaInforme.service.js';
 import {
   listarNovedadesSchema,
   crearNovedadSchema,
@@ -26,6 +27,9 @@ import {
   registrarMarcacionesSchema,
   listarAsistenciaSchema,
   jornadasAsistenciaSchema,
+  informeAsistenciaSchema,
+  listarDiasLaboralesSchema,
+  configurarDiasLaboralesSchema,
   listarLugaresSchema,
   crearLugarSchema,
   actualizarLugarSchema,
@@ -358,6 +362,36 @@ router.delete(
   asyncHandler(async (req, res) => {
     await asistenciaService.eliminar(req.params.uuid, req.user?.id);
     ApiResponse.send(res, { message: 'Marcación eliminada correctamente', data: {} });
+  }),
+);
+
+// ─── Informes semanal / mensual y días laborales de los colaboradores ───
+router.get(
+  '/informe',
+  auth,
+  permission(PERMISSIONS.ASISTENCIA_VER, PERMISSIONS.SV_COLABORADOR_VER),
+  validate(informeAsistenciaSchema),
+  asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Informe obtenido correctamente', data: await asistenciaInformeService.informe(req.query, req.user) });
+  }),
+);
+const CONFIGURA_DIAS = [PERMISSIONS.COLABORADOR_EDITAR, PERMISSIONS.SV_COLABORADOR_EDITAR, PERMISSIONS.ASISTENCIA_NOVEDADES_GESTIONAR];
+router.get(
+  '/dias-laborales',
+  auth,
+  permission(...CONFIGURA_DIAS),
+  validate(listarDiasLaboralesSchema),
+  asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Colaboradores obtenidos correctamente', data: await asistenciaInformeService.listarConfiguracion(req.query, req.user) });
+  }),
+);
+router.put(
+  '/dias-laborales',
+  auth,
+  permission(...CONFIGURA_DIAS),
+  validate(configurarDiasLaboralesSchema),
+  asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Días laborales actualizados', data: await asistenciaInformeService.configurarColaboradores(req.body, req.user.id, req.user) });
   }),
 );
 
