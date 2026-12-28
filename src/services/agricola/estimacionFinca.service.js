@@ -791,6 +791,81 @@ export const estimacionFincaService = {
     };
   },
 
+  // Historial de estimaciones: cuándo se ingresó o modificó la estimación de cada finca para cada semana, con la cantidad anterior y la nueva.
+  // Por cada (finca, semana estimada): un «Ingreso» por cada semana de registro (la anterior es lo vigente de la semana de registro
+  // previa) y un evento por cada re-estimación (pendiente, aprobada o rechazada). Filtros: año o semana estimada, finca, desde/hasta.
+  // Nota: las cargas masivas que sobrescriben no dejan rastro propio; se ven como el valor del ingreso.
+  async historial(query, user) {
+    const { fincaIds } = resolverVisibilidad(user);
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(500, Math.max(1, Number(query.limit) || 100));
+    const whereSemana = {};
+    if (query.semanaUuid) whereSemana.uuid = query.semanaUuid;
+    else if (query.anio) whereSemana.anio = Number(query.anio);
+    const semanasObj = await Semana.findAll({ where: whereSemana, attributes: ['id', 'codigo', 'fechaInicio'], raw: true });
+    const where = { semanaId: { [Op.in]: semanasObj.map((x) => x.id) } };
+    if (query.fincaUuid) {
+      const f = await Finca.findOne({ where: { uuid: query.fincaUuid }, attributes: ['id'] });
+      if (!f) throw ApiError.notFound('Finca no encontrada');
+      if (fincaIds && !fincaIds.includes(f.id)) throw ApiError.forbidden('No tienes acceso a esa finca');
+      where.fincaId = f.id;
+    } else if (fincaIds) where.fincaId = { [Op.in]: fincaIds };
+    if (!semanasObj.length) return { items: [], meta: { page, limit, total: 0, totalPages: 0 } };
+
+    const estimaciones = await EstimacionFinca.findAll({ where, attributes: ['id', 'semanaId', 'fincaId', 'semanaRegistroId', 'cajas20kg', 'observaciones', 'createdAt', 'createdBy'], raw: true });
+    const cambios = estimaciones.length
+      ? await EstimacionFincaCambio.findAll({ where: { estimacionId: { [Op.in]: estimaciones.map((e) => e.id) } }, raw: true, order: [['createdAt', 'ASC']] })
+      : [];
+    const idsSemana = [...new Set(estimaciones.map((e) => e.semanaRegistroId))];
+    const idsUsuario = [...new Set([...estimaciones.map((e) => e.createdBy), ...cambios.flatMap((c) => [c.solicitadoBy, c.resueltoBy])].filter(Boolean))];
+    const [semanasReg, fincas, usuarios] = await Promise.all([
+      idsSemana.length ? Semana.findAll({ where: { id: { [Op.in]: idsSemana } }, attributes: ['id', 'codigo', 'fechaInicio'], raw: true }) : [],
+      Finca.findAll({ where: { id: { [Op.in]: [...new Set(estimaciones.map((e) => e.fincaId))] } }, attributes: ['id', 'uuid', 'codigo', 'nombre'], raw: true }),
+      idsUsuario.length ? User.findAll({ where: { id: { [Op.in]: idsUsuario } }, attributes: ['id', 'usuario', 'nombre', 'apellido'], raw: true, paranoid: false }) : [],
+    ]);
+    const semana = new Map([...semanasObj, ...semanasReg].map((x) => [x.id, x]));
+    const finca = new Map(fincas.map((x) => [x.id, x]));
+    const usuario = new Map(usuarios.map((u) => [u.id, nombreUsuario(u)]));
+    const cambiosDe = new Map();
+    for (const c of cambios) {
+      if (!cambiosDe.has(c.estimacionId)) cambiosDe.set(c.estimacionId, []);
+      cambiosDe.get(c.estimacionId).push(c);
+    }
+
+    const grupos = new Map();
+    for (const e of estimaciones) {
+      const k = `${e.fincaId}-${e.semanaId}`;
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(e);
+    }
+    const num = (v) => (v === null || v === undefined ? null : Number(v));
+    const eventos = [];
+    for (const lista of grupos.values()) {
+      lista.sort((a, b) => String(semana.get(a.semanaRegistroId)?.fechaInicio).localeCompare(String(semana.get(b.semanaRegistroId)?.fechaInicio)));
+      let vigente = null;
+      for (const e of lista) {
+        const cs = cambiosDe.get(e.id) || [];
+        // Lo que se ingresó: si después hubo re-estimaciones, la primera guarda el valor que había antes.
+        const ingresado = cs.length ? num(cs[0].cajasAnterior) : num(e.cajas20kg);
+        const base = { finca: finca.get(e.fincaId), semana: semana.get(e.semanaId)?.codigo, semanaRegistro: semana.get(e.semanaRegistroId)?.codigo };
+        eventos.push({ ...base, tipo: vigente === null ? 'INGRESO' : 'NUEVA_SEMANA', fecha: e.createdAt, anterior: vigente, nueva: ingresado, usuario: usuario.get(e.createdBy) || null, estado: 'VIGENTE', observaciones: cs.length ? null : e.observaciones });
+        let actual = ingresado;
+        for (const c of cs) {
+          eventos.push({ ...base, tipo: 'REESTIMACION', fecha: c.createdAt, anterior: num(c.cajasAnterior), nueva: num(c.cajasNueva), usuario: usuario.get(c.solicitadoBy) || null, estado: c.estado, resueltoPor: usuario.get(c.resueltoBy) || null, resueltoAt: c.resueltoAt, motivoRechazo: c.motivoRechazo, observaciones: c.observaciones });
+          if (c.estado === 'APROBADA') actual = num(c.cajasNueva);
+        }
+        vigente = num(e.cajas20kg) ?? actual;
+      }
+    }
+    eventos.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+    const lista = query.tipo === 'CAMBIOS' ? eventos.filter((x) => x.anterior !== null && x.anterior !== x.nueva) : query.tipo === 'REESTIMACION' ? eventos.filter((x) => x.tipo === 'REESTIMACION') : eventos;
+    const total = lista.length;
+    return {
+      items: lista.slice((page - 1) * limit, page * limit).map((x) => ({ ...x, finca: x.finca ? { uuid: x.finca.uuid, codigo: x.finca.codigo, nombre: x.finca.nombre } : null, diferencia: x.anterior === null ? null : Math.round((x.nueva - x.anterior) * 100) / 100 })),
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  },
+
   async resolverCambio(uuid, { aprobar, motivo }, actorId, user) {
     if (!puedeAprobar(user)) throw ApiError.forbidden('No tienes permiso para aprobar o rechazar estimaciones');
     const cambio = await EstimacionFincaCambio.findOne({

@@ -204,3 +204,16 @@ export default {
   guardarPatronCortePctSchema,
   guardarRatioCajasPorSemanaSchema,
 };
+
+export const historialEstimacionesSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({}),
+  query: Joi.object({
+    anio: Joi.number().integer().min(2000).max(2100),
+    semanaUuid: Joi.string().guid(),
+    fincaUuid: Joi.string().guid(),
+    tipo: Joi.string().valid('CAMBIOS', 'REESTIMACION'),
+    page: Joi.number().integer().min(1),
+    limit: Joi.number().integer().min(1).max(500),
+  }),
+});

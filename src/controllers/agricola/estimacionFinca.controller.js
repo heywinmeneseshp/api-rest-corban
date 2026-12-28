@@ -7,6 +7,9 @@ export const estimacionFincaController = {
   listarCambios: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { message: 'Re-estimaciones obtenidas correctamente', data: await estimacionFincaService.listarCambios(req.query, req.user) });
   }),
+  historial: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Historial de estimaciones obtenido correctamente', data: await estimacionFincaService.historial(req.query, req.user) });
+  }),
   aprobarCambio: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { message: 'Estimación aprobada', data: await estimacionFincaService.resolverCambio(req.params.uuid, { aprobar: true }, req.user?.id, req.user) });
   }),

@@ -24,6 +24,7 @@ import {
   liquidarSemanasMasivoSchema,
   guardarPatronCortePctSchema,
   guardarRatioCajasPorSemanaSchema,
+  historialEstimacionesSchema,
 } from '../../validators/agricola/estimacionFinca.validator.js';
 
 const router = Router();
@@ -32,6 +33,7 @@ const router = Router();
 router.get('/cambios', auth, permission(PERMISSIONS.ESTIMACION_VER, PERMISSIONS.ESTIMACION_CREAR, PERMISSIONS.ESTIMACION_EDITAR_DISTRIBUCION), estimacionFincaController.listarCambios);
 router.post('/cambios/:uuid/aprobar', auth, permission(PERMISSIONS.ESTIMACION_APROBAR), estimacionFincaController.aprobarCambio);
 router.post('/cambios/:uuid/rechazar', auth, permission(PERMISSIONS.ESTIMACION_APROBAR), estimacionFincaController.rechazarCambio);
+router.get('/historial', auth, permission(PERMISSIONS.ESTIMACION_VER, PERMISSIONS.ESTIMACION_CREAR, PERMISSIONS.ESTIMACION_EDITAR_DISTRIBUCION), validate(historialEstimacionesSchema), estimacionFincaController.historial);
 router.get('/configuracion', auth, requireAdmin, estimacionFincaController.getConfig);
 router.put('/configuracion', auth, requireAdmin, estimacionFincaController.setConfig);
 
