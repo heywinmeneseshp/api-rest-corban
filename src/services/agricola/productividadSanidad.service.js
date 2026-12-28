@@ -35,7 +35,10 @@ export const productividadSanidadService = {
   async resumen(query, user) {
     const anio = Number(query.anio) || new Date().getFullYear();
     const { fincaId, usuarioId, hasta } = await filtrosIndicadores(query);
-    const semanas = await semanasDelPeriodo({}, anio, hasta);
+    const todas = await semanasDelPeriodo({}, anio, hasta);
+    // Con `mes` (1-12) el periodo es solo ese mes: las semanas cuyo jueves cae en el mes.
+    const mesTxt = query.mes ? `${anio}-${String(Number(query.mes)).padStart(2, '0')}` : null;
+    const semanas = mesTxt ? todas.filter((s) => s.mes === mesTxt) : todas;
     if (!semanas.length) return null;
     const semanaIds = semanas.map((s) => s.id);
     const permitidas = getFincaIdsPermitidas(user);
