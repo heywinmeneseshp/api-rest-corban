@@ -744,22 +744,38 @@ export const asistenciaService = {
 
       const fechaHora = new Date(item.fechaHora);
       const ventana = MINUTOS_ENTRE_MARCAS * 60 * 1000;
+      // AUTO: si la última marcación de la persona en las 16 h anteriores es una ENTRADA, esta es la SALIDA; si no, es una ENTRADA.
+      // Evita las dos entradas seguidas o la salida marcada en lugar de la entrada. Se decide con la hora de la marcación (sirve offline).
+      let tipo = item.tipo;
+      if (tipo === 'AUTO') {
+        const ultima = await AsistenciaMarcacion.findOne({
+          where: { colaboradorId: colaborador.id, fechaHora: { [Op.between]: [new Date(fechaHora.getTime() - MAX_TURNO_MS), fechaHora] } },
+          attributes: ['tipo', 'fechaHora'],
+          order: [['fechaHora', 'DESC']],
+        });
+        // Marcó hace menos de 2 minutos: es la misma marcación repetida, no la salida.
+        if (ultima && fechaHora.getTime() - new Date(ultima.fechaHora).getTime() < ventana) {
+          res('DUPLICADA', { tipo: ultima.tipo, colaborador: { uuid: colaborador.uuid, nombre: nombreCompleto(colaborador) }, mensaje: 'Ya hay una marcación hace menos de 2 minutos' });
+          continue;
+        }
+        tipo = ultima?.tipo === 'ENTRADA' ? 'SALIDA' : 'ENTRADA';
+      }
       const cercana = await AsistenciaMarcacion.findOne({
         where: {
           colaboradorId: colaborador.id,
-          tipo: item.tipo,
+          tipo,
           fechaHora: { [Op.between]: [new Date(fechaHora.getTime() - ventana), new Date(fechaHora.getTime() + ventana)] },
         },
         attributes: ['id'],
       });
       if (cercana) {
-        res('DUPLICADA', { colaborador: { uuid: colaborador.uuid, nombre: nombreCompleto(colaborador) }, mensaje: 'Ya hay una marcación igual hace menos de 2 minutos' });
+        res('DUPLICADA', { tipo, colaborador: { uuid: colaborador.uuid, nombre: nombreCompleto(colaborador) }, mensaje: 'Ya hay una marcación igual hace menos de 2 minutos' });
         continue;
       }
 
       // Una SALIDA necesita una ENTRADA abierta (su última marcación en las 16 h anteriores es una entrada). Si no la hay, no se
       // registra: se pide confirmar y solo con `confirmarSinEntrada` se guarda igual.
-      if (item.tipo === 'SALIDA' && !item.confirmarSinEntrada) {
+      if (tipo === 'SALIDA' && item.tipo !== 'AUTO' && !item.confirmarSinEntrada) {
         const ultima = await AsistenciaMarcacion.findOne({
           where: { colaboradorId: colaborador.id, fechaHora: { [Op.between]: [new Date(fechaHora.getTime() - MAX_TURNO_MS), fechaHora] } },
           attributes: ['tipo'],
@@ -779,7 +795,7 @@ export const asistenciaService = {
         colaboradorId: colaborador.id,
         fincaId: finca ? finca.id : null,
         lugarId: lugar ? lugar.id : null,
-        tipo: item.tipo,
+        tipo,
         fechaHora,
         lat: item.lat ?? null,
         lng: item.lng ?? null,
@@ -789,7 +805,7 @@ export const asistenciaService = {
       yaRegistradas.add(item.uuid);
       // La app avisa en pantalla si marcó fuera del sitio (solo cuando marca con internet y recibe esta respuesta).
       const fueraDelPerimetro = (await evaluadorFueraDelArea([creada]))(creada);
-      res('CREADA', { colaborador: { uuid: colaborador.uuid, nombre: nombreCompleto(colaborador) }, distancia: redondear(r.mejor.distancia), fueraDelPerimetro });
+      res('CREADA', { tipo, colaborador: { uuid: colaborador.uuid, nombre: nombreCompleto(colaborador) }, distancia: redondear(r.mejor.distancia), fueraDelPerimetro });
     }
 
     const cuenta = (e) => resultados.filter((x) => x.estado === e).length;

@@ -52,7 +52,7 @@ export const registrarMarcacionesSchema = Joi.object({
           // Dónde marcó: una finca o un lugar de asistencia (oficina...). Las versiones anteriores de la app solo mandan finca.
           fincaUuid: uuidRef.allow(null),
           lugarUuid: uuidRef.allow(null),
-          tipo: Joi.string().valid('ENTRADA', 'SALIDA').required(),
+          tipo: Joi.string().valid('ENTRADA', 'SALIDA', 'AUTO').required(), // AUTO: el servidor decide según la última marcación
           fechaHora: Joi.date().iso().required(),
           lat: Joi.number().min(-90).max(90).allow(null),
           lng: Joi.number().min(-180).max(180).allow(null),
