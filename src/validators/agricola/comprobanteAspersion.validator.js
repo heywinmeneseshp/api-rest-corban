@@ -45,7 +45,7 @@ export const updateComprobanteAspersionSchema = Joi.object({
         Joi.object({
           pilotoColaboradorUuid: Joi.string().guid({ version: 'uuidv4' }).required(),
           aeronave: Joi.string().trim().max(150).required(),
-          hectareas: Joi.number().positive().required(),
+          hectareas: Joi.number().positive().allow(null, ''),
           asistentesUuids: Joi.array().items(Joi.string().guid({ version: 'uuidv4' })).max(30).default([]),
           temperaturaInicial: Joi.number().min(-10).max(60).allow(null),
           temperaturaFinal: Joi.number().min(-10).max(60).allow(null),

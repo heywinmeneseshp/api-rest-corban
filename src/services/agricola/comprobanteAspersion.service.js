@@ -243,8 +243,10 @@ async function prepararEquipos(datos, medio, hectareasTotal, { transaction } = {
     const piloto = await colaboradorActivoOFallar(e.pilotoColaboradorUuid, { transaction });
     if (!esPilotoDeDron(piloto)) throw ApiError.badRequest(`${nombreColaborador(piloto)} no tiene el cargo «${CARGO_PILOTO_DRON}»`);
     if (!String(e.aeronave || '').trim()) throw ApiError.badRequest(`Equipo ${n}: elige el dron`);
-    const hectareas = Math.round(Number(e.hectareas) * 100) / 100;
-    if (!(hectareas > 0)) throw ApiError.badRequest(`Equipo ${n}: las hectáreas deben ser mayores a 0`);
+    // Hectáreas del equipo: opcionales (a veces no se sabe cuánto hizo cada uno); las que falten se reparten por igual más abajo.
+    const sinDato = e.hectareas === null || e.hectareas === undefined || e.hectareas === '';
+    const hectareas = sinDato ? null : Math.round(Number(e.hectareas) * 100) / 100;
+    if (!sinDato && !(hectareas > 0)) throw ApiError.badRequest(`Equipo ${n}: las hectáreas deben ser mayores a 0`);
     const asistentes = [];
     for (const uuid of [...new Set(e.asistentesUuids || [])]) {
       const a = await colaboradorActivoOFallar(uuid, { transaction });
@@ -264,6 +266,17 @@ async function prepararEquipos(datos, medio, hectareasTotal, { transaction } = {
       humedadRelativaFinal: n2(e.humedadRelativaFinal),
       horaInicio: hora(e.horaInicio),
       horaFinal: hora(e.horaFinal),
+    });
+  }
+  // Los equipos sin hectáreas se reparten por igual lo que falta para llegar al total (el último se queda con el redondeo).
+  const sinHa = equipos.filter((e) => e.hectareas === null);
+  if (sinHa.length) {
+    const conocidas = equipos.reduce((s, e) => s + (e.hectareas || 0), 0);
+    const resto = Math.round((Number(hectareasTotal) - conocidas) * 100) / 100;
+    if (!(resto > 0)) throw ApiError.badRequest(`Las hectáreas escritas (${conocidas}) ya suman o pasan las aplicadas (${Number(hectareasTotal)}): deja vacío solo si falta repartir`);
+    const parte = Math.floor((resto / sinHa.length) * 100) / 100;
+    sinHa.forEach((e, i) => {
+      e.hectareas = i === sinHa.length - 1 ? Math.round((resto - parte * (sinHa.length - 1)) * 100) / 100 : parte;
     });
   }
   const suma = Math.round(equipos.reduce((s, e) => s + e.hectareas, 0) * 100) / 100;
@@ -699,12 +712,7 @@ export const comprobanteAspersionService = {
     if (comprobante.medio !== 'TERRESTRE' && !(comprobante.kmls || []).length) {
       throw ApiError.badRequest('Sube el recorrido (KML o KMZ) antes de aprobar el comprobante');
     }
-    // Dividida entre equipos: cada equipo debe tener su recorrido.
-    const sinKml = (comprobante.equipos || []).filter((e) => !(comprobante.kmls || []).some((k) => k.equipoId === e.id));
-    if (sinKml.length) {
-      const nombres = sinKml.map((e) => `${e.orden} (${nombreColaborador(e.pilotoColaborador)})`).join(', ');
-      throw ApiError.badRequest(`Falta el recorrido (KML) del equipo ${nombres}`);
-    }
+    // Dividida entre equipos: basta un recorrido (puede ser uno solo con todos los equipos); no se exige uno por equipo.
     if (comprobante.medio === 'DRON' && !comprobante.pilotoColaboradorId) {
       throw ApiError.badRequest('Con dron, elige el piloto del listado de colaboradores antes de emitir el comprobante');
     }
@@ -727,11 +735,11 @@ export const comprobanteAspersionService = {
   async subirKml(uuid, archivo, geometriaTexto, actorId, user, equipoUuid = null) {
     const comprobante = await cargarOFallar(uuid, user);
     assertBorrador(comprobante);
-    // Dividida entre equipos: cada recorrido es de un equipo.
+    // Dividida entre equipos: el recorrido puede ser de un equipo o, sin equipo elegido, recorrido general (un solo KML con todos los equipos).
     let equipo = null;
-    if ((comprobante.equipos || []).length) {
+    if ((comprobante.equipos || []).length && equipoUuid) {
       equipo = comprobante.equipos.find((e) => e.uuid === equipoUuid);
-      if (!equipo) throw ApiError.badRequest('Elige de qué equipo (piloto y dron) es el recorrido');
+      if (!equipo) throw ApiError.badRequest('El equipo del recorrido no existe en este comprobante');
     }
     if (!archivo?.buffer?.length) throw ApiError.badRequest('Adjunta el archivo KML del recorrido');
     const texto = archivo.buffer.toString('utf8');
