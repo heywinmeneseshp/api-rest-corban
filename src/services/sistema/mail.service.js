@@ -735,7 +735,20 @@ export const mailService = {
   async sendInformeAsistencia({ destinatario, nombre, periodo, anteriorEtiqueta, resumen, anterior, sitios, alertas, incompletas }) {
     const { nombre: marca, nombreHtml: marcaHtml, from } = await obtenerMarca();
     const n = (v, d = 1) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('es-CO', { maximumFractionDigits: d }));
-    const fc = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
+    // Fechas AAAA-MM-DD → texto legible agrupando días seguidos: «lun 21 a jue 24 dic, sáb 26 dic».
+    const DIAS_TXT = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+    const MESES_TXT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+    const fc = (fechas) => {
+      const d = (f) => new Date(`${f}T12:00:00Z`);
+      const txt = (f, mes) => `${DIAS_TXT[d(f).getUTCDay()]} ${Number(f.slice(8, 10))}${mes ? ` ${MESES_TXT[Number(f.slice(5, 7)) - 1]}` : ""}`;
+      const grupos = [];
+      for (const f of [...fechas].sort()) {
+        const g = grupos[grupos.length - 1];
+        if (g && (d(f) - d(g.hasta)) / 86400000 === 1) g.hasta = f;
+        else grupos.push({ desde: f, hasta: f });
+      }
+      return grupos.map((g) => (g.desde === g.hasta ? txt(g.desde, true) : `${txt(g.desde, g.desde.slice(5, 7) !== g.hasta.slice(5, 7))} a ${txt(g.hasta, true)}`)).join(", ");
+    };
     const celda = 'padding: 6px 8px; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: top;';
     const cab = 'padding: 6px 8px; border-bottom: 2px solid #d1d5db; text-align: left; background: #f3f4f6; font-size: 12px;';
     const delta = (a, b, inverso, suf = '') => {
@@ -761,11 +774,11 @@ export const mailService = {
     const MAX = 40;
     const filasAlertas = alertas
       .slice(0, MAX)
-      .map((i) => `<tr><td style="${celda}"><strong>${escaparHtml(i.colaborador.nombre)}</strong><br><span style="color:#6b7280;font-size:11px;">${escaparHtml(i.sitio || '')}</span></td><td style="${celda} text-align:center;">${i.injustificados}</td><td style="${celda} text-align:center;">${i.rachaMaxima}</td><td style="${celda} font-size:11px;">${i.fechasInjustificadas.map(fc).join(', ')}</td></tr>`)
+      .map((i) => `<tr><td style="${celda}"><strong>${escaparHtml(i.colaborador.nombre)}</strong><br><span style="color:#6b7280;font-size:11px;">${escaparHtml(i.sitio || '')}</span></td><td style="${celda} text-align:center;">${i.injustificados}</td><td style="${celda} text-align:center;">${i.rachaMaxima}</td><td style="${celda} font-size:11px;">${fc(i.fechasInjustificadas)}</td></tr>`)
       .join('');
     const filasInc = incompletas
       .slice(0, MAX)
-      .map((i) => `<tr><td style="${celda}"><strong>${escaparHtml(i.colaborador.nombre)}</strong><br><span style="color:#6b7280;font-size:11px;">${escaparHtml(i.sitio || '')}</span></td><td style="${celda} text-align:center;">${i.incompletas}</td><td style="${celda} font-size:11px;">${i.fechasIncompletas.map(fc).join(', ')}</td></tr>`)
+      .map((i) => `<tr><td style="${celda}"><strong>${escaparHtml(i.colaborador.nombre)}</strong><br><span style="color:#6b7280;font-size:11px;">${escaparHtml(i.sitio || '')}</span></td><td style="${celda} text-align:center;">${i.incompletas}</td><td style="${celda} font-size:11px;">${fc(i.fechasIncompletas)}</td></tr>`)
       .join('');
     const filasSitio = sitios
       .map((x) => `<tr><td style="${celda}">${escaparHtml(x.sitio)}</td><td style="${celda} text-align:center;">${x.colaboradores}</td><td style="${celda} text-align:center;">${n(x.horas, 0)}</td><td style="${celda} text-align:center;">${n(x.pctAsistencia)} %</td><td style="${celda} text-align:center;">${x.injustificados}</td><td style="${celda} text-align:center;">${x.incompletas}</td></tr>`)
