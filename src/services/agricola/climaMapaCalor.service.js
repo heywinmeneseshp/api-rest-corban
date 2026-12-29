@@ -60,10 +60,12 @@ export const climaMapaCalorService = {
     };
     const nuevo = () => Object.fromEntries(['prom', 'max', 'min'].map((k) => [k, { s: 0, n: 0, hi: -Infinity, lo: Infinity }]));
     for (const f of filas) {
-      if (!puntos.has(f.punto)) puntos.set(f.punto, { id: Number(f.punto), nombre: f.nombre, lat: Number(f.lat), lng: Number(f.lng), a: nuevo(), dias: new Set() });
+      if (!puntos.has(f.punto)) puntos.set(f.punto, { id: Number(f.punto), nombre: f.nombre, lat: Number(f.lat), lng: Number(f.lng), a: nuevo(), dias: new Set(), proms: [], amps: [] });
       const p = puntos.get(f.punto);
       acumular(p.a, f);
       p.dias.add(dia(f.fecha));
+      if (f.prom !== null) p.proms.push(Number(f.prom));
+      if (f.max !== null && f.min !== null) p.amps.push(Number(f.max) - Number(f.min));
       const d = dia(f.fecha);
       // Con `punto` la serie diaria es solo la de esa finca o estación.
       if (punto && Number(punto) !== Number(f.punto)) continue;
@@ -86,10 +88,17 @@ export const climaMapaCalorService = {
         max: media(p.a.max),
         min: media(p.a.min),
         maxAbs: p.a.max.n ? r1(p.a.max.hi) : null,
+        // Volatilidad: amplitud térmica diaria promedio (máx − mín de cada día) y desviación estándar de la temperatura media diaria.
+        amplitud: p.amps.length ? r1(p.amps.reduce((x, y) => x + y, 0) / p.amps.length) : null,
+        desv: p.proms.length > 1 ? r1(Math.sqrt(p.proms.reduce((x, v) => x + (v - p.proms.reduce((y, z) => y + z, 0) / p.proms.length) ** 2, 0) / (p.proms.length - 1))) : null,
         minAbs: p.a.min.n ? r1(p.a.min.lo) : null,
       })),
       // Por día: promedio de todos los puntos.
-      serie: [...dias.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([fecha, a]) => ({ fecha, prom: media(a.prom), max: media(a.max), min: media(a.min) })),
+      serie: [...dias.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([fecha, a]) => {
+        const max = media(a.max);
+        const min = media(a.min);
+        return { fecha, prom: media(a.prom), max, min, amplitud: max !== null && min !== null ? r1(max - min) : null };
+      }),
     };
   },
 };
