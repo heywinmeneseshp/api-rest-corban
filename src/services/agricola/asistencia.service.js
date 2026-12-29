@@ -778,6 +778,22 @@ export const asistenciaService = {
           continue;
         }
         tipo = ultima?.tipo === 'ENTRADA' ? 'SALIDA' : 'ENTRADA';
+      } else if (tipo === 'ENTRADA') {
+        // Dos entradas seguidas el mismo día (hora Colombia): si la anterior fue hace menos de 2 h es un toque repetido y no se
+        // registra; si fue antes, la persona se está yendo y marcó «Entrada» por error: se guarda como SALIDA.
+        const inicioDia = new Date(Date.UTC(...new Date(fechaHora.getTime() - 5 * 3600 * 1000).toISOString().slice(0, 10).split('-').map((n, k) => (k === 1 ? Number(n) - 1 : Number(n)))) + 5 * 3600 * 1000);
+        const ultima = await AsistenciaMarcacion.findOne({
+          where: { colaboradorId: colaborador.id, fechaHora: { [Op.between]: [inicioDia, fechaHora] } },
+          attributes: ['tipo', 'fechaHora'],
+          order: [['fechaHora', 'DESC']],
+        });
+        if (ultima?.tipo === 'ENTRADA') {
+          if (fechaHora.getTime() - new Date(ultima.fechaHora).getTime() < 2 * 3600 * 1000) {
+            res('DUPLICADA', { tipo: 'ENTRADA', colaborador: { uuid: colaborador.uuid, nombre: nombreCompleto(colaborador) }, mensaje: `${nombreCompleto(colaborador)} ya tiene una entrada registrada hoy` });
+            continue;
+          }
+          tipo = 'SALIDA';
+        }
       }
       const cercana = await AsistenciaMarcacion.findOne({
         where: {
