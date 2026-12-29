@@ -9,6 +9,12 @@ export const capacitacionController = {
   mias: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { message: 'Mis capacitaciones', data: await capacitacionService.mias(req.user) });
   }),
+  invitacionesPendientes: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Invitaciones sin responder', data: await capacitacionService.invitacionesPendientes(req.user) });
+  }),
+  responder: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Respuesta registrada', data: await capacitacionService.responderInvitacion(req.params.uuid, req.body.respuesta, req.user) });
+  }),
   candidatos: asyncHandler(async (req, res) => {
     ApiResponse.send(res, { message: 'Personas que se pueden invitar', data: await capacitacionService.candidatos(req.user) });
   }),

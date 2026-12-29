@@ -54,6 +54,12 @@ export const capacitacionUuidSchema = Joi.object({
   query: Joi.object({}),
 });
 
+export const responderInvitacionSchema = Joi.object({
+  body: Joi.object({ respuesta: Joi.string().valid('ACEPTADA', 'RECHAZADA').required() }),
+  params: Joi.object({ uuid: uuidParam }),
+  query: Joi.object({}),
+});
+
 export const listarCapacitacionesSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({}),

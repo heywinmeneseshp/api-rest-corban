@@ -90,6 +90,9 @@ CapacitacionInvitado.init(
     // Calificación: aciertos de las preguntas calificables.
     aciertos: { type: DataTypes.INTEGER, allowNull: true },
     calificables: { type: DataTypes.INTEGER, allowNull: true },
+    // Respuesta a la invitación (campana de la web).
+    respuesta: { type: DataTypes.ENUM('ACEPTADA', 'RECHAZADA'), allowNull: true },
+    respondidaEn: { type: DataTypes.DATE, allowNull: true, field: 'respondida_en' },
     ...auditoria,
   },
   { sequelize, modelName: 'CapacitacionInvitado', tableName: 'capacitacion_invitados', underscored: true },

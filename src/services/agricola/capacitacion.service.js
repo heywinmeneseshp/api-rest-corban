@@ -148,6 +148,8 @@ function serializarInvitado(inv, preguntasPorId, { conRespuestas }) {
     firmaTrazos: (typeof c?.firmaTrazos === 'string' ? JSON.parse(c.firmaTrazos) : c?.firmaTrazos) || null,
     asistioEn: inv.asistioEn,
     metodo: inv.metodo,
+    respuesta: inv.respuesta || null,
+    respondidaEn: inv.respondidaEn || null,
     calificacion: calificacionDe(inv),
     ...(conRespuestas
       ? {
@@ -429,6 +431,48 @@ export const capacitacionService = {
       order: [['fecha', 'DESC'], ['id', 'DESC']],
     });
     return { items: filas.map((c) => serializar(c, user, { detalle: false })) };
+  },
+
+  // Invitaciones sin responder del usuario (campana de la web): no ha aceptado ni rechazado, no ha marcado asistencia y la
+  // capacitación no está cerrada. Desaparecen solas al responder, al marcar o al cerrarse.
+  async invitacionesPendientes(user) {
+    const colab = await Colaborador.findOne({ where: { userId: user.id }, attributes: ['id'] });
+    const invs = await CapacitacionInvitado.findAll({
+      where: { respuesta: null, asistioEn: null, [Op.or]: [{ userId: user.id }, ...(colab ? [{ colaboradorId: colab.id }] : [])] },
+      include: [
+        {
+          model: Capacitacion,
+          as: 'capacitacion',
+          required: true,
+          where: { estado: { [Op.ne]: 'CERRADA' } },
+          attributes: ['uuid', 'tema', 'fecha', 'hora', 'estado'],
+          include: [
+            { model: Finca, as: 'finca', attributes: ['nombre'] },
+            { model: AsistenciaLugar, as: 'lugar', attributes: ['nombre'], paranoid: false },
+          ],
+        },
+      ],
+    });
+    return invs
+      .map((i) => ({
+        uuid: i.capacitacion.uuid,
+        tema: i.capacitacion.tema,
+        fecha: i.capacitacion.fecha,
+        hora: i.capacitacion.hora,
+        estado: i.capacitacion.estado,
+        lugar: i.capacitacion.finca?.nombre || i.capacitacion.lugar?.nombre || null,
+      }))
+      .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  },
+
+  // El invitado acepta o rechaza la invitación (se puede cambiar mientras la capacitación no esté cerrada).
+  async responderInvitacion(uuid, respuesta, user) {
+    const cap = await findOrFail(uuid);
+    if (cap.estado === 'CERRADA') throw ApiError.badRequest('La capacitación está cerrada');
+    const inv = await invitacionDe(cap, user);
+    if (!inv) throw ApiError.forbidden('No estás invitado a esta capacitación');
+    await CapacitacionInvitado.update({ respuesta, respondidaEn: new Date(), updatedBy: user.id }, { where: { id: inv.id } });
+    return this.invitacionesPendientes(user);
   },
 
   // Para App Finca: las capacitaciones abiertas o programadas donde está invitado, y las que creó (sin cerrar).

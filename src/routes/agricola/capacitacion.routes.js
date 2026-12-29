@@ -6,6 +6,7 @@ import {
   crearCapacitacionSchema,
   actualizarCapacitacionSchema,
   capacitacionUuidSchema,
+  responderInvitacionSchema,
   listarCapacitacionesSchema,
   marcarCapacitacionSchema,
   marcarBiometricoSchema,
@@ -18,6 +19,7 @@ const router = Router();
 
 router.get('/', auth, validate(listarCapacitacionesSchema), capacitacionController.listar);
 router.get('/mias', auth, capacitacionController.mias);
+router.get('/invitaciones-pendientes', auth, capacitacionController.invitacionesPendientes);
 router.get('/candidatos', auth, capacitacionController.candidatos);
 router.post('/', auth, validate(crearCapacitacionSchema), capacitacionController.crear);
 router.get('/:uuid', auth, validate(capacitacionUuidSchema), capacitacionController.detalle);
@@ -26,6 +28,7 @@ router.delete('/:uuid', auth, validate(capacitacionUuidSchema), capacitacionCont
 router.post('/:uuid/habilitar', auth, validate(capacitacionUuidSchema), capacitacionController.habilitar);
 router.post('/:uuid/cerrar', auth, validate(capacitacionUuidSchema), capacitacionController.cerrar);
 router.post('/:uuid/firma', auth, validate(firmaCapacitadorSchema), capacitacionController.firmar);
+router.post('/:uuid/responder', auth, validate(responderInvitacionSchema), capacitacionController.responder);
 router.post('/:uuid/marcar', auth, validate(marcarCapacitacionSchema), capacitacionController.marcar);
 router.post('/:uuid/marcar-biometrico', auth, validate(marcarBiometricoSchema), capacitacionController.marcarBiometrico);
 
