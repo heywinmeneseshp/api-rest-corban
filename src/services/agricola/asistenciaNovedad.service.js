@@ -72,6 +72,17 @@ async function saldoHoras(colaboradorId, { excluirId = null, transaction } = {})
 // Días que descuenta del saldo de vacaciones una novedad: disfrutadas = días hábiles del rango; compensadas = días pagados.
 const diasDescontados = (n) => (n.tipo === 'COMPENSACION_VACACIONES' ? Number(n.dias || 0) : diasHabiles(dia(n.fechaDesde), dia(n.fechaHasta)));
 
+// Divide las disponibles en vencidas (de años ya cumplidos desde el ingreso: 15 por año) y en curso (del año que corre).
+// Las tomadas se descuentan primero de las vencidas.
+function partirVacaciones(ingreso, causadas, tomadas) {
+  const [ai, mi, di] = ingreso.split('-').map(Number);
+  const [ah, mh, dh] = hoy().split('-').map(Number);
+  const anios = Math.max(0, ah - ai - (mh < mi || (mh === mi && dh < di) ? 1 : 0));
+  const disponibles = causadas - tomadas;
+  const vencidas = Math.max(0, Math.min(disponibles, DIAS_VACACIONES_ANIO * anios - tomadas));
+  return { ingreso, causadas: r2(causadas), tomadas: r2(tomadas), disponibles: r2(disponibles), vencidas: r2(vencidas), enCurso: r2(disponibles - vencidas), aniosCumplidos: anios };
+}
+
 async function saldoVacaciones(colaborador, { excluirId = null } = {}) {
   if (!colaborador.fechaIngreso) return null;
   const ingreso = dia(colaborador.fechaIngreso);
@@ -83,7 +94,7 @@ async function saldoVacaciones(colaborador, { excluirId = null } = {}) {
   });
   // Tomadas: las disfrutadas (días hábiles del rango) y las compensadas en dinero (días registrados).
   const tomadas = Number(colaborador.vacacionesPrevias || 0) + filas.reduce((s, f) => s + diasDescontados(f), 0);
-  return { ingreso, causadas: r2(causadas), tomadas: r2(tomadas), disponibles: r2(causadas - tomadas) };
+  return partirVacaciones(ingreso, causadas, tomadas);
 }
 
 async function colaboradorEnAlcance(uuid, user) {
@@ -255,7 +266,7 @@ export const asistenciaNovedadService = {
           const vTomadas =
             Number(c.vacacionesPrevias || 0) +
             lista.filter((n) => n.tipo === 'VACACIONES' || n.tipo === 'COMPENSACION_VACACIONES').reduce((s, n) => s + diasDescontados(n), 0);
-          vacaciones = { ingreso, causadas: r2(causadas), tomadas: r2(vTomadas), disponibles: r2(causadas - vTomadas) };
+          vacaciones = partirVacaciones(ingreso, causadas, vTomadas);
         }
         return {
           colaborador: { uuid: c.uuid, nombre: nombreCompleto(c), documento: c.documento, cargo: c.cargo || null },
