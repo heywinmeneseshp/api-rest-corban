@@ -15,6 +15,7 @@ import {
 } from '../../validators/agricola/asistencia.validator.js';
 import { configuracionService } from '../../services/sistema/configuracion.service.js';
 import { requireAdmin } from '../../middlewares/requireAdmin.middleware.js';
+import { uploadArchivosIncidente } from '../../middlewares/upload.middleware.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { HTTP_STATUS } from '../../constants/httpStatus.constants.js';
@@ -61,6 +62,20 @@ router.post('/novedades', auth, GESTIONAR_NOVEDADES, validate(crearNovedadSchema
 }));
 router.put('/novedades/:uuid', auth, GESTIONAR_NOVEDADES, validate(actualizarNovedadSchema), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Novedad actualizada', data: await asistenciaNovedadService.actualizar(req.params.uuid, req.body, req.user?.id, req.user) });
+}));
+// Soportes de una novedad (se guardan en Google Drive): subir y quitar con gestionar; verlos con ver o gestionar.
+router.post('/novedades/:uuid/soportes', auth, GESTIONAR_NOVEDADES, uploadArchivosIncidente, validate(novedadUuidSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { statusCode: HTTP_STATUS.CREATED, message: 'Soportes guardados', data: await asistenciaNovedadService.subirSoportes(req.params.uuid, req.files, req.user?.id, req.user) });
+}));
+router.get('/novedades/soportes/:uuid/archivo', auth, VER_NOVEDADES, validate(novedadUuidSchema), asyncHandler(async (req, res) => {
+  const a = await asistenciaNovedadService.descargarSoporte(req.params.uuid, req.user);
+  res.setHeader('Content-Type', a.mime || a.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(a.nombre || 'soporte')}"`);
+  a.stream.on('error', () => res.destroy());
+  a.stream.pipe(res);
+}));
+router.delete('/novedades/soportes/:uuid', auth, GESTIONAR_NOVEDADES, validate(novedadUuidSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Soporte eliminado', data: await asistenciaNovedadService.eliminarSoporte(req.params.uuid, req.user) });
 }));
 router.delete('/novedades/:uuid', auth, GESTIONAR_NOVEDADES, validate(novedadUuidSchema), asyncHandler(async (req, res) => {
   await asistenciaNovedadService.eliminar(req.params.uuid, req.user?.id, req.user);

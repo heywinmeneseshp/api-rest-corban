@@ -147,6 +147,7 @@ import { ComprobanteAspersionEquipo } from './models/comprobanteAspersionEquipo.
 import { AsistenciaAvisoJornada } from './models/asistenciaAvisoJornada.model.js';
 import { AsistenciaAvisoSuperior } from './models/asistenciaAvisoSuperior.model.js';
 import { AsistenciaNovedad } from './models/asistenciaNovedad.model.js';
+import { AsistenciaNovedadSoporte } from './models/asistenciaNovedadSoporte.model.js';
 import { Capacitacion, CapacitacionEnlace, CapacitacionPregunta, CapacitacionInvitado, CapacitacionRespuesta } from './models/capacitacion.model.js';
 import { AspersionCantidadAjuste } from './models/aspersionCantidadAjuste.model.js';
 import { IngredienteActivo } from './models/ingredienteActivo.model.js';
@@ -971,6 +972,8 @@ export const setupAssociations = () => {
   ComprobanteAspersionParte.belongsTo(ComprobanteAspersion, { foreignKey: 'comprobanteId', as: 'comprobante' });
   AspersionCantidadAjuste.belongsTo(User, { foreignKey: 'usuarioId', as: 'usuario' });
   AsistenciaNovedad.belongsTo(Colaborador, { foreignKey: 'colaboradorId', as: 'colaborador' });
+  AsistenciaNovedad.hasMany(AsistenciaNovedadSoporte, { foreignKey: 'novedadId', as: 'soportes' });
+  AsistenciaNovedadSoporte.belongsTo(AsistenciaNovedad, { foreignKey: 'novedadId', as: 'novedad' });
 
   // Capacitaciones (Colaboradores).
   Capacitacion.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
@@ -1151,6 +1154,7 @@ export {
   AsistenciaAvisoJornada,
   AsistenciaAvisoSuperior,
   AsistenciaNovedad,
+  AsistenciaNovedadSoporte,
   Capacitacion,
   CapacitacionEnlace,
   CapacitacionPregunta,

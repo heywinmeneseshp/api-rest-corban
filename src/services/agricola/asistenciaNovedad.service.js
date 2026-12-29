@@ -1,6 +1,7 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { Colaborador, AsistenciaNovedad } from '../../database/associations.js';
+import { Colaborador, AsistenciaNovedad, AsistenciaNovedadSoporte } from '../../database/associations.js';
+import { cargarSoportesNovedad, descargarArchivoDeDrive, eliminarFotoDeDrive } from '../googleDrive/cargueFotosLabor.js';
 import { alcanceColaboradores, MODULOS_COLABORADOR } from './colaborador.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { getPagination, buildPaginationMeta } from '../../utils/pagination.js';
@@ -50,6 +51,7 @@ const aDto = (n) => {
     diasCompensados: n.tipo === 'COMPENSACION_VACACIONES' && n.dias !== null ? Number(n.dias) : null,
     referencia: n.referencia,
     observaciones: n.observaciones,
+    soportes: (n.soportes || []).map((s) => ({ uuid: s.uuid, nombre: s.nombreOriginal, mime: s.mime })),
     colaborador: n.colaborador
       ? { uuid: n.colaborador.uuid, nombre: nombreCompleto(n.colaborador), documento: n.colaborador.documento, cargo: n.colaborador.cargo || null }
       : null,
@@ -141,7 +143,10 @@ async function validar(datos, colaboradorId, existente = null) {
 async function novedadEnAlcance(uuid, user) {
   const n = await AsistenciaNovedad.findOne({
     where: { uuid },
-    include: [{ model: Colaborador, as: 'colaborador', attributes: COLABORADOR_ATTRS, required: true, where: whereColaboradores({}, user), paranoid: false }],
+    include: [
+      { model: Colaborador, as: 'colaborador', attributes: COLABORADOR_ATTRS, required: true, where: whereColaboradores({}, user), paranoid: false },
+      { model: AsistenciaNovedadSoporte, as: 'soportes', separate: true, order: [['id', 'ASC']] },
+    ],
   });
   if (!n) throw ApiError.notFound('Novedad no encontrada');
   return n;
@@ -159,7 +164,11 @@ export const asistenciaNovedadService = {
       limit,
       offset,
       order: [['fechaDesde', 'DESC'], ['id', 'DESC']],
-      include: [{ model: Colaborador, as: 'colaborador', attributes: COLABORADOR_ATTRS, required: true, where: whereColaboradores(query, user), paranoid: false }],
+      include: [
+        { model: Colaborador, as: 'colaborador', attributes: COLABORADOR_ATTRS, required: true, where: whereColaboradores(query, user), paranoid: false },
+        { model: AsistenciaNovedadSoporte, as: 'soportes', separate: true, order: [['id', 'ASC']] },
+      ],
+      distinct: true,
     });
     return { items: rows.map(aDto), meta: buildPaginationMeta({ page, limit, total: count }), horasJornada: HORAS_JORNADA };
   },
@@ -176,6 +185,40 @@ export const asistenciaNovedadService = {
     const datos = await validar(payload, n.colaboradorId, n);
     await n.update({ ...datos, updatedBy: actorId });
     return aDto(await novedadEnAlcance(uuid, user));
+  },
+
+  // Soportes en Drive: carpeta por colaborador (documento y nombre), archivo con el tipo y la fecha de la novedad.
+  async subirSoportes(uuid, archivos, actorId, user) {
+    if (!archivos?.length) throw ApiError.badRequest('Selecciona al menos un archivo');
+    const n = await novedadEnAlcance(uuid, user);
+    const c = n.colaborador;
+    const { archivos: subidos } = await cargarSoportesNovedad(
+      { carpeta: `${c.documento || c.id}_${nombreCompleto(c)}`, prefijo: `${n.tipo}_${dia(n.fechaDesde)}` },
+      archivos,
+    );
+    await AsistenciaNovedadSoporte.bulkCreate(subidos.map((a) => ({ novedadId: n.id, idDrive: a.idDrive, nombreOriginal: a.nombreOriginal, mime: a.mime, createdBy: actorId })));
+    return aDto(await novedadEnAlcance(uuid, user));
+  },
+
+  async _soporteEnAlcance(soporteUuid, user) {
+    const s = await AsistenciaNovedadSoporte.findOne({ where: { uuid: soporteUuid } });
+    if (!s) throw ApiError.notFound('Soporte no encontrado');
+    const n = await AsistenciaNovedad.findByPk(s.novedadId, { attributes: ['uuid'] });
+    if (!n) throw ApiError.notFound('Soporte no encontrado');
+    await novedadEnAlcance(n.uuid, user);
+    return { s, novedadUuid: n.uuid };
+  },
+
+  async descargarSoporte(soporteUuid, user) {
+    const { s } = await this._soporteEnAlcance(soporteUuid, user);
+    return { ...(await descargarArchivoDeDrive(s.idDrive)), nombre: s.nombreOriginal, mime: s.mime };
+  },
+
+  async eliminarSoporte(soporteUuid, user) {
+    const { s, novedadUuid } = await this._soporteEnAlcance(soporteUuid, user);
+    await s.destroy();
+    await eliminarFotoDeDrive(s.idDrive).catch(() => {});
+    return aDto(await novedadEnAlcance(novedadUuid, user));
   },
 
   async eliminar(uuid, actorId, user) {
