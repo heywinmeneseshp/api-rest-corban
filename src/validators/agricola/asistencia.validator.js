@@ -235,6 +235,17 @@ export const configurarDiasLaboralesSchema = Joi.object({
   body: Joi.object({
     colaboradorUuids: Joi.array().items(Joi.string().guid()).min(1).max(2000).required(),
     diasLaborales: Joi.string().pattern(/^[01]{7}$/).allow(null),
+    horario: Joi.array().items(Joi.number().min(0).max(24)).length(7).allow(null),
     marcaAsistencia: Joi.boolean(),
-  }).or('diasLaborales', 'marcaAsistencia'),
+  }).or('diasLaborales', 'horario', 'marcaAsistencia'),
+});
+
+export const guardarHorarioSitioSchema = Joi.object({
+  params: Joi.object({}),
+  query: Joi.object({}),
+  body: Joi.object({
+    tipo: Joi.string().valid('FINCA', 'LUGAR').required(),
+    uuid: Joi.string().guid().required(),
+    horario: Joi.array().items(Joi.number().min(0).max(24)).length(7).allow(null).required(),
+  }),
 });

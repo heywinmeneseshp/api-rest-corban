@@ -19,6 +19,8 @@ AsistenciaLugar.init(
     // Tolerancia alrededor del punto: más lejos es marcar fuera del área.
     radioMetros: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 150, field: 'radio_metros' },
     estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    // Horario de trabajo del lugar (JSON de 7 horas, lunes→domingo).
+    horario: { type: DataTypes.STRING(80), allowNull: true },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },

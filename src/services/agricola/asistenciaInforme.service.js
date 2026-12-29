@@ -9,6 +9,7 @@ import { asistenciaService } from './asistencia.service.js';
 import { asistenciaNovedadService, whereColaboradores } from './asistenciaNovedad.service.js';
 import { esFestivo } from '../../utils/festivosColombia.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { horarioEfectivo, normalizarHorarioEntrada, parseHorario, totalSemana, HORARIO_PREDETERMINADO } from '../../utils/horarioAsistencia.js';
 
 // Informe semanal o mensual de asistencia: horas laboradas, jornadas incompletas, ausentismo injustificado (día que debía trabajar,
 // sin marcaciones y sin novedad que lo cubra), novedades y calidad de las marcaciones. Los días que debe trabajar cada colaborador
@@ -86,6 +87,8 @@ function agregar(items, noMarcan = 0) {
     horas: r1(suma(items, 'horas')),
     horasPorColaborador: items.length ? r1(suma(items, 'horas') / Math.max(1, items.filter((i) => i.diasTrabajados > 0).length)) : null,
     horasExtra: r1(suma(items, 'horasExtra')),
+    horasProgramadas: r1(suma(marcan, 'horasProgramadas')),
+    pctCumplimientoHoras: pct(suma(marcan, 'horas'), suma(marcan, 'horasProgramadas')),
     jornadas: suma(items, 'diasTrabajados'),
     incompletas: suma(items, 'incompletas'),
     injustificados: suma(marcan, 'injustificados'),
@@ -133,10 +136,10 @@ async function calcular(query, user, desde, hasta) {
   if (query.colaboradorUuid) where.uuid = query.colaboradorUuid;
   const colaboradores = await Colaborador.findAll({
     where,
-    attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'cargo', 'fechaIngreso', 'fincaId', 'lugarId', 'diasLaborales', 'marcaAsistencia'],
+    attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'cargo', 'fechaIngreso', 'fincaId', 'lugarId', 'horario', 'marcaAsistencia'],
     include: [
-      { model: Finca, as: 'finca', attributes: ['uuid', 'nombre'], required: false },
-      { model: AsistenciaLugar, as: 'lugar', attributes: ['uuid', 'nombre'], required: false, paranoid: false },
+      { model: Finca, as: 'finca', attributes: ['uuid', 'nombre', 'horarioAsistencia'], required: false },
+      { model: AsistenciaLugar, as: 'lugar', attributes: ['uuid', 'nombre', 'horario'], required: false, paranoid: false },
     ],
   });
   const conJornada = new Set(jornadas.map((j) => j.colaborador.uuid));
@@ -156,7 +159,9 @@ async function calcular(query, user, desde, hasta) {
   const dias = diasDe(desde, hasta);
 
   const items = lista.map((c) => {
-    const patron = normalizarDias(c.diasLaborales);
+    // Horas que debe trabajar cada día de la semana (su horario propio, o el de su finca o lugar).
+    const { horas: horario, origen: origenHorario } = horarioEfectivo(c, c.finca, c.lugar);
+    const patron = horario.map((h) => (h > 0 ? '1' : '0')).join('');
     const ingreso = c.fechaIngreso ? String(c.fechaIngreso).slice(0, 10) : null;
     const js = jornadasDe.get(c.uuid) || new Map();
     const x = {
@@ -165,6 +170,10 @@ async function calcular(query, user, desde, hasta) {
       _fincaId: c.fincaId,
       _lugarId: c.lugarId,
       diasLaborales: patron,
+      horario,
+      origenHorario,
+      horasSemana: totalSemana(horario),
+      horasProgramadas: 0, // horas que debía hacer en el periodo (días laborales ya pasados, sin novedad ni festivo)
       marcaAsistencia: c.marcaAsistencia,
       diasProgramados: 0,
       diasTrabajados: 0,
@@ -194,13 +203,17 @@ async function calcular(query, user, desde, hasta) {
       const festivo = esFestivo(f);
       const programado = x.marcaAsistencia && patron[diaSemana(f)] === '1' && !festivo && (!ingreso || f >= ingreso) && f >= INICIO_ASISTENCIA && f <= hasta;
       const min = j?.minutosEnFincas || 0;
+      const horasDia = horario[diaSemana(f)] || 0;
       if (programado) x.diasProgramados += 1;
+      if (programado && f <= ayer && !novedad) x.horasProgramadas += horasDia;
       if (trabajo) {
         x.diasTrabajados += 1;
         if (programado) x.diasTrabajadosProgramados += 1;
         x.minutos += min;
-        if (min > HORAS_JORNADA * 60) {
-          x.horasExtra += (min - HORAS_JORNADA * 60) / 60;
+        // Extra: lo que pase de las horas de su horario ese día (en un día sin horas, todo es extra).
+        const limite = (festivo ? 0 : horasDia) * 60;
+        if (min > limite) {
+          x.horasExtra += (min - limite) / 60;
           x.diasLargos += 1;
         }
         if (festivo || diaSemana(f) === 6) {
@@ -236,6 +249,7 @@ async function calcular(query, user, desde, hasta) {
     const esperados = x.esperados;
     x.horas = r1(x.minutos / 60);
     x.horasExtra = r1(x.horasExtra);
+    x.horasProgramadas = r1(x.horasProgramadas);
     x.horasDomingosFestivos = r1(x.horasDomingosFestivos);
     x.horasPorDia = x.diasTrabajados ? r1(x.minutos / 60 / x.diasTrabajados) : null;
     x.pctAsistencia = x.marcaAsistencia ? pct(Math.min(x.diasTrabajadosProgramados, esperados), esperados) : null;
@@ -413,10 +427,19 @@ export const asistenciaInformeService = {
   },
 
   // Días laborales y «marca asistencia» de varios colaboradores a la vez.
-  async configurarColaboradores({ colaboradorUuids, diasLaborales, marcaAsistencia }, actorId, user) {
+  async configurarColaboradores({ colaboradorUuids, diasLaborales, horario, marcaAsistencia }, actorId, user) {
     const where = { ...whereColaboradores({}, user), uuid: { [Op.in]: colaboradorUuids } };
     const data = { updatedBy: actorId };
-    if (diasLaborales !== undefined) data.diasLaborales = diasLaborales === null || diasLaborales === DIAS_PREDETERMINADOS ? null : diasLaborales;
+    // Horario propio (7 horas) o null para volver al de su finca o lugar. `diasLaborales` (versión anterior): 8 h en cada día marcado.
+    if (horario !== undefined) {
+      try {
+        data.horario = normalizarHorarioEntrada(horario);
+      } catch (e) {
+        throw ApiError.badRequest(e.message);
+      }
+    } else if (diasLaborales !== undefined) {
+      data.horario = diasLaborales === null ? null : JSON.stringify(diasLaborales.split('').map((d) => (d === '1' ? 8 : 0)));
+    }
     if (marcaAsistencia !== undefined) data.marcaAsistencia = marcaAsistencia;
     const [n] = await Colaborador.update(data, { where });
     return { actualizados: n };
@@ -426,14 +449,53 @@ export const asistenciaInformeService = {
     const where = { ...whereColaboradores({ modulo: query.modulo, search: query.search }, user), estado: true };
     const filas = await Colaborador.findAll({
       where,
-      attributes: ['uuid', 'nombre', 'apellido', 'documento', 'cargo', 'diasLaborales', 'marcaAsistencia'],
+      attributes: ['uuid', 'nombre', 'apellido', 'documento', 'cargo', 'fincaId', 'lugarId', 'horario', 'marcaAsistencia'],
       include: [
-        { model: Finca, as: 'finca', attributes: ['nombre'], required: false },
-        { model: AsistenciaLugar, as: 'lugar', attributes: ['nombre'], required: false, paranoid: false },
+        { model: Finca, as: 'finca', attributes: ['nombre', 'horarioAsistencia'], required: false },
+        { model: AsistenciaLugar, as: 'lugar', attributes: ['nombre', 'horario'], required: false, paranoid: false },
       ],
       order: [['nombre', 'ASC'], ['apellido', 'ASC']],
     });
-    return filas.map((c) => ({ uuid: c.uuid, nombre: nombre(c), documento: c.documento, cargo: c.cargo, sitio: c.finca?.nombre || c.lugar?.nombre || null, diasLaborales: normalizarDias(c.diasLaborales), marcaAsistencia: c.marcaAsistencia }));
+    return filas.map((c) => {
+      const ef = horarioEfectivo(c, c.finca, c.lugar);
+      return {
+        uuid: c.uuid,
+        nombre: nombre(c),
+        documento: c.documento,
+        cargo: c.cargo,
+        sitio: c.finca?.nombre || c.lugar?.nombre || null,
+        horario: ef.horas,
+        origenHorario: ef.origen,
+        horasSemana: totalSemana(ef.horas),
+        diasLaborales: ef.horas.map((h) => (h > 0 ? '1' : '0')).join(''),
+        marcaAsistencia: c.marcaAsistencia,
+      };
+    });
+  },
+
+  // Horarios de las fincas y lugares (los colaboradores sin horario propio usan el de su sitio habitual).
+  async horariosSitios() {
+    const fincas = await Finca.findAll({ where: { estado: true }, attributes: ['uuid', 'nombre', 'horarioAsistencia'], order: [['nombre', 'ASC']] });
+    const lugares = await AsistenciaLugar.findAll({ attributes: ['uuid', 'nombre', 'horario'], order: [['nombre', 'ASC']] });
+    const fila = (tipo, x, valor) => {
+      const h = parseHorario(valor);
+      return { tipo, uuid: x.uuid, nombre: x.nombre, horario: h || HORARIO_PREDETERMINADO, propio: Boolean(h), horasSemana: totalSemana(h || HORARIO_PREDETERMINADO) };
+    };
+    return [...fincas.map((f) => fila('FINCA', f, f.horarioAsistencia)), ...lugares.map((l) => fila('LUGAR', l, l.horario))];
+  },
+
+  async guardarHorarioSitio({ tipo, uuid, horario }) {
+    let valor;
+    try {
+      valor = normalizarHorarioEntrada(horario);
+    } catch (e) {
+      throw ApiError.badRequest(e.message);
+    }
+    const Modelo = tipo === 'LUGAR' ? AsistenciaLugar : Finca;
+    const sitio = await Modelo.findOne({ where: { uuid } });
+    if (!sitio) throw ApiError.notFound(tipo === 'LUGAR' ? 'Lugar no encontrado' : 'Finca no encontrada');
+    await sitio.update(tipo === 'LUGAR' ? { horario: valor } : { horarioAsistencia: valor });
+    return { tipo, uuid, horario: parseHorario(valor) || HORARIO_PREDETERMINADO, propio: Boolean(valor) };
   },
 };
 

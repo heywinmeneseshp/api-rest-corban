@@ -45,6 +45,8 @@ Finca.init(
     // consultar el clima. Null = sin coordenadas.
     latitud: { type: DataTypes.DECIMAL(9, 6), allowNull: true },
     longitud: { type: DataTypes.DECIMAL(9, 6), allowNull: true },
+    // Horario de trabajo de la finca para asistencia (JSON de 7 horas, lunes→domingo).
+    horarioAsistencia: { type: DataTypes.STRING(80), allowNull: true, field: 'horario_asistencia' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },

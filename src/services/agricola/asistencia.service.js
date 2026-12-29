@@ -3,6 +3,7 @@ import { sequelize } from '../../database/connection.js';
 import { Colaborador, ColaboradorRostro, ColaboradorRostroSolicitud, AsistenciaMarcacion, AsistenciaLugar, AsistenciaAvisoJornada, AsistenciaAvisoSuperior, Finca, User, Role, Permiso, Semana } from '../../database/associations.js';
 import { mailService } from '../sistema/mail.service.js';
 import { pushService } from '../sistema/push.service.js';
+import { horarioEfectivo, totalSemana } from '../../utils/horarioAsistencia.js';
 import { configuracionService } from '../sistema/configuracion.service.js';
 import { asistenciaNovedadService, whereColaboradores } from './asistenciaNovedad.service.js';
 import { logger } from '../../utils/logger.js';
@@ -954,9 +955,27 @@ export const asistenciaService = {
     }
     const columnas = semanas.map((s) => ({ codigo: s.codigo, desde: String(s.fechaInicio).slice(0, 10), hasta: String(s.fechaFin).slice(0, 10) }));
     if ([...porColaborador.values()].some((x) => x.semanas['Sin semana'])) columnas.push({ codigo: 'Sin semana', desde: null, hasta: null });
+    // Meta de cada colaborador: las horas semanales de su horario (propio, de su finca o de su lugar); si usa el predeterminado, la meta general.
+    const metaHoras = await configuracionService.getAsistenciaMetaHoras();
+    const uuids = [...porColaborador.keys()];
+    const fichas = uuids.length
+      ? await Colaborador.findAll({
+          where: { uuid: uuids },
+          attributes: ['uuid', 'fincaId', 'lugarId', 'horario'],
+          include: [
+            { model: Finca, as: 'finca', attributes: ['horarioAsistencia'], required: false },
+            { model: AsistenciaLugar, as: 'lugar', attributes: ['horario'], required: false, paranoid: false },
+          ],
+        })
+      : [];
+    for (const c of fichas) {
+      const ef = horarioEfectivo(c, c.finca, c.lugar);
+      const x = porColaborador.get(c.uuid);
+      if (x) x.metaHoras = ef.origen === 'PREDETERMINADO' ? metaHoras : totalSemana(ef.horas);
+    }
     return {
       ...rango,
-      metaHoras: await configuracionService.getAsistenciaMetaHoras(),
+      metaHoras,
       semanas: columnas,
       items: [...porColaborador.values()].sort((a, b) => a.colaborador.nombre.localeCompare(b.colaborador.nombre, 'es')),
     };

@@ -30,6 +30,7 @@ import {
   informeAsistenciaSchema,
   listarDiasLaboralesSchema,
   configurarDiasLaboralesSchema,
+  guardarHorarioSitioSchema,
   listarLugaresSchema,
   crearLugarSchema,
   actualizarLugarSchema,
@@ -402,6 +403,25 @@ router.put(
   validate(configurarDiasLaboralesSchema),
   asyncHandler(async (req, res) => {
     ApiResponse.send(res, { message: 'Días laborales actualizados', data: await asistenciaInformeService.configurarColaboradores(req.body, req.user.id, req.user) });
+  }),
+);
+
+// Horarios de trabajo por finca y lugar: verlos con los mismos permisos de días laborales; cambiarlos, solo el Administrador.
+router.get(
+  '/horarios-sitios',
+  auth,
+  permission(...CONFIGURA_DIAS),
+  asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Horarios obtenidos correctamente', data: await asistenciaInformeService.horariosSitios() });
+  }),
+);
+router.put(
+  '/horarios-sitios',
+  auth,
+  requireAdmin,
+  validate(guardarHorarioSitioSchema),
+  asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Horario guardado', data: await asistenciaInformeService.guardarHorarioSitio(req.body) });
   }),
 );
 
