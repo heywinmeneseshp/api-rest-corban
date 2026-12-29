@@ -103,6 +103,19 @@ export const racimoMovimientoController = {
     ApiResponse.send(res, { message: 'Reporte de embolses obtenido correctamente', data });
   }),
 
+  cargues: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Cargues obtenidos correctamente', data: await racimoMovimientoService.listarCargues(req.query) });
+  }),
+  vistaPreviaCargue: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Vista previa del cargue', data: await racimoMovimientoService.vistaPreviaCargue(req.params.uuid) });
+  }),
+  revertirCargue: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Cargue revertido', data: await racimoMovimientoService.revertirCargue(req.params.uuid, { forzar: req.body?.forzar === true }, req.user?.id) });
+  }),
+  restaurarCargue: asyncHandler(async (req, res) => {
+    ApiResponse.send(res, { message: 'Cargue restaurado', data: await racimoMovimientoService.restaurarCargue(req.params.uuid, { forzar: req.body?.forzar === true }, req.user?.id) });
+  }),
+
   bulkUpload: asyncHandler(async (req, res) => {
     const dryRun = req.body?.dryRun === 'true';
     const mode = req.body?.mode;
@@ -121,6 +134,7 @@ export const racimoMovimientoController = {
       forceNegativeSaldos,
       esAdmin: puedeForzar,
       user: req.user,
+      permitirDuplicado: req.body?.permitirDuplicado === 'true',
     });
     if (progressToken) bulkProgress.remove(progressToken);
     ApiResponse.send(res, { message: 'Cargue masivo de movimientos procesado', data: resultado });

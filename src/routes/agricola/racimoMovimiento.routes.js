@@ -221,6 +221,12 @@ router.post(
   racimoMovimientoController.bulkUpload,
 );
 
+// Historial de cargues masivos: ver con el permiso de ver; revertir/restaurar con el de eliminar en bloque (Administrador por defecto).
+router.get('/cargues', auth, permission(PERMISSIONS.RACIMO_MOVIMIENTO_VER), racimoMovimientoController.cargues);
+router.get('/cargues/:uuid/vista-previa', auth, permission(PERMISSIONS.RACIMO_MOVIMIENTO_ELIMINAR_MASIVO), racimoMovimientoController.vistaPreviaCargue);
+router.post('/cargues/:uuid/revertir', auth, permission(PERMISSIONS.RACIMO_MOVIMIENTO_ELIMINAR_MASIVO), racimoMovimientoController.revertirCargue);
+router.post('/cargues/:uuid/restaurar', auth, permission(PERMISSIONS.RACIMO_MOVIMIENTO_ELIMINAR_MASIVO), racimoMovimientoController.restaurarCargue);
+
 /**
  * @openapi
  * /racimo-movimientos/exportar:

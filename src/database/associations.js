@@ -33,6 +33,7 @@ import { OpenMeteoClimaDiaria } from './models/openMeteoClimaDiaria.model.js';
 import { MotivoRepique } from './models/motivoRepique.model.js';
 import { MotivoRecuse } from './models/motivoRecuse.model.js';
 import { RacimoMovimiento } from './models/racimoMovimiento.model.js';
+import { RacimoCargue } from './models/racimoCargue.model.js';
 import { PrecalibracionRegistro } from './models/precalibracionRegistro.model.js';
 import { PrecalibracionSesion } from './models/precalibracionSesion.model.js';
 import { PrecalibracionTraza } from './models/precalibracionTraza.model.js';
@@ -428,6 +429,10 @@ export const setupAssociations = () => {
   // + semana de embolse). EMBOLSE suma; REPIQUE/RECUSE/PROCESADO restan.
   Finca.hasMany(RacimoMovimiento, { foreignKey: 'fincaId', as: 'racimoMovimientos' });
   RacimoMovimiento.belongsTo(Finca, { foreignKey: 'fincaId', as: 'finca' });
+  RacimoCargue.hasMany(RacimoMovimiento, { foreignKey: 'cargueId', as: 'movimientosCargue' });
+  RacimoMovimiento.belongsTo(RacimoCargue, { foreignKey: 'cargueId', as: 'cargue' });
+  RacimoCargue.belongsTo(User, { foreignKey: 'createdBy', as: 'creador' });
+  RacimoCargue.belongsTo(User, { foreignKey: 'revertidoPor', as: 'revertidor' });
 
   Lote.hasMany(RacimoMovimiento, { foreignKey: 'loteId', as: 'racimoMovimientos' });
   RacimoMovimiento.belongsTo(Lote, { foreignKey: 'loteId', as: 'lote' });
@@ -1055,6 +1060,7 @@ export {
   MotivoRepique,
   MotivoRecuse,
   RacimoMovimiento,
+  RacimoCargue,
   PrecalibracionRegistro,
   PrecalibracionSesion,
   PrecalibracionTraza,

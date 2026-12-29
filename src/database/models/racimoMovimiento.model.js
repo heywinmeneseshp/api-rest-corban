@@ -26,6 +26,8 @@ RacimoMovimiento.init(
     esAjuste: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'es_ajuste' },
     // Embolse prematuro: hecho en la semana de registro N, con la cinta/semana de embolse N+1.
     prematuro: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    // Cargue masivo del que vino (null si se registró a mano).
+    cargueId: { type: DataTypes.INTEGER, allowNull: true, field: 'cargue_id' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },

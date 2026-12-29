@@ -1,6 +1,7 @@
 import { Op, QueryTypes } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { Finca, Lote, Semana, MotivoRepique, MotivoRecuse, User, FincaSemanaLiquidacion } from '../../database/associations.js';
+import { createHash } from 'node:crypto';
+import { Finca, Lote, Semana, MotivoRepique, MotivoRecuse, User, FincaSemanaLiquidacion, RacimoCargue, RacimoMovimiento } from '../../database/associations.js';
 import { racimoMovimientoRepository } from '../../repositories/agricola/racimoMovimiento.repository.js';
 import { semanaRepository } from '../../repositories/agricola/semana.repository.js';
 import { hectareasPorFincaYSemana } from './dashboard.service.js';
@@ -687,7 +688,7 @@ export const racimoMovimientoService = {
   //   dryRun=false → valida + inserta (cada fila se auto-commitea)
   //   auto         → valida primero; si todo ok, inserta todo en una sola
   //                  transacción (mucho más rápido y atómico)
-  async bulkCreateMovimientos(file, actorId, { dryRun = false, mode, progressToken, forceNegativeSaldos = false, esAdmin = false, user } = {}) {
+  async bulkCreateMovimientos(file, actorId, { dryRun = false, mode, progressToken, forceNegativeSaldos = false, esAdmin = false, user, permitirDuplicado = false } = {}) {
     // Confirmación de saldos negativos: si ya se validó este archivo antes
     // (mismo progressToken, cacheado al pedir confirmación) no hace falta
     // volver a subirlo ni revalidarlo — se insertan directamente las filas
@@ -698,7 +699,7 @@ export const racimoMovimientoService = {
         bulkValidationCache.remove(progressToken);
         bulkProgress.init(progressToken, cache.totalFilas);
         try {
-          return await this._insertarYFinalizar(cache.filasValidas, cache.totalFilas, cache.errores, cache.warnings, progressToken);
+          return await this._insertarYFinalizar(cache.filasValidas, cache.totalFilas, cache.errores, cache.warnings, progressToken, { ...cache.cargue, actorId });
         } catch (error) {
           bulkProgress.fail(progressToken, error.message || 'Error inesperado durante el cargue');
           throw error;
@@ -714,6 +715,15 @@ export const racimoMovimientoService = {
 
     const rows = parseBulkFile(file);
     if (rows.length === 0) throw ApiError.badRequest('El archivo no tiene filas para procesar');
+    // Para el historial de cargues: nombre y huella del archivo (avisa si ya se cargó uno idéntico).
+    const cargue = { archivo: file.originalname || null, hash: file.buffer ? createHash('sha256').update(file.buffer).digest('hex') : null };
+    const previo = cargue.hash ? await RacimoCargue.findOne({ where: { hash: cargue.hash, estado: 'ACTIVO' }, include: [{ model: User, as: 'creador', attributes: ['nombre', 'apellido', 'usuario'] }], order: [['createdAt', 'DESC']] }) : null;
+    const duplicado = previo ? { uuid: previo.uuid, fecha: previo.createdAt, usuario: previo.creador ? `${previo.creador.nombre || ''} ${previo.creador.apellido || ''}`.trim() || previo.creador.usuario : null, movimientos: previo.movimientos } : null;
+    // Archivo idéntico a uno ya cargado (y no revertido): no se guarda nada hasta que lo confirme.
+    if (duplicado && !dryRun && !permitirDuplicado) {
+      if (progressToken) bulkProgress.complete(progressToken, 0, []);
+      return { totalFilas: rows.length, movimientosCreados: 0, errores: [], warnings: [], duplicado, requireDuplicateConfirmation: true };
+    }
 
     // Un archivo demasiado grande no cabe en el tiempo de ejecución de la
     // función serverless (se corta a mitad de camino, y como el progreso
@@ -730,7 +740,7 @@ export const racimoMovimientoService = {
     if (progressToken) bulkProgress.init(progressToken, rows.length);
 
     try {
-      return await this._procesarBulkMovimientos(rows, actorId, { dryRun, mode, progressToken, forceNegativeSaldos, esAdmin, user });
+      return await this._procesarBulkMovimientos(rows, actorId, { dryRun, mode, progressToken, forceNegativeSaldos, esAdmin, user, cargue, duplicado });
     } catch (error) {
       // Si algo revienta a mitad de camino (BD, etc.), el frontend
       // debe enterarse por el polling en vez de quedarse esperando para
@@ -740,7 +750,7 @@ export const racimoMovimientoService = {
     }
   },
 
-  async _procesarBulkMovimientos(rows, actorId, { dryRun, mode, progressToken, forceNegativeSaldos, esAdmin, user }) {
+  async _procesarBulkMovimientos(rows, actorId, { dryRun, mode, progressToken, forceNegativeSaldos, esAdmin, user, cargue, duplicado }) {
     const fincaIdsPermitidas = getFincaIdsPermitidas(user);
     // Distinto de `esAdmin` (que en realidad ahora significa "tiene el
     // permiso racimo_movimiento.forzar_saldo_negativo", ver más abajo):
@@ -985,7 +995,7 @@ export const racimoMovimientoService = {
 
     if (dryRun) {
       if (progressToken) bulkProgress.complete(progressToken, 0, errores);
-      return { totalFilas: rows.length, movimientosCreados: 0, errores, warnings };
+      return { totalFilas: rows.length, movimientosCreados: 0, errores, warnings, duplicado };
     }
 
     // Si hay advertencias de saldo negativo (solo posibles para quien tenga
@@ -1000,10 +1010,10 @@ export const racimoMovimientoService = {
     // haga falta volver a subir ni revalidar el archivo completo.
     if (warnings.length > 0 && !forceNegativeSaldos) {
       if (progressToken) {
-        bulkValidationCache.set(progressToken, { filasValidas, errores, warnings, totalFilas: rows.length });
+        bulkValidationCache.set(progressToken, { filasValidas, errores, warnings, totalFilas: rows.length, cargue });
         bulkProgress.complete(progressToken, 0, errores);
       }
-      return { totalFilas: rows.length, movimientosCreados: 0, errores, warnings, requireConfirmation: true };
+      return { totalFilas: rows.length, movimientosCreados: 0, errores, warnings, requireConfirmation: true, duplicado };
     }
 
     if (mode === 'auto' && errores.length > 0) {
@@ -1016,7 +1026,7 @@ export const racimoMovimientoService = {
       return { totalFilas: rows.length, movimientosCreados: 0, errores, warnings };
     }
 
-    return this._insertarYFinalizar(filasValidas, rows.length, errores, warnings, progressToken);
+    return this._insertarYFinalizar(filasValidas, rows.length, errores, warnings, progressToken, { ...cargue, actorId });
   },
 
   // Inserta en lotes de 500, actualizando el progreso a medida que avanza.
@@ -1026,8 +1036,11 @@ export const racimoMovimientoService = {
   // sola vía bulkCreate), con reintento ante fallos transitorios, en vez de
   // envolver todo en una transacción que daría una falsa sensación de
   // todo-o-nada si falla a mitad de camino.
-  async _insertarYFinalizar(filasValidas, totalFilas, errores, warnings, progressToken) {
+  async _insertarYFinalizar(filasValidas, totalFilas, errores, warnings, progressToken, cargueInfo = {}) {
     let creados = 0;
+    // Queda registrado el cargue y cada movimiento lo recuerda (para revertirlo completo desde el historial).
+    const cargue = await RacimoCargue.create({ archivo: cargueInfo.archivo || null, hash: cargueInfo.hash || null, totalFilas, movimientos: 0, createdBy: cargueInfo.actorId ?? null });
+    filasValidas = filasValidas.map((f) => ({ ...f, cargueId: cargue.id }));
     logger.info(`Validación completa. Insertando ${filasValidas.length} filas...`);
 
     if (progressToken) bulkProgress.update(progressToken, { pct: 50, fase: 'insertando', filas: 0, total: filasValidas.length });
@@ -1055,18 +1068,148 @@ export const racimoMovimientoService = {
         try {
           await racimoMovimientoRepository.bulkCreate(batch);
         } catch (error2) {
+          await cargue.update({ movimientos: creados });
           throw new Error(
-            `Se insertaron ${creados} de ${filasValidas.length} filas antes de fallar: ${error2.message}`,
+            `Se insertaron ${creados} de ${filasValidas.length} filas antes de fallar (puedes revertirlas desde el historial de cargues): ${error2.message}`,
           );
         }
       }
       actualizarProgreso(creados + batch.length);
     }
 
+    await cargue.update({ movimientos: creados });
     logger.info(`Cargue completado: ${creados} movimientos creados`);
     if (progressToken) bulkProgress.complete(progressToken, creados, errores);
 
-    return { totalFilas, movimientosCreados: creados, errores, warnings };
+    return { totalFilas, movimientosCreados: creados, errores, warnings, cargueUuid: cargue.uuid };
+  },
+
+  // ─── Historial de cargues masivos ───
+  async listarCargues(query) {
+    const { page, limit, offset } = getPagination(query);
+    const { rows, count } = await RacimoCargue.findAndCountAll({
+      include: [
+        { model: User, as: 'creador', attributes: ['nombre', 'apellido', 'usuario'] },
+        { model: User, as: 'revertidor', attributes: ['nombre', 'apellido', 'usuario'] },
+      ],
+      order: [['createdAt', 'DESC']],
+      limit,
+      offset,
+    });
+    const nombreU = (u) => (u ? `${u.nombre || ''} ${u.apellido || ''}`.trim() || u.usuario : null);
+    const ids = rows.map((c) => c.id);
+    // Cuántos de sus movimientos siguen vigentes (pudieron borrarse a mano después).
+    const vigentes = ids.length
+      ? new Map(
+          (
+            await sequelize.query('SELECT cargue_id, COUNT(*) n FROM racimo_movimientos WHERE cargue_id IN (:ids) AND deleted_at IS NULL GROUP BY cargue_id', {
+              replacements: { ids },
+              type: QueryTypes.SELECT,
+            })
+          ).map((r) => [r.cargue_id, Number(r.n)]),
+        )
+      : new Map();
+    return {
+      items: rows.map((c) => ({
+        uuid: c.uuid,
+        archivo: c.archivo,
+        fecha: c.createdAt,
+        usuario: nombreU(c.creador),
+        totalFilas: c.totalFilas,
+        movimientos: c.movimientos,
+        vigentes: vigentes.get(c.id) || 0,
+        estado: c.estado,
+        revertidoAt: c.revertidoAt,
+        revertidoPor: nombreU(c.revertidor),
+      })),
+      meta: buildPaginationMeta(count, page, limit),
+    };
+  },
+
+  async _cargueOrFail(uuid) {
+    const cargue = await RacimoCargue.findOne({ where: { uuid } });
+    if (!cargue) throw ApiError.notFound('Cargue no encontrado');
+    return cargue;
+  },
+
+  // Qué se quitaría al revertir (o se devolvería al restaurar): totales por tipo, fincas, semanas y cohortes que quedarían en negativo.
+  async vistaPreviaCargue(uuid) {
+    const cargue = await this._cargueOrFail(uuid);
+    const revertir = cargue.estado === 'ACTIVO';
+    const cond = revertir ? 'm.deleted_at IS NULL' : 'm.deleted_at = :revertidoAt';
+    const repl = { id: cargue.id, revertidoAt: cargue.revertidoAt };
+    const porTipo = await sequelize.query(`SELECT m.tipo, COUNT(*) n, SUM(m.cantidad) cantidad FROM racimo_movimientos m WHERE m.cargue_id = :id AND ${cond} GROUP BY m.tipo`, {
+      replacements: repl,
+      type: QueryTypes.SELECT,
+    });
+    const porFinca = await sequelize.query(
+      `SELECT f.nombre finca, MIN(s.codigo) desde, MAX(s.codigo) hasta, COUNT(*) n FROM racimo_movimientos m JOIN fincas f ON f.id = m.finca_id JOIN semanas s ON s.id = m.semana_registro_id
+       WHERE m.cargue_id = :id AND ${cond} GROUP BY f.nombre ORDER BY f.nombre`,
+      { replacements: repl, type: QueryTypes.SELECT },
+    );
+    // Saldo de cada cohorte afectada después del cambio (sin el cargue si se revierte, con él si se restaura).
+    const efecto = "CASE WHEN m.tipo = 'EMBOLSE' THEN m.cantidad ELSE -m.cantidad END";
+    const negativas = await sequelize.query(
+      `SELECT f.nombre finca, l.codigo lote, s.codigo semanaEmbolse, SUM(${efecto}) saldo
+       FROM racimo_movimientos m
+       JOIN (SELECT DISTINCT finca_id, lote_id, semana_embolse_id FROM racimo_movimientos m WHERE m.cargue_id = :id AND ${cond}) c
+         ON c.finca_id = m.finca_id AND c.lote_id = m.lote_id AND c.semana_embolse_id = m.semana_embolse_id
+       JOIN fincas f ON f.id = m.finca_id JOIN lotes l ON l.id = m.lote_id JOIN semanas s ON s.id = m.semana_embolse_id
+       WHERE ${revertir ? 'm.deleted_at IS NULL AND (m.cargue_id IS NULL OR m.cargue_id <> :id)' : '(m.deleted_at IS NULL OR (m.cargue_id = :id AND m.deleted_at = :revertidoAt))'}
+       GROUP BY f.nombre, l.codigo, s.codigo HAVING saldo < 0 ORDER BY f.nombre, l.codigo, s.codigo LIMIT 200`,
+      { replacements: repl, type: QueryTypes.SELECT },
+    );
+    return {
+      accion: revertir ? 'REVERTIR' : 'RESTAURAR',
+      movimientos: porTipo.reduce((t, r) => t + Number(r.n), 0),
+      porTipo: porTipo.map((r) => ({ tipo: r.tipo, movimientos: Number(r.n), cantidad: Number(r.cantidad) })),
+      porFinca: porFinca.map((r) => ({ finca: r.finca, desde: r.desde, hasta: r.hasta, movimientos: Number(r.n) })),
+      cohortesNegativas: negativas.map((r) => ({ finca: r.finca, lote: r.lote, semanaEmbolse: r.semanaEmbolse, saldo: Number(r.saldo) })),
+    };
+  },
+
+  // Revierte un cargue completo (todo o nada): sus movimientos vigentes quedan eliminados con la misma marca de tiempo, para poder
+  // restaurar exactamente esos. Si deja cohortes en negativo, pide confirmación (forzar).
+  async revertirCargue(uuid, { forzar = false } = {}, actorId) {
+    const cargue = await this._cargueOrFail(uuid);
+    if (cargue.estado !== 'ACTIVO') throw ApiError.badRequest('Este cargue ya fue revertido');
+    const previa = await this.vistaPreviaCargue(uuid);
+    if (previa.cohortesNegativas.length && !forzar) {
+      throw ApiError.badRequest(`Revertir deja ${previa.cohortesNegativas.length} cohorte(s) con saldo negativo. Confírmalo para revertir de todas formas.`, { saldoNegativo: true });
+    }
+    const ahora = new Date();
+    ahora.setMilliseconds(0);
+    const n = await sequelize.transaction(async (transaction) => {
+      const [afectados] = await RacimoMovimiento.update(
+        { deletedAt: ahora, deletedBy: actorId },
+        { where: { cargueId: cargue.id, deletedAt: null }, paranoid: false, transaction, silent: true },
+      );
+      await cargue.update({ estado: 'REVERTIDO', revertidoAt: ahora, revertidoPor: actorId }, { transaction });
+      return afectados;
+    });
+    logger.info('Cargue de racimos revertido', { cargue: cargue.uuid, movimientos: n, actorId });
+    return { movimientos: n };
+  },
+
+  // Deshace una reversión: devuelve los movimientos que esa reversión eliminó (no los que se borraron a mano antes).
+  async restaurarCargue(uuid, { forzar = false } = {}, actorId) {
+    const cargue = await this._cargueOrFail(uuid);
+    if (cargue.estado !== 'REVERTIDO') throw ApiError.badRequest('Este cargue no está revertido');
+    const previa = await this.vistaPreviaCargue(uuid);
+    if (previa.cohortesNegativas.length && !forzar) {
+      throw ApiError.badRequest(`Restaurar deja ${previa.cohortesNegativas.length} cohorte(s) con saldo negativo. Confírmalo para restaurar de todas formas.`, { saldoNegativo: true });
+    }
+    const n = await sequelize.transaction(async (transaction) => {
+      const [, meta] = await sequelize.query(
+        'UPDATE racimo_movimientos SET deleted_at = NULL, deleted_by = NULL, updated_by = :actorId, updated_at = NOW() WHERE cargue_id = :id AND deleted_at = :revertidoAt',
+        { replacements: { actorId: actorId ?? null, id: cargue.id, revertidoAt: cargue.revertidoAt }, transaction },
+      );
+      const afectados = meta?.affectedRows ?? meta ?? 0;
+      await cargue.update({ estado: 'ACTIVO', revertidoAt: null, revertidoPor: null }, { transaction });
+      return afectados;
+    });
+    logger.info('Cargue de racimos restaurado', { cargue: cargue.uuid, movimientos: n, actorId });
+    return { movimientos: n };
   },
 
   async getReporteSaldos(query, user) {
