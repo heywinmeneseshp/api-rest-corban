@@ -105,3 +105,13 @@ export const estacionFincasSchema = Joi.object({
   params: Joi.object({ id: Joi.number().integer().min(1).required() }),
   query: Joi.object({}),
 });
+
+export const mapaCalorSchema = Joi.object({
+  body: Joi.object({}),
+  params: Joi.object({}),
+  query: Joi.object({
+    desde: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).required(),
+    hasta: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).required(),
+    fuente: Joi.string().valid('openmeteo', 'estaciones').default('openmeteo'),
+  }),
+});

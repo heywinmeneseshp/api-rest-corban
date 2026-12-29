@@ -5,9 +5,20 @@ import { permission } from '../../middlewares/permission.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import { requireAdmin } from '../../middlewares/requireAdmin.middleware.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
-import { estacionIdSchema, estacionCrearSchema, estacionActualizarSchema, estacionFincasSchema, historicoSchema, sincronizarSchema, sincronizarFaltantesSchema, ucBasesSchema, openMeteoListarSchema, openMeteoActualizarSchema, openMeteoConfigSchema, comparativaSchema } from '../../validators/agricola/estacionMeteorologica.validator.js';
+import { ApiResponse } from '../../utils/ApiResponse.js';
+import { climaMapaCalorService } from '../../services/agricola/climaMapaCalor.service.js';
+import { estacionIdSchema, estacionCrearSchema, estacionActualizarSchema, estacionFincasSchema, historicoSchema, sincronizarSchema, sincronizarFaltantesSchema, ucBasesSchema, openMeteoListarSchema, openMeteoActualizarSchema, openMeteoConfigSchema, comparativaSchema, mapaCalorSchema } from '../../validators/agricola/estacionMeteorologica.validator.js';
 
 const router = Router();
+
+// Mapa de calor de temperatura por finca (Open-Meteo) o por estación, con la serie diaria del rango.
+router.get('/mapa-calor', auth, permission(PERMISSIONS.ESTACION_METEOROLOGICA_VER), validate(mapaCalorSchema), async (req, res, next) => {
+  try {
+    ApiResponse.send(res, { message: 'Mapa de calor', data: await climaMapaCalorService.mapaCalor(req.query, req.user) });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Alerta por correo cuando la estación lleva más de 24 h sin datos: estado
 // de conexión (cualquiera con acceso al módulo) y destinatarios (solo
