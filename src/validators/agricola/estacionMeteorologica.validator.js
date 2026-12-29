@@ -113,5 +113,6 @@ export const mapaCalorSchema = Joi.object({
     desde: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).required(),
     hasta: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).required(),
     fuente: Joi.string().valid('openmeteo', 'estaciones').default('openmeteo'),
+    punto: Joi.number().integer().positive().allow('', null),
   }),
 });

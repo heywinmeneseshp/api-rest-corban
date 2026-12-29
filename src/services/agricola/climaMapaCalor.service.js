@@ -11,7 +11,7 @@ const r1 = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? nu
 const MAX_DIAS = 800;
 
 export const climaMapaCalorService = {
-  async mapaCalor({ desde, hasta, fuente = 'openmeteo' }, user) {
+  async mapaCalor({ desde, hasta, fuente = 'openmeteo', punto = null }, user) {
     if (!desde || !hasta || desde > hasta) throw ApiError.badRequest('Indica un rango de fechas válido');
     if ((new Date(hasta) - new Date(desde)) / 86400000 > MAX_DIAS) throw ApiError.badRequest('El rango no puede pasar de 800 días');
     const permitidas = getFincaIdsPermitidas(user);
@@ -60,11 +60,13 @@ export const climaMapaCalorService = {
     };
     const nuevo = () => Object.fromEntries(['prom', 'max', 'min'].map((k) => [k, { s: 0, n: 0, hi: -Infinity, lo: Infinity }]));
     for (const f of filas) {
-      if (!puntos.has(f.punto)) puntos.set(f.punto, { nombre: f.nombre, lat: Number(f.lat), lng: Number(f.lng), a: nuevo(), dias: new Set() });
+      if (!puntos.has(f.punto)) puntos.set(f.punto, { id: Number(f.punto), nombre: f.nombre, lat: Number(f.lat), lng: Number(f.lng), a: nuevo(), dias: new Set() });
       const p = puntos.get(f.punto);
       acumular(p.a, f);
       p.dias.add(dia(f.fecha));
       const d = dia(f.fecha);
+      // Con `punto` la serie diaria es solo la de esa finca o estación.
+      if (punto && Number(punto) !== Number(f.punto)) continue;
       if (!dias.has(d)) dias.set(d, nuevo());
       acumular(dias.get(d), f);
     }
@@ -75,6 +77,7 @@ export const climaMapaCalorService = {
       hasta,
       // Por punto: promedio del periodo de la temperatura media, de las máximas y de las mínimas, y los extremos absolutos.
       puntos: [...puntos.values()].map((p) => ({
+        id: p.id,
         nombre: p.nombre,
         lat: p.lat,
         lng: p.lng,
