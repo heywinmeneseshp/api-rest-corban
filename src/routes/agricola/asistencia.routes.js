@@ -131,7 +131,7 @@ router.put(
 // Quien marca (propio o cuadrilla) también necesita ver los colaboradores enrolados de su finca.
 const PUEDE_MARCAR = [PERMISSIONS.ASISTENCIA_MARCAR, PERMISSIONS.ASISTENCIA_MARCAR_CUADRILLA];
 // «Registrar asistencia»: marca, ve la lista para marcar y enrola nuevos; NO ve marcaciones, jornadas ni informes.
-const PUEDE_REGISTRAR = [PERMISSIONS.ASISTENCIA_REGISTRAR];
+const PUEDE_REGISTRAR = [PERMISSIONS.ASISTENCIA_REGISTRAR, PERMISSIONS.ASISTENCIA_MARCAR_CUADRILLA]; // registrar quedó unido a «Marcar la asistencia de otros»
 // Sanidad Vegetal → Colaboradores: ven, enrolan y ven la asistencia de los colaboradores de su módulo (el servicio los limita).
 const PUEDE_SANIDAD = [PERMISSIONS.SV_COLABORADOR_VER, PERMISSIONS.SV_COLABORADOR_CREAR, PERMISSIONS.SV_COLABORADOR_EDITAR];
 

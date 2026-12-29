@@ -356,25 +356,20 @@ async function validarNombreLugar(nombre, exceptoId = null) {
   if (otro && otro.id !== exceptoId) throw ApiError.conflict('Ya existe un lugar con ese nombre');
 }
 
-// Resumen diario a los superiores: usuarios con el permiso, según el lugar PREDETERMINADO del colaborador. Sin fincas ni lugares
-// asignados reciben todos.
+// Resumen diario a los superiores: los roles y usuarios de Configuración de avisos → Jornadas incompletas, según el lugar
+// PREDETERMINADO del colaborador. Sin fincas ni lugares asignados reciben todos.
 async function enviarResumenesSuperiores(fecha, incompletas, detalle, r) {
-  const superiores = await User.findAll({
-    where: { estado: true },
-    attributes: ['id', 'nombre', 'apellido', 'email'],
-    include: [
-      {
-        model: Role,
-        as: 'roles',
-        attributes: ['id'],
-        required: true,
-        through: { attributes: [] },
-        include: [{ model: Permiso, as: 'permisos', attributes: ['id'], required: true, where: { codigo: PERMISSIONS.ASISTENCIA_RESUMEN_JORNADAS }, through: { attributes: [] } }],
-      },
-      { model: Finca, as: 'fincas', attributes: ['id'], through: { attributes: [] } },
-      { model: AsistenciaLugar, as: 'lugares', attributes: ['id'], through: { attributes: [] }, paranoid: false },
-    ],
-  });
+  const { jornadaIncompleta: cfg } = await configuracionService.getAsistenciaAlertasDestinatarios();
+  const asignaciones = [
+    { model: Finca, as: 'fincas', attributes: ['id'], through: { attributes: [] } },
+    { model: AsistenciaLugar, as: 'lugares', attributes: ['id'], through: { attributes: [] }, paranoid: false },
+  ];
+  const attributes = ['id', 'nombre', 'apellido', 'email'];
+  const porRol = cfg.rolesUuids.length
+    ? await User.findAll({ where: { estado: true }, attributes, include: [{ model: Role, as: 'roles', attributes: ['id'], required: true, where: { uuid: cfg.rolesUuids }, through: { attributes: [] } }, ...asignaciones] })
+    : [];
+  const porUsuario = cfg.usuariosUuids.length ? await User.findAll({ where: { estado: true, uuid: cfg.usuariosUuids }, attributes, include: asignaciones }) : [];
+  const superiores = [...new Map([...porRol, ...porUsuario].map((u) => [u.id, u])).values()];
   if (!superiores.length) return;
   const avisados = new Set((await AsistenciaAvisoSuperior.findAll({ where: { fecha }, attributes: ['usuarioId'] })).map((a) => a.usuarioId));
   const fincaIds = [...new Set(incompletas.map((j) => j.colaborador.fincaId).filter(Boolean))];
