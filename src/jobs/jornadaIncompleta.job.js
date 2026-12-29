@@ -1,7 +1,8 @@
 import { asistenciaService } from '../services/agricola/asistencia.service.js';
+import { asistenciaInformeService } from '../services/agricola/asistenciaInforme.service.js';
 import { logger } from '../utils/logger.js';
 
-// Correo diario a los colaboradores que dejaron incompleta una jornada. Sale desde las 10:00 a.m. de Bogotá: para entonces ya subieron
+// Avisos diarios de asistencia: jornadas incompletas y ausencias del día anterior (según la tuerca de asistencia). Sale desde las 10:00 a.m. de Bogotá: para entonces ya subieron
 // las marcaciones hechas sin internet y venció el plazo de 16 h de los turnos que cruzan la medianoche.
 // No depende de estar encendido justo a esa hora: al arrancar o en la siguiente revisión se ponen al día los últimos días. La tabla
 // asistencia_avisos_jornada evita repetir un aviso, y si un envío falla se reintenta en la siguiente hora.
@@ -28,6 +29,9 @@ async function chequearYEnviar() {
       const r = await asistenciaService.enviarAvisosJornadaIncompleta(fecha);
       fallidos += r.fallidos;
       logger.info('Job de jornadas incompletas ejecutado', r);
+      const a = await asistenciaInformeService.enviarAvisosAusencia(fecha);
+      fallidos += a.fallidos;
+      if (a.ausentes) logger.info('Avisos de ausencia ejecutados', a);
     }
     if (!fallidos) ultimaFechaCompleta = hoyIso;
   } catch (error) {

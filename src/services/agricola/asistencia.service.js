@@ -2,6 +2,7 @@ import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
 import { Colaborador, ColaboradorRostro, ColaboradorRostroSolicitud, AsistenciaMarcacion, AsistenciaLugar, AsistenciaAvisoJornada, AsistenciaAvisoSuperior, Finca, User, Role, Permiso, Semana } from '../../database/associations.js';
 import { mailService } from '../sistema/mail.service.js';
+import { pushService } from '../sistema/push.service.js';
 import { configuracionService } from '../sistema/configuracion.service.js';
 import { asistenciaNovedadService, whereColaboradores } from './asistenciaNovedad.service.js';
 import { logger } from '../../utils/logger.js';
@@ -431,7 +432,7 @@ export const asistenciaService = {
       where: { fechaHora: { [Op.between]: [new Date(inicioDiaBogota(fecha).getTime() - MAX_TURNO_MS), new Date(finDiaBogota(fecha).getTime() + MAX_TURNO_MS)] } },
       attributes: ['tipo', 'fechaHora'],
       include: [
-        { model: Colaborador, as: 'colaborador', attributes: ['id', 'nombre', 'apellido', 'email', 'estado', 'fincaId', 'lugarId'] },
+        { model: Colaborador, as: 'colaborador', attributes: ['id', 'uuid', 'userId', 'nombre', 'apellido', 'email', 'estado', 'fincaId', 'lugarId'] },
         { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'] },
         { model: AsistenciaLugar, as: 'lugar', attributes: LUGAR_ATTRS, paranoid: false },
       ],
@@ -444,6 +445,8 @@ export const asistenciaService = {
         finca: ubicacionDe(r),
         colaborador: {
           id: r.colaborador.id,
+          uuid: r.colaborador.uuid,
+          userId: r.colaborador.userId,
           nombre: nombreCompleto(r.colaborador),
           email: r.colaborador.email,
           estado: r.colaborador.estado,
@@ -453,14 +456,19 @@ export const asistenciaService = {
       }));
     // Quien tiene una novedad ese día (vacaciones, incapacidad...) no recibe la alerta.
     const ausencias = await asistenciaNovedadService.ausenciasEn(fecha, fecha);
-    const incompletas = armarJornadas(marcaciones).filter((j) => j.fecha === fecha && j.incompleta && j.colaborador.estado && !ausencias.has(`${j.colaborador.id}|${fecha}`));
-    const avisados = await AsistenciaAvisoJornada.findAll({ where: { fecha }, attributes: ['colaboradorId'] });
+    const config = await configuracionService.getAsistenciaAlertasDestinatarios();
+    const jornadaIncompleta = config.jornadaIncompleta;
+    // Los colaboradores exentos (tuerca de asistencia) no generan avisos.
+    const exentos = new Set(config.exentos.colaboradoresUuids);
+    const incompletas = armarJornadas(marcaciones).filter(
+      (j) => j.fecha === fecha && j.incompleta && j.colaborador.estado && !ausencias.has(`${j.colaborador.id}|${fecha}`) && !exentos.has(j.colaborador.uuid),
+    );
+    const avisados = await AsistenciaAvisoJornada.findAll({ where: { fecha, tipo: 'INCOMPLETA' }, attributes: ['colaboradorId'] });
     const yaAvisados = new Set(avisados.map((a) => a.colaboradorId));
     const hora = (ms) => new Date(ms).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit' });
 
     const r = { fecha, incompletas: incompletas.length, enviados: 0, sinEmail: 0, resumenes: 0, fallidos: 0 };
     const detalle = new Map(); // jornada → tramos, también para el resumen de los superiores
-    const { jornadaIncompleta } = await configuracionService.getAsistenciaAlertasDestinatarios();
     // En copia: los usuarios de los roles elegidos y los usuarios elegidos uno a uno.
     const asignaciones = [
       { model: Finca, as: 'fincas', attributes: ['id'], through: { attributes: [] } },
@@ -502,18 +510,28 @@ export const asistenciaService = {
         );
       detalle.set(j, tramos);
       if (yaAvisados.has(j.colaborador.id)) continue;
-      // El aviso NO le llega al colaborador: solo a quienes están en copia (roles y usuarios elegidos en la tuerca de asistencia).
+      // Según la tuerca de asistencia: al colaborador (correo y/o app) y en copia los roles y usuarios elegidos.
       const copias = copiasDe(j.colaborador);
-      if (!copias.length) {
-        r.sinEmail += 1; // sin nadie en copia a quien avisar
-        logger.info('Jornada incompleta sin destinatarios en copia', { colaboradorId: j.colaborador.id, fecha });
+      const correoColaborador = jornadaIncompleta.alColaborador.correo ? j.colaborador.email?.trim() : null;
+      const porApp = jornadaIncompleta.alColaborador.app && j.colaborador.userId;
+      const [para, ...resto] = correoColaborador ? [correoColaborador, ...copias.filter((c) => c !== correoColaborador)] : copias;
+      if (!para && !porApp) {
+        r.sinEmail += 1; // sin nadie a quien avisar
+        logger.info('Jornada incompleta sin destinatarios', { colaboradorId: j.colaborador.id, fecha });
         continue;
       }
       try {
-        const [para, ...resto] = copias;
-        await mailService.sendJornadaIncompleta({ destinatario: para, cc: resto, nombre: j.colaborador.nombre, fecha, tramos });
-        await AsistenciaAvisoJornada.create({ colaboradorId: j.colaborador.id, fecha, email: para });
-        r.enviados += 1;
+        if (para) await mailService.sendJornadaIncompleta({ destinatario: para, cc: resto, nombre: j.colaborador.nombre, fecha, tramos });
+        if (porApp) {
+          await pushService.enviarAUsuarios([j.colaborador.userId], {
+            titulo: 'Jornada incompleta',
+            cuerpo: `Tu jornada del ${new Date(`${fecha}T12:00:00Z`).toLocaleDateString('es-CO', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })} quedó incompleta: ${tramos.map((t) => `${t.lugar}, ${t.detalle.toLowerCase()}`).join(' · ')}.`,
+            data: { tipo: 'ASISTENCIA_JORNADA_INCOMPLETA', fecha },
+          });
+          r.notificados = (r.notificados || 0) + 1;
+        }
+        await AsistenciaAvisoJornada.create({ colaboradorId: j.colaborador.id, fecha, tipo: 'INCOMPLETA', email: para || null });
+        if (para) r.enviados += 1;
       } catch (error) {
         r.fallidos += 1;
         logger.error('No se pudo enviar el aviso de jornada incompleta', { colaboradorId: j.colaborador.id, fecha, message: error.message });

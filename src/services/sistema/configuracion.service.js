@@ -403,22 +403,46 @@ export const configuracionService = {
   },
 
   // Destinatarios del Informe semanal de producción: correos sueltos + roles + usuarios (sin filtro de finca). Sin configurar = nadie.
+  // Avisos de asistencia: a quién le llega cada correo (roles + usuarios, según sus fincas y lugares asignados), si el colaborador
+  // también recibe el suyo (correo y/o notificación en la app) y qué colaboradores no generan avisos (exentos).
+  // Antes solo existía `jornadaIncompleta`, que también se usaba para los informes: si los informes no se han configurado, heredan esa lista.
   async getAsistenciaAlertasDestinatarios() {
     const config = await configuracionRepository.findByClave(CLAVE_ASISTENCIA_ALERTAS_DESTINATARIOS);
-    const vacio = { jornadaIncompleta: { rolesUuids: [], usuariosUuids: [] } };
-    if (!config?.valor) return vacio;
+    let g = {};
     try {
-      const guardado = JSON.parse(config.valor);
-      return { jornadaIncompleta: { ...vacio.jornadaIncompleta, ...(guardado.jornadaIncompleta || {}) } };
+      g = config?.valor ? JSON.parse(config.valor) : {};
     } catch {
-      return vacio;
+      g = {};
     }
+    const lista = (x) => [...new Set((Array.isArray(x) ? x : []).filter((v) => typeof v === 'string'))];
+    const grupo = (x, base = {}) => ({ rolesUuids: lista(x?.rolesUuids ?? base.rolesUuids), usuariosUuids: lista(x?.usuariosUuids ?? base.usuariosUuids) });
+    const alColaborador = (x, def) => ({ correo: typeof x?.correo === 'boolean' ? x.correo : def.correo, app: typeof x?.app === 'boolean' ? x.app : def.app });
+    const jornada = grupo(g.jornadaIncompleta);
+    return {
+      jornadaIncompleta: { ...jornada, alColaborador: alColaborador(g.jornadaIncompleta?.alColaborador, { correo: false, app: true }) },
+      ausencia: { ...grupo(g.ausencia), activo: Boolean(g.ausencia?.activo), alColaborador: alColaborador(g.ausencia?.alColaborador, { correo: false, app: false }) },
+      informeSemanal: grupo(g.informeSemanal, jornada),
+      informeMensual: grupo(g.informeMensual, jornada),
+      exentos: { colaboradoresUuids: lista(g.exentos?.colaboradoresUuids) },
+    };
   },
 
   async setAsistenciaAlertasDestinatarios(datos, actorId) {
-    const limpiar = (lista) => [...new Set((lista || []).filter((x) => typeof x === 'string'))];
+    const actual = await this.getAsistenciaAlertasDestinatarios();
+    const lista = (x, def) => (Array.isArray(x) ? [...new Set(x.filter((v) => typeof v === 'string'))] : def);
+    const grupo = (x, def) => ({ rolesUuids: lista(x?.rolesUuids, def.rolesUuids), usuariosUuids: lista(x?.usuariosUuids, def.usuariosUuids) });
+    const bool = (v, def) => (typeof v === 'boolean' ? v : def);
+    const alCol = (x, def) => ({ correo: bool(x?.correo, def.correo), app: bool(x?.app, def.app) });
     const valor = {
-      jornadaIncompleta: { rolesUuids: limpiar(datos?.jornadaIncompleta?.rolesUuids), usuariosUuids: limpiar(datos?.jornadaIncompleta?.usuariosUuids) },
+      jornadaIncompleta: { ...grupo(datos?.jornadaIncompleta, actual.jornadaIncompleta), alColaborador: alCol(datos?.jornadaIncompleta?.alColaborador, actual.jornadaIncompleta.alColaborador) },
+      ausencia: {
+        ...grupo(datos?.ausencia, actual.ausencia),
+        activo: bool(datos?.ausencia?.activo, actual.ausencia.activo),
+        alColaborador: alCol(datos?.ausencia?.alColaborador, actual.ausencia.alColaborador),
+      },
+      informeSemanal: grupo(datos?.informeSemanal, actual.informeSemanal),
+      informeMensual: grupo(datos?.informeMensual, actual.informeMensual),
+      exentos: { colaboradoresUuids: lista(datos?.exentos?.colaboradoresUuids, actual.exentos.colaboradoresUuids) },
     };
     await configuracionRepository.upsert(CLAVE_ASISTENCIA_ALERTAS_DESTINATARIOS, JSON.stringify(valor), actorId);
     return valor;

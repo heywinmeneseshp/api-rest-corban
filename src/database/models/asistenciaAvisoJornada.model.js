@@ -1,7 +1,7 @@
 import { DataTypes, Model } from 'sequelize';
 import { sequelize } from '../connection.js';
 
-// Correo de jornada incompleta ya enviado a un colaborador por un día.
+// Aviso de asistencia (jornada incompleta o ausencia) ya enviado por un colaborador y un día.
 export class AsistenciaAvisoJornada extends Model {}
 
 AsistenciaAvisoJornada.init(
@@ -9,7 +9,8 @@ AsistenciaAvisoJornada.init(
     id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
     colaboradorId: { type: DataTypes.INTEGER, allowNull: false, field: 'colaborador_id' },
     fecha: { type: DataTypes.DATEONLY, allowNull: false },
-    email: { type: DataTypes.STRING(150), allowNull: false },
+    tipo: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'INCOMPLETA' }, // INCOMPLETA | AUSENCIA
+    email: { type: DataTypes.STRING(150), allowNull: true },
   },
   {
     sequelize,

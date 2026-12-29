@@ -1,8 +1,9 @@
 import { Op } from 'sequelize';
-import { Colaborador, Finca, AsistenciaLugar, Semana, User, Role } from '../../database/associations.js';
+import { Colaborador, Finca, AsistenciaLugar, AsistenciaAvisoJornada, Semana, User, Role } from '../../database/associations.js';
 import { configuracionService } from '../sistema/configuracion.service.js';
 import { configuracionRepository } from '../../repositories/sistema/configuracion.repository.js';
 import { mailService } from '../sistema/mail.service.js';
+import { pushService } from '../sistema/push.service.js';
 import { logger } from '../../utils/logger.js';
 import { asistenciaService } from './asistencia.service.js';
 import { asistenciaNovedadService, whereColaboradores } from './asistenciaNovedad.service.js';
@@ -249,6 +250,27 @@ async function calcular(query, user, desde, hasta) {
   return { ...agregar(items, noMarcan), items };
 }
 
+// Usuarios activos de un grupo de la configuración (roles + usuarios), con sus fincas y lugares asignados.
+async function usuariosDe(cfg) {
+  const asignaciones = [
+    { model: Finca, as: 'fincas', attributes: ['id'], through: { attributes: [] } },
+    { model: AsistenciaLugar, as: 'lugares', attributes: ['id'], through: { attributes: [] }, paranoid: false },
+  ];
+  const attributes = ['id', 'nombre', 'apellido', 'usuario', 'email'];
+  const porRol = cfg.rolesUuids?.length
+    ? await User.findAll({
+        where: { estado: true },
+        attributes,
+        include: [{ model: Role, as: 'roles', attributes: ['id'], required: true, where: { uuid: cfg.rolesUuids }, through: { attributes: [] } }, ...asignaciones],
+      })
+    : [];
+  const porUsuario = cfg.usuariosUuids?.length ? await User.findAll({ where: { estado: true, uuid: cfg.usuariosUuids }, attributes, include: asignaciones }) : [];
+  return [...new Map([...porRol, ...porUsuario].map((u) => [u.id, u])).values()];
+}
+
+// ¿Le toca a este usuario el colaborador? Según sus fincas y lugares asignados; sin ninguno, todos.
+const leToca = (u, fincaId, lugarId) => (!u.fincas.length && !u.lugares.length) || u.fincas.some((f) => f.id === fincaId) || u.lugares.some((l) => l.id === lugarId);
+
 export const asistenciaInformeService = {
   async informe(query, user) {
     const p = await resolverPeriodo(query);
@@ -263,7 +285,7 @@ export const asistenciaInformeService = {
     };
   },
 
-  // Envía el informe (semanal o mensual) a los usuarios y roles de la configuración de asistencia (tuerca → copia de las alertas).
+  // Envía el informe (semanal o mensual) a los usuarios y roles de la configuración de asistencia (tuerca → informe semanal / mensual).
   // Cada uno recibe solo los colaboradores cuyo sitio habitual es una de sus fincas u oficinas asignadas; sin ninguna asignada, todos.
   async enviarInformes(query) {
     const p = await resolverPeriodo(query);
@@ -271,22 +293,9 @@ export const asistenciaInformeService = {
     const actual = await calcular({}, sistema, p.desde, p.hasta);
     const previo = p.anterior ? await calcular({}, sistema, p.anterior.desde, p.anterior.hasta) : null;
 
-    const { jornadaIncompleta: cfg } = await configuracionService.getAsistenciaAlertasDestinatarios();
-    const asignaciones = [
-      { model: Finca, as: 'fincas', attributes: ['id'], through: { attributes: [] } },
-      { model: AsistenciaLugar, as: 'lugares', attributes: ['id'], through: { attributes: [] }, paranoid: false },
-    ];
-    const porRol = cfg.rolesUuids?.length
-      ? await User.findAll({
-          where: { estado: true },
-          attributes: ['id', 'nombre', 'apellido', 'usuario', 'email'],
-          include: [{ model: Role, as: 'roles', attributes: ['id'], required: true, where: { uuid: cfg.rolesUuids }, through: { attributes: [] } }, ...asignaciones],
-        })
-      : [];
-    const porUsuario = cfg.usuariosUuids?.length
-      ? await User.findAll({ where: { estado: true, uuid: cfg.usuariosUuids }, attributes: ['id', 'nombre', 'apellido', 'usuario', 'email'], include: asignaciones })
-      : [];
-    const usuarios = [...new Map([...porRol, ...porUsuario].map((u) => [u.id, u])).values()].filter((u) => u.email?.trim());
+    const config = await configuracionService.getAsistenciaAlertasDestinatarios();
+    const cfg = p.tipo === 'mes' ? config.informeMensual : config.informeSemanal;
+    const usuarios = (await usuariosDe(cfg)).filter((u) => u.email?.trim());
 
     const r = { periodo: p.etiqueta, destinatarios: usuarios.length, enviados: 0, sinColaboradores: 0, fallidos: 0, correos: [] };
     for (const u of usuarios) {
@@ -318,6 +327,58 @@ export const asistenciaInformeService = {
       } catch (error) {
         r.fallidos += 1;
         logger.error('No se pudo enviar el informe de asistencia', { userId: u.id, message: error.message });
+      }
+    }
+    return r;
+  },
+
+  // Aviso de ausencia del día anterior: debía trabajar (días laborales, sin festivo), no marcó y no tiene novedad. Solo si está activado
+  // en la tuerca de asistencia; al colaborador (correo y/o app) y en copia los roles y usuarios elegidos. Un aviso por colaborador y día.
+  async enviarAvisosAusencia(fecha) {
+    const config = await configuracionService.getAsistenciaAlertasDestinatarios();
+    const cfg = config.ausencia;
+    const r = { fecha, ausentes: 0, enviados: 0, notificados: 0, sinDestinatario: 0, fallidos: 0 };
+    if (!cfg.activo) return r;
+    const sistema = { id: null, roles: ['Administrador'], permissions: [], fincaIds: null, lugarIds: null };
+    const { items } = await calcular({}, sistema, fecha, fecha);
+    const exentos = new Set(config.exentos.colaboradoresUuids);
+    const ausentes = items.filter((i) => i.fechasInjustificadas.includes(fecha) && !exentos.has(i.colaborador.uuid));
+    r.ausentes = ausentes.length;
+    if (!ausentes.length) return r;
+
+    const fichas = new Map(
+      (await Colaborador.findAll({ where: { uuid: ausentes.map((i) => i.colaborador.uuid) }, attributes: ['id', 'uuid', 'email', 'userId'] })).map((c) => [c.uuid, c]),
+    );
+    const avisados = new Set((await AsistenciaAvisoJornada.findAll({ where: { fecha, tipo: 'AUSENCIA' }, attributes: ['colaboradorId'] })).map((a) => a.colaboradorId));
+    const copiaUsuarios = await usuariosDe(cfg);
+    const fechaTxt = new Date(`${fecha}T12:00:00Z`).toLocaleDateString('es-CO', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
+
+    for (const i of ausentes) {
+      const c = fichas.get(i.colaborador.uuid);
+      if (!c || avisados.has(c.id)) continue;
+      const copias = [...new Set(copiaUsuarios.filter((u) => leToca(u, i._fincaId, i._lugarId)).map((u) => u.email?.trim()).filter(Boolean))];
+      const correoColaborador = cfg.alColaborador.correo ? c.email?.trim() : null;
+      const porApp = cfg.alColaborador.app && c.userId;
+      const [para, ...resto] = correoColaborador ? [correoColaborador, ...copias.filter((x) => x !== correoColaborador)] : copias;
+      if (!para && !porApp) {
+        r.sinDestinatario += 1;
+        continue;
+      }
+      try {
+        if (para) await mailService.sendAusenciaAsistencia({ destinatario: para, cc: resto, nombre: i.colaborador.nombre, fecha, sitio: i.sitio });
+        if (porApp) {
+          await pushService.enviarAUsuarios([c.userId], {
+            titulo: 'Ausencia sin registrar',
+            cuerpo: `No tienes marcaciones el ${fechaTxt}. Si faltaste por una novedad (incapacidad, permiso...), avísale a tu superior.`,
+            data: { tipo: 'ASISTENCIA_AUSENCIA', fecha },
+          });
+          r.notificados += 1;
+        }
+        await AsistenciaAvisoJornada.create({ colaboradorId: c.id, fecha, tipo: 'AUSENCIA', email: para || null });
+        if (para) r.enviados += 1;
+      } catch (error) {
+        r.fallidos += 1;
+        logger.error('No se pudo enviar el aviso de ausencia', { colaboradorId: c.id, fecha, message: error.message });
       }
     }
     return r;

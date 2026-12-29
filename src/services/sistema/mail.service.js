@@ -730,6 +730,34 @@ export const mailService = {
     await transporter.sendMail({ from, to: destinatario, cc: cc.length ? cc : undefined, subject: `${marca} — Jornada incompleta de ${nombre}: ${fechaLegible}`, html });
   },
 
+  // Aviso de ausencia: el colaborador debía trabajar ese día, no marcó y no tiene novedad registrada.
+  async sendAusenciaAsistencia({ destinatario, cc = [], nombre, fecha, sitio }) {
+    const { nombre: marca, nombreHtml: marcaHtml, from } = await obtenerMarca();
+    const fechaLegible = formatearFechaLarga(fecha);
+    const html = `
+      <div style="font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; max-width: 640px; margin: 0 auto; background: #ffffff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 12px rgba(0,0,0,.08);">
+        <div style="background: linear-gradient(135deg, #166534 0%, #22a35e 100%); padding: 28px 32px; text-align: center;">
+          <h1 style="color: #fff; margin: 0; font-size: 22px; font-weight: 700;">${marcaHtml}</h1>
+          <p style="color: rgba(255,255,255,.85); margin: 4px 0 0; font-size: 13px;">Asistencia — Ausencia</p>
+        </div>
+        <div style="padding: 32px; color: #374151; font-size: 14px; line-height: 1.5;">
+          <p style="margin: 0 0 12px;"><strong>${escaparHtml(nombre)}</strong>${sitio ? ` (${escaparHtml(sitio)})` : ''} no registró asistencia el <strong>${fechaLegible}</strong>, que era día laboral, y no tiene novedad registrada.</p>
+          <p style="margin: 0;">Si faltó por una novedad (incapacidad, permiso, vacaciones...), regístrala en Asistencia → Novedades.</p>
+        </div>
+        <div style="background: #f9fafb; padding: 16px 32px; text-align: center; border-top: 1px solid #e5e7eb;">
+          <p style="margin: 0; color: #9ca3af; font-size: 11px;">Este mensaje se generó automáticamente, por favor no respondas a este correo.</p>
+        </div>
+      </div>
+    `;
+
+    if (!isConfigured || !transporter) {
+      console.log(`📧  MAIL SERVICE (no configurado) — ausencia: ${destinatario} ${fecha} ${nombre}`);
+      return;
+    }
+
+    await transporter.sendMail({ from, to: destinatario, cc: cc.length ? cc : undefined, subject: `${marca} — Ausencia de ${nombre}: ${fechaLegible}`, html });
+  },
+
   // Resumen al superior: colaboradores con jornada incompleta. `filas`: [{ colaborador, lugar, detalle }].
   // Informe semanal o mensual de asistencia (resumen, ausentismo sin justificar, jornadas incompletas y por sitio).
   async sendInformeAsistencia({ destinatario, nombre, periodo, anteriorEtiqueta, resumen, anterior, sitios, alertas, incompletas }) {
