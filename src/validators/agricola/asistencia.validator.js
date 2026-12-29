@@ -144,6 +144,19 @@ export const resolverSolicitudRostroSchema = Joi.object({
   query: Joi.object({}),
 });
 
+const horaHHMM = Joi.string().pattern(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const marcacionManualSchema = Joi.object({
+  body: Joi.object({
+    colaboradorUuid: uuidRef.required(),
+    fecha: Joi.date().iso().required(),
+    entrada: horaHHMM.allow('', null),
+    salida: horaHHMM.allow('', null),
+    motivo: Joi.string().trim().min(3).max(255).required(),
+  }).or('entrada', 'salida'),
+  params: Joi.object({}),
+  query: Joi.object({}),
+});
+
 export const eliminarMarcacionSchema = Joi.object({
   body: Joi.object({}),
   params: Joi.object({ uuid: uuidRef.required() }),

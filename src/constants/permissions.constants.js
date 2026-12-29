@@ -351,6 +351,7 @@ export const PERMISSIONS = {
   ASISTENCIA_REGISTRAR: 'asistencia.registrar',
   ASISTENCIA_NOVEDADES_GESTIONAR: 'asistencia.novedades.gestionar',
   ASISTENCIA_APROBAR_ROSTRO: 'asistencia.aprobar_rostro',
+  ASISTENCIA_MARCACION_MANUAL: 'asistencia.marcacion_manual',
   MENU_ASISTENCIA: 'menu.asistencia',
   MENU_REPORTES: 'menu.reportes',
 
@@ -714,6 +715,7 @@ export const PERMISSIONS_SEED = [
   { codigo: PERMISSIONS.ASISTENCIA_NOVEDADES_VER, nombre: 'Ver novedades de asistencia (vacaciones, compensatorios...)' },
   { codigo: PERMISSIONS.ASISTENCIA_NOVEDADES_GESTIONAR, nombre: 'Registrar novedades de asistencia' },
   { codigo: PERMISSIONS.ASISTENCIA_APROBAR_ROSTRO, nombre: 'Aprobar nuevos registros de rostro y quitar rostros' },
+  { codigo: PERMISSIONS.ASISTENCIA_MARCACION_MANUAL, nombre: 'Ingresar marcaciones manuales (entrada/salida de quien olvidó marcar)' },
   { codigo: PERMISSIONS.MENU_ASISTENCIA, nombre: 'Ver ítem de menú Asistencia' },
   { codigo: PERMISSIONS.MENU_REPORTES, nombre: 'Ver ítem de menú Reportes' },
 

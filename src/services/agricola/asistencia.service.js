@@ -244,7 +244,7 @@ export function armarJornadas(marcaciones, hoy = diaBogota(Date.now())) {
     };
     let abierta = null;
     const cerrarSinSalida = () => {
-      if (abierta) agregar({ finca: abierta.finca, entrada: abierta.ms, salida: null, entradaGps: abierta.gps, salidaGps: null, estado: 'SIN_SALIDA' });
+      if (abierta) agregar({ finca: abierta.finca, entrada: abierta.ms, salida: null, entradaGps: abierta.gps, salidaGps: null, entradaManual: abierta.manual, salidaManual: null, estado: 'SIN_SALIDA' });
       abierta = null;
     };
 
@@ -253,13 +253,13 @@ export function armarJornadas(marcaciones, hoy = diaBogota(Date.now())) {
       if (m.tipo === 'ENTRADA') {
         if (mismaAbierta) continue; // entrada repetida: cuenta la primera
         cerrarSinSalida();
-        abierta = { finca: m.finca, ms: m.ms, gps: m.gps ?? null };
+        abierta = { finca: m.finca, ms: m.ms, gps: m.gps ?? null, manual: m.manual ?? null };
       } else if (mismaAbierta) {
-        agregar({ finca: m.finca, entrada: abierta.ms, salida: m.ms, entradaGps: abierta.gps, salidaGps: m.gps ?? null, estado: 'COMPLETA' });
+        agregar({ finca: m.finca, entrada: abierta.ms, salida: m.ms, entradaGps: abierta.gps, salidaGps: m.gps ?? null, entradaManual: abierta.manual, salidaManual: m.manual ?? null, estado: 'COMPLETA' });
         abierta = null;
       } else {
         cerrarSinSalida();
-        agregar({ finca: m.finca, entrada: null, salida: m.ms, entradaGps: null, salidaGps: m.gps ?? null, estado: 'SIN_ENTRADA' });
+        agregar({ finca: m.finca, entrada: null, salida: m.ms, entradaGps: null, salidaGps: m.gps ?? null, entradaManual: null, salidaManual: m.manual ?? null, estado: 'SIN_ENTRADA' });
       }
     }
     cerrarSinSalida();
@@ -301,6 +301,10 @@ export function armarJornadas(marcaciones, hoy = diaBogota(Date.now())) {
         ultimaSalida: ultima ? ultima.salida : null,
         primeraEntradaGps: primera ? primera.entradaGps : null,
         ultimaSalidaGps: ultima ? ultima.salidaGps : null,
+        // Marcación ingresada a mano: { por, motivo, registrada } (quién la ingresó); null si fue con rostro.
+        primeraEntradaManual: primera ? primera.entradaManual || null : null,
+        ultimaSalidaManual: ultima ? ultima.salidaManual || null : null,
+        manual: est.some((t) => t.entradaManual || t.salidaManual),
         // Lugar (finca u oficina) de la primera entrada y de la última salida, para el mapa (perímetro de la finca).
         primeraEntradaLugar: primera ? { uuid: primera.finca.uuid, nombre: primera.finca.nombre, tipo: primera.finca.tipo } : null,
         ultimaSalidaLugar: ultima ? { uuid: ultima.finca.uuid, nombre: ultima.finca.nombre, tipo: ultima.finca.tipo } : null,
@@ -1031,9 +1035,10 @@ export const asistenciaService = {
 
     const rows = await AsistenciaMarcacion.findAll({
       where,
-      attributes: ['tipo', 'fechaHora', 'lat', 'lng', 'fincaId', 'lugarId'],
+      attributes: ['tipo', 'fechaHora', 'lat', 'lng', 'fincaId', 'lugarId', 'manual', 'motivo', 'createdAt'],
       include: [
         { model: Colaborador, as: 'colaborador', attributes: ['id', 'uuid', 'nombre', 'apellido', 'documento', 'cargo'] },
+        { model: User, as: 'creador', attributes: ['nombre'], required: false },
         { model: Finca, as: 'finca', attributes: ['id', 'uuid', 'nombre'] },
         { model: AsistenciaLugar, as: 'lugar', attributes: LUGAR_ATTRS, paranoid: false },
       ],
@@ -1046,6 +1051,7 @@ export const asistenciaService = {
         ms: new Date(isoUtc(r.fechaHora)).getTime(),
         finca: ubicacionDe(r), // la «finca» de la jornada es la ubicación: finca o lugar
         gps: r.lat === null || r.lng === null ? null : { lat: Number(r.lat), lng: Number(r.lng), fueraDelArea: fueraDelArea(r) },
+        manual: r.manual ? { por: r.creador?.nombre || null, motivo: r.motivo || null, registrada: r.createdAt ? new Date(r.createdAt).toISOString() : null } : null,
         colaborador: {
           id: r.colaborador.id,
           uuid: r.colaborador.uuid,
@@ -1195,6 +1201,38 @@ export const asistenciaService = {
     if (!lugar) throw ApiError.notFound('Lugar no encontrado');
     await lugar.update({ deletedBy: actorId });
     await lugar.destroy();
+  },
+
+  // Entrada y/o salida ingresadas a mano (hora Colombia) para quien olvidó marcar. Quedan con `manual`, el motivo y quién las
+  // ingresó (created_by). Se ubican en la finca o lugar del colaborador. No se repite una marcación igual ni se deja una salida
+  // antes de la entrada.
+  async registrarManual({ colaboradorUuid, fecha, entrada, salida, motivo }, user) {
+    const colaborador = await findColaboradorOrFail(colaboradorUuid);
+    if (!enAlcance(colaborador, user)) throw ApiError.forbidden('No tienes acceso a este colaborador');
+    if (!colaborador.fincaId && !colaborador.lugarId) throw ApiError.badRequest('El colaborador no tiene finca ni lugar asignado');
+    const dia = typeof fecha === 'string' ? fecha.slice(0, 10) : new Date(fecha).toISOString().slice(0, 10);
+    const aUtc = (hhmm) => new Date(`${dia}T${hhmm}:00-05:00`);
+    const marcas = [];
+    if (entrada) marcas.push({ tipo: 'ENTRADA', fechaHora: aUtc(entrada) });
+    if (salida) marcas.push({ tipo: 'SALIDA', fechaHora: aUtc(salida) });
+    if (entrada && salida && aUtc(salida) <= aUtc(entrada)) throw ApiError.badRequest('La salida debe ser después de la entrada');
+    if (marcas.some((m) => m.fechaHora.getTime() > Date.now())) throw ApiError.badRequest('No se pueden registrar marcaciones en el futuro');
+    const inicio = new Date(`${dia}T00:00:00-05:00`);
+    const fin = new Date(inicio.getTime() + MS_DIA - 1);
+    const existentes = await AsistenciaMarcacion.findAll({ where: { colaboradorId: colaborador.id, fechaHora: { [Op.between]: [inicio, fin] } }, attributes: ['tipo', 'fechaHora'] });
+    for (const m of marcas) {
+      if (existentes.some((e) => e.tipo === m.tipo)) {
+        throw ApiError.conflict(`${nombreCompleto(colaborador)} ya tiene una ${m.tipo === 'ENTRADA' ? 'entrada' : 'salida'} registrada ese día`);
+      }
+    }
+    const entradaExistente = existentes.find((e) => e.tipo === 'ENTRADA');
+    if (salida && !entrada && entradaExistente && aUtc(salida) <= new Date(entradaExistente.fechaHora)) throw ApiError.badRequest('La salida debe ser después de la entrada registrada');
+    const salidaExistente = existentes.find((e) => e.tipo === 'SALIDA');
+    if (entrada && !salida && salidaExistente && aUtc(entrada) >= new Date(salidaExistente.fechaHora)) throw ApiError.badRequest('La entrada debe ser antes de la salida registrada');
+    await AsistenciaMarcacion.bulkCreate(
+      marcas.map((m) => ({ colaboradorId: colaborador.id, fincaId: colaborador.lugarId ? null : colaborador.fincaId, lugarId: colaborador.lugarId || null, tipo: m.tipo, fechaHora: m.fechaHora, manual: true, motivo: motivo.trim(), createdBy: user.id })),
+    );
+    return { colaborador: { uuid: colaborador.uuid, nombre: nombreCompleto(colaborador) }, fecha: dia, registradas: marcas.map((m) => m.tipo) };
   },
 
   async eliminar(uuid, actorId) {

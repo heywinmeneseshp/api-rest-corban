@@ -20,6 +20,9 @@ AsistenciaMarcacion.init(
     lat: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
     lng: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
     distancia: { type: DataTypes.DECIMAL(6, 4), allowNull: true },
+    // Ingresada a mano por un usuario autorizado (la persona olvidó marcar); quién la ingresó queda en created_by.
+    manual: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    motivo: { type: DataTypes.STRING(255), allowNull: true },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },
