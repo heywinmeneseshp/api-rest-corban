@@ -263,7 +263,7 @@ router.post(
  *       201: { description: Procesadas }
  */
 // Entrada/salida ingresada a mano para quien olvidó marcar (queda como manual, con motivo y quién la ingresó).
-router.post('/marcaciones/manual', auth, permission(PERMISSIONS.ASISTENCIA_MARCACION_MANUAL), validate(marcacionManualSchema), asyncHandler(async (req, res) => {
+router.post('/marcaciones/manual', auth, permission(PERMISSIONS.ASISTENCIA_NOVEDADES_GESTIONAR, PERMISSIONS.ASISTENCIA_MARCACION_MANUAL), validate(marcacionManualSchema), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { statusCode: HTTP_STATUS.CREATED, message: 'Marcación manual registrada', data: await asistenciaService.registrarManual(req.body, req.user) });
 }));
 
