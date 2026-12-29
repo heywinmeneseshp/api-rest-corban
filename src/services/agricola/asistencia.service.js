@@ -1226,9 +1226,10 @@ export const asistenciaService = {
       }
     }
     const entradaExistente = existentes.find((e) => e.tipo === 'ENTRADA');
-    if (salida && !entrada && entradaExistente && aUtc(salida) <= new Date(entradaExistente.fechaHora)) throw ApiError.badRequest('La salida debe ser después de la entrada registrada');
+    const horaCo = (v) => new Date(isoUtc(v)).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Bogota' });
+    if (salida && !entrada && entradaExistente && aUtc(salida) <= new Date(isoUtc(entradaExistente.fechaHora))) throw ApiError.badRequest(`La salida debe ser después de la entrada registrada (${horaCo(entradaExistente.fechaHora)})`);
     const salidaExistente = existentes.find((e) => e.tipo === 'SALIDA');
-    if (entrada && !salida && salidaExistente && aUtc(entrada) >= new Date(salidaExistente.fechaHora)) throw ApiError.badRequest('La entrada debe ser antes de la salida registrada');
+    if (entrada && !salida && salidaExistente && aUtc(entrada) >= new Date(isoUtc(salidaExistente.fechaHora))) throw ApiError.badRequest(`La entrada debe ser antes de la salida registrada (${horaCo(salidaExistente.fechaHora)})`);
     await AsistenciaMarcacion.bulkCreate(
       marcas.map((m) => ({ colaboradorId: colaborador.id, fincaId: colaborador.lugarId ? null : colaborador.fincaId, lugarId: colaborador.lugarId || null, tipo: m.tipo, fechaHora: m.fechaHora, manual: true, motivo: motivo.trim(), createdBy: user.id })),
     );
