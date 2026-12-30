@@ -228,6 +228,23 @@ async function enviarAvisoEstimacion({ tipo, solicitanteId, filas, detalle = '' 
   await enviarNotificacionEstimacion({ tipo, solicitanteId, filas, detalle });
 }
 
+// Aprobaciones/rechazos seguidos (una por semana) se juntan: se espera a que pase un minuto sin resolver otra del mismo
+// solicitante y se envía un solo correo y una sola notificación con todas las semanas.
+const ESPERA_AGRUPAR_MS = 60 * 1000;
+const avisosEnEspera = new Map();
+function avisarResolucionAgrupada({ tipo, solicitanteId, detalle, fila }) {
+  const clave = `${tipo}|${solicitanteId || ''}|${detalle || ''}`;
+  const actual = avisosEnEspera.get(clave) || { tipo, solicitanteId, detalle, filas: [] };
+  clearTimeout(actual.timer);
+  actual.filas.push(fila);
+  actual.timer = setTimeout(() => {
+    avisosEnEspera.delete(clave);
+    enviarAvisoEstimacion({ tipo: actual.tipo, solicitanteId: actual.solicitanteId, detalle: actual.detalle, filas: actual.filas });
+  }, ESPERA_AGRUPAR_MS);
+  actual.timer.unref?.();
+  avisosEnEspera.set(clave, actual);
+}
+
 // Notificación (campana de la web + push a la app finca), además del correo:
 // - re-estimación pendiente → solo a los usuarios y roles elegidos en la configuración de estimaciones (los que aprueban);
 // - aprobada / rechazada → a quien hizo la re-estimación.
@@ -246,7 +263,7 @@ async function enviarNotificacionEstimacion({ tipo, solicitanteId, filas, detall
       });
     } else if ((tipo === 'APROBADA' || tipo === 'RECHAZADA') && solicitanteId) {
       await pushService.enviarAUsuarios([solicitanteId], {
-        titulo: tipo === 'APROBADA' ? 'Re-estimación aprobada' : 'Re-estimación rechazada',
+        titulo: filas.length > 1 ? `${filas.length} re-estimaciones ${tipo === 'APROBADA' ? 'aprobadas' : 'rechazadas'}` : tipo === 'APROBADA' ? 'Re-estimación aprobada' : 'Re-estimación rechazada',
         cuerpo: `${resumen}${detalle ? ` · ${detalle}` : ''}`,
         data: { tipo: tipo === 'APROBADA' ? 'ESTIMACION_APROBADA' : 'ESTIMACION_RECHAZADA' },
       });
@@ -917,11 +934,11 @@ export const estimacionFincaService = {
       }
       await cambio.update({ estado: aprobar ? 'APROBADA' : 'RECHAZADA', motivoRechazo: aprobar ? null : String(motivo).trim(), resueltoBy: actorId, resueltoAt: new Date() }, { transaction });
     });
-    await enviarAvisoEstimacion({
+    avisarResolucionAgrupada({
       tipo: aprobar ? 'APROBADA' : 'RECHAZADA',
       solicitanteId: cambio.solicitadoBy,
       detalle: aprobar ? '' : `Motivo: ${String(motivo).trim()}`,
-      filas: [{ finca: cambio.finca?.nombre, semana: cambio.semana?.codigo, anterior: cambio.cajasAnterior, nueva: cambio.cajasNueva }],
+      fila: { finca: cambio.finca?.nombre, semana: cambio.semana?.codigo, anterior: cambio.cajasAnterior, nueva: cambio.cajasNueva },
     });
     return { uuid: cambio.uuid, estado: cambio.estado };
   },
