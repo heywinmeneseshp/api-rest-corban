@@ -143,8 +143,6 @@ async function bolsillos(cajas) {
   }
   return out;
 }
-const MEDIOS = { EFECTIVO: 'efectivo', BANCO: 'cuenta bancaria' };
-const fmtPesos = (n) => `$${Number(n || 0).toLocaleString('es-CO')}`;
 
 // Correos guardados como texto separado por comas / punto y coma / saltos de línea.
 const listaCorreos = (t) => [...new Set(String(t || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
@@ -438,10 +436,7 @@ export const cajaMenorService = {
     payload = { ...payload, concepto: conc.concepto, valor: r2(conc.valor - totalRet) };
     validarGasto(payload);
     const medioPago = payload.medioPago === 'BANCO' ? 'BANCO' : 'EFECTIVO';
-    const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
-    if (Number(payload.valor) > saldo + 0.001) throw ApiError.badRequest(`El gasto supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
-    const disponible = (await bolsillos([caja])).get(caja.id)[medioPago === 'BANCO' ? 'banco' : 'efectivo'];
-    if (Number(payload.valor) > disponible + 0.001) throw ApiError.badRequest(`El gasto supera lo que hay en ${MEDIOS[medioPago]} (${fmtPesos(disponible)})`);
+    // Se permite dejar la caja (o el efectivo / la cuenta) en negativo.
     // Lo nuevo (conceptos, proveedor) entra al catálogo; un NIT ya registrado usa el proveedor del catálogo.
     const prov = await cajaMenorCatalogoService.registrarDeGasto({ conceptos: conc.renglones.map((c) => c.concepto), proveedor: payload.proveedor, nit: payload.nit });
     const gasto = await CajaMenorGasto.create({
@@ -467,7 +462,7 @@ export const cajaMenorService = {
   },
 
   async editarGasto(gastoUuid, payload, user) {
-    const { gasto, caja } = await gastoAccesible(gastoUuid, user, { editable: true });
+    const { gasto } = await gastoAccesible(gastoUuid, user, { editable: true });
     const conc = normalizarConceptos(payload);
     // Con conceptos o retenciones nuevos se recalcula: bruto (conceptos) − retenciones = valor. Si cambian los conceptos y no
     // llegan retenciones, las que tenía con porcentaje se recalculan sobre el nuevo bruto.
@@ -484,19 +479,6 @@ export const cajaMenorService = {
     }
     const nuevo = { ...gasto.toJSON(), ...payload };
     validarGasto(nuevo);
-    if (payload.valor !== undefined) {
-      const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
-      if (Number(payload.valor) - Number(gasto.valor) > saldo + 0.001) throw ApiError.badRequest(`El nuevo valor supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
-    }
-    const medioNuevo = payload.medioPago ? (payload.medioPago === 'BANCO' ? 'BANCO' : 'EFECTIVO') : gasto.medioPago || 'EFECTIVO';
-    if (payload.valor !== undefined || medioNuevo !== gasto.medioPago) {
-      const b = (await bolsillos([caja])).get(caja.id);
-      // Lo que ya descontaba este gasto vuelve a su bolsillo (si se registró después de empezar a llevar los bolsillos).
-      const contado = !caja.bolsillosDesde || new Date(gasto.createdAt) > new Date(caja.bolsillosDesde);
-      const disponible = b[medioNuevo === 'BANCO' ? 'banco' : 'efectivo'] + (contado && (gasto.medioPago || 'EFECTIVO') === medioNuevo ? Number(gasto.valor) : 0);
-      const valorNuevo = payload.valor !== undefined ? Number(payload.valor) : Number(gasto.valor);
-      if (valorNuevo > disponible + 0.001) throw ApiError.badRequest(`El gasto supera lo que hay en ${MEDIOS[medioNuevo]} (${fmtPesos(disponible)})`);
-    }
     const data = { updatedBy: user.id };
     if (conc || payload.proveedor !== undefined || payload.nit !== undefined) {
       const prov = await cajaMenorCatalogoService.registrarDeGasto({
@@ -510,7 +492,7 @@ export const cajaMenorService = {
     if (rets) Object.assign(data, { valorBruto: payload.valorBruto, totalRetenciones: payload.totalRetenciones });
     for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura', 'observacion']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
     if (payload.valor !== undefined) data.valor = r2(payload.valor);
-    if (payload.medioPago) data.medioPago = medioNuevo;
+    if (payload.medioPago) data.medioPago = payload.medioPago === 'BANCO' ? 'BANCO' : 'EFECTIVO';
     await sequelize.transaction(async (transaction) => {
       await gasto.update(data, { transaction });
       if (conc) {
@@ -557,15 +539,12 @@ export const cajaMenorService = {
   },
 
   // ---------- Efectivo y cuenta bancaria ----------
-  // Retiro (cuenta → efectivo) o consignación (efectivo → cuenta). No cambia el saldo total; no puede dejar negativo el origen.
+  // Retiro (cuenta → efectivo) o consignación (efectivo → cuenta). No cambia el saldo total; puede dejar negativo el origen.
   async crearMovimiento(uuid, payload, archivos, user) {
     const caja = await cajaAccesible(uuid, user, { soloActiva: true });
     const tipo = payload.tipo === 'CONSIGNACION' ? 'CONSIGNACION' : 'RETIRO';
     const valor = r2(payload.valor);
     if (!(valor > 0)) throw ApiError.badRequest('El valor debe ser mayor que cero');
-    const b = (await bolsillos([caja])).get(caja.id);
-    const origen = tipo === 'RETIRO' ? b.banco : b.efectivo;
-    if (valor > origen + 0.001) throw ApiError.badRequest(`No alcanza: en ${tipo === 'RETIRO' ? 'la cuenta bancaria' : 'efectivo'} hay ${fmtPesos(origen)}`);
     let soporte = {};
     if (archivos?.length) {
       try {
