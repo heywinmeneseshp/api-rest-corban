@@ -13,6 +13,7 @@ import { iniciarJobAvisoEstimacionResuelta } from './jobs/avisoEstimacionResuelt
 import { iniciarJobObjetivosSemana } from './jobs/objetivosSemana.job.js';
 import { iniciarJobRespaldoBaseDatos } from './jobs/respaldoBaseDatos.job.js';
 import { logger } from './utils/logger.js';
+import { iniciarSocket } from './realtime/socket.js';
 import { verificarCatalogo, describirProblemas } from './constants/permisosCatalogo.check.js';
 
 const start = async () => {
@@ -40,6 +41,7 @@ const start = async () => {
       logger.info(`Servidor escuchando en el puerto ${env.port} (${env.nodeEnv})`);
       logger.info(`Documentación disponible en http://localhost:${env.port}/api-docs`);
     });
+    iniciarSocket(server);
 
     // Solo tiene sentido en un proceso de larga duración (Docker/VPS) — en
     // Vercel (serverless, sin estado entre invocaciones) el envío semanal lo

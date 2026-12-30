@@ -20,6 +20,7 @@ import { resolverCargo } from '../seguridad/cargo.service.js';
 import { identificar, descriptorValido } from './asistencia.service.js';
 import { mailService } from '../sistema/mail.service.js';
 import { logger } from '../../utils/logger.js';
+import { avisarCampana } from '../../realtime/socket.js';
 
 // Capacitaciones (Colaboradores). Se programan en la web (quien tenga `capacitacion.gestionar`), se invita a usuarios y a
 // colaboradores sin usuario; el creador habilita la marcación desde App Finca. Los invitados con usuario marcan ellos mismos
@@ -65,6 +66,8 @@ async function enviarInvitaciones(capId, invitadoIds = null) {
     const cap = await Capacitacion.findByPk(capId, { include: INCLUDE_DETALLE });
     const invitados = (cap.invitados || []).filter((i) => !invitadoIds || invitadoIds.includes(i.id));
     if (!invitados.length) return;
+    // La invitación aparece al instante en la campana de la web.
+    avisarCampana(invitados.map((i) => i.userId || i.colaborador?.userId));
     const usuarios = await User.findAll({ where: { id: invitados.map((i) => i.userId).filter(Boolean) }, attributes: ['id', 'email'] });
     const colabs = await Colaborador.findAll({ where: { id: invitados.map((i) => i.colaboradorId).filter(Boolean) }, attributes: ['id', 'email'] });
     const correoUsuario = new Map(usuarios.map((u) => [u.id, u.email]));
@@ -596,6 +599,9 @@ export const capacitacionService = {
       if (!cap.firmaCapacitador) throw ApiError.badRequest('Firma la capacitación antes de cerrarla');
       await cap.update({ estado, cerradaEn: new Date(), updatedBy: user.id });
       await programarSiguiente(cap, user);
+      // Al cerrarse, la invitación desaparece de la campana de quienes no habían respondido.
+      const invs = await CapacitacionInvitado.findAll({ where: { capacitacionId: cap.id }, include: [{ model: Colaborador, as: 'colaborador', attributes: ['userId'] }] });
+      avisarCampana(invs.map((i) => i.userId || i.colaborador?.userId));
     }
     return this.detalle(uuid, user);
   },

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
+import { avisarCampana } from '../../realtime/socket.js';
 import { logger } from '../../utils/logger.js';
 
 // Notificaciones push de la app móvil por Expo Push (https://exp.host). Cada celular registra su token al iniciar sesión.
@@ -91,6 +92,7 @@ export const pushService = {
         ]),
       },
     );
+    avisarCampana(userIds);
   },
 
   // No lanza errores: quien llama no espera ni falla si Expo no responde (solo queda en el log).
