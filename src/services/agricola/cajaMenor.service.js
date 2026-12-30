@@ -679,12 +679,21 @@ export const cajaMenorService = {
       const gastos = await CajaMenorGasto.findAll({ where, transaction, lock: transaction.LOCK.UPDATE });
       if (!gastos.length) throw ApiError.badRequest('No hay gastos sin legalizar para incluir');
       if (gastoUuids?.length && gastos.length !== gastoUuids.length) throw ApiError.badRequest('Algunos gastos ya están legalizados o no son de esta caja');
-      const ultimo = await CajaMenorLegalizacion.max('numero', { where: { cajaId: caja.id }, paranoid: false, transaction });
+      // Sigue el último número de las legalizaciones vigentes: las eliminadas no gastan número (así no quedan huecos).
+      const ultimo = await CajaMenorLegalizacion.max('numero', { where: { cajaId: caja.id }, transaction });
+      const numero = Math.max((ultimo || 0) + 1, caja.consecutivoInicial || 1);
+      // Una eliminada que ocupe ese número o uno mayor se borra del todo para liberar el consecutivo (índice único caja+número).
+      await CajaMenorLegalizacion.destroy({
+        where: { cajaId: caja.id, numero: { [Op.gte]: numero }, deletedAt: { [Op.ne]: null } },
+        force: true,
+        paranoid: false,
+        transaction,
+      });
       const leg = await CajaMenorLegalizacion.create(
         {
           cajaId: caja.id,
-          // Sigue el último número de la caja, pero nunca por debajo del consecutivo inicial configurado.
-          numero: Math.max((ultimo || 0) + 1, caja.consecutivoInicial || 1),
+          // Nunca por debajo del consecutivo inicial configurado.
+          numero,
           fecha: fecha || new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10),
           total: r2(gastos.reduce((s, g) => s + Number(g.valor), 0)),
           observacion: observacion?.trim() || null,
