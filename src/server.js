@@ -6,7 +6,6 @@ import { runPendingMigrationsAndSeeders } from './database/migrationRunner.js';
 import { iniciarJobAlertasSanidadVegetal } from './jobs/alertasSanidadVegetal.job.js';
 import { iniciarJobEstacionSinDatos } from './jobs/estacionSinDatos.job.js';
 import { iniciarJobOpenMeteo } from './jobs/openMeteo.job.js';
-import { iniciarJobJornadaIncompleta } from './jobs/jornadaIncompleta.job.js';
 import { iniciarJobInformeAsistencia } from './jobs/informeAsistencia.job.js';
 import { iniciarJobMantenimientoProgramado } from './jobs/mantenimientoProgramado.job.js';
 import { iniciarJobEstimacionLimite } from './jobs/estimacionLimite.job.js';
@@ -47,7 +46,8 @@ const start = async () => {
     iniciarJobAlertasSanidadVegetal();
     iniciarJobEstacionSinDatos();
     iniciarJobOpenMeteo();
-    iniciarJobJornadaIncompleta();
+    // Avisos diarios por correo (jornadas incompletas e inasistencias a cada persona) desactivados: llenaban el cupo diario de
+    // Gmail. Solo salen los informes semanales y mensuales (iniciarJobInformeAsistencia) a quien se configure.
     iniciarJobInformeAsistencia();
     iniciarJobMantenimientoProgramado();
     iniciarJobEstimacionLimite();
