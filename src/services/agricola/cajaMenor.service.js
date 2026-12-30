@@ -1,6 +1,6 @@
 import { Op } from 'sequelize';
 import { sequelize } from '../../database/connection.js';
-import { CajaMenor, CajaMenorUsuario, CajaMenorGastoRetencion, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, Finca, User } from '../../database/associations.js';
+import { CajaMenor, CajaMenorUsuario, CajaMenorGastoRetencion, CajaMenorGasto, CajaMenorGastoConcepto, CajaMenorLegalizacion, CajaMenorSoporte, CajaMenorMovimiento, Finca, User } from '../../database/associations.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { cajaMenorCatalogoService } from './cajaMenorCatalogo.service.js';
 import { PERMISSIONS } from '../../constants/permissions.constants.js';
@@ -113,10 +113,43 @@ async function resumenes(cajaIds) {
   return new Map(filas.map((f) => [f.cajaId, { gastado: r2(f.gastado), sinLegalizar: r2(f.sinLegalizar) }]));
 }
 
+// Dos bolsillos: efectivo y cuenta bancaria. Desde `bolsillosDesde` (con su saldo inicial de cada uno):
+//   efectivo = inicial − gastos en efectivo + reembolsos recibidos en efectivo + retiros − consignaciones
+//   banco    = inicial − gastos desde la cuenta + reembolsos consignados − retiros + consignaciones
+// La suma de los dos es el saldo de la caja (fondo − gastos sin reembolsar).
+async function bolsillos(cajas) {
+  const out = new Map();
+  if (!cajas.length) return out;
+  const ids = cajas.map((c) => c.id);
+  const desde = new Map(cajas.map((c) => [c.id, c.bolsillosDesde || new Date(0)]));
+  const [gastos, legs, movs] = await Promise.all([
+    CajaMenorGasto.findAll({ where: { cajaId: { [Op.in]: ids } }, attributes: ['cajaId', 'valor', 'medioPago', 'createdAt'], raw: true }),
+    CajaMenorLegalizacion.findAll({ where: { cajaId: { [Op.in]: ids }, estado: 'REEMBOLSADA' }, attributes: ['cajaId', 'total', 'reembolsoDestino', 'reembolsadoEn'], raw: true }),
+    CajaMenorMovimiento.findAll({ where: { cajaId: { [Op.in]: ids } }, attributes: ['cajaId', 'tipo', 'valor', 'createdAt'], raw: true }),
+  ]);
+  for (const c of cajas) out.set(c.id, { efectivo: Number(c.saldoInicialEfectivo || 0), banco: Number(c.saldoInicialBanco || 0) });
+  const despues = (cajaId, fecha) => fecha && new Date(fecha) > new Date(desde.get(cajaId));
+  for (const g of gastos) if (despues(g.cajaId, g.createdAt)) out.get(g.cajaId)[g.medioPago === 'BANCO' ? 'banco' : 'efectivo'] -= Number(g.valor);
+  for (const l of legs) if (despues(l.cajaId, l.reembolsadoEn)) out.get(l.cajaId)[l.reembolsoDestino === 'BANCO' ? 'banco' : 'efectivo'] += Number(l.total);
+  for (const m of movs) {
+    const b = out.get(m.cajaId);
+    const v = Number(m.valor) * (m.tipo === 'RETIRO' ? 1 : -1);
+    b.efectivo += v;
+    b.banco -= v;
+  }
+  for (const b of out.values()) {
+    b.efectivo = r2(b.efectivo);
+    b.banco = r2(b.banco);
+  }
+  return out;
+}
+const MEDIOS = { EFECTIVO: 'efectivo', BANCO: 'cuenta bancaria' };
+const fmtPesos = (n) => `$${Number(n || 0).toLocaleString('es-CO')}`;
+
 // Correos guardados como texto separado por comas / punto y coma / saltos de línea.
 const listaCorreos = (t) => [...new Set(String(t || '').split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
 
-const cajaDto = (c, res) => {
+const cajaDto = (c, res, bol) => {
   const { gastado = 0, sinLegalizar = 0 } = res || {};
   return {
     uuid: c.uuid,
@@ -132,6 +165,8 @@ const cajaDto = (c, res) => {
     sinLegalizar,
     porReembolsar: r2(gastado - sinLegalizar),
     saldo: r2(Number(c.montoFondo) - gastado),
+    efectivo: bol ? bol.efectivo : null,
+    banco: bol ? bol.banco : null,
   };
 };
 
@@ -147,6 +182,7 @@ const gastoDto = (g) => ({
   valorBruto: r2(g.valorBruto ?? g.valor),
   totalRetenciones: r2(g.totalRetenciones),
   valor: r2(g.valor),
+  medioPago: g.medioPago || 'EFECTIVO',
   retenciones: [...(g.retenciones || [])]
     .sort((a, b) => a.orden - b.orden)
     .map((x) => ({ tipo: x.tipo, descripcion: x.descripcion, porcentaje: x.porcentaje === null ? null : Number(x.porcentaje), valor: r2(x.valor) })),
@@ -169,6 +205,7 @@ const legalizacionDto = (l) => ({
   reembolsadoPor: nombre(l.reembolsadoPor),
   responsable: nombre(l.responsable),
   reembolsadoEn: l.reembolsadoEn,
+  reembolsoDestino: l.reembolsoDestino || null,
   correoEnviadoEn: l.correoEnviadoEn || null,
   createdAt: l.createdAt,
 });
@@ -283,8 +320,8 @@ export const cajaMenorService = {
       ],
       order: [['nombre', 'ASC']],
     });
-    const res = await resumenes(cajas.map((c) => c.id));
-    return cajas.map((c) => cajaDto(c, res.get(c.id)));
+    const [res, bol] = await Promise.all([resumenes(cajas.map((c) => c.id)), bolsillos(cajas)]);
+    return cajas.map((c) => cajaDto(c, res.get(c.id), bol.get(c.id)));
   },
 
   async crear(payload, actorId) {
@@ -299,6 +336,10 @@ export const cajaMenorService = {
       responsableId: responsable.id,
       fincaId: finca?.id ?? null,
       montoFondo: payload.montoFondo,
+      // El fondo se entrega en efectivo; si llega a la cuenta, se registra una consignación.
+      bolsillosDesde: new Date(),
+      saldoInicialEfectivo: payload.montoFondo,
+      saldoInicialBanco: 0,
       estado: payload.estado ?? true,
       consecutivoInicial: payload.consecutivoInicial || 1,
       correosDestino: payload.correosDestino !== undefined ? listaCorreos(payload.correosDestino.join(',')).join(', ') || null : null,
@@ -327,7 +368,11 @@ export const cajaMenorService = {
       if (payload.fincaUuid && !finca) throw ApiError.badRequest('La finca no existe');
       data.fincaId = finca?.id ?? null;
     }
-    if (payload.montoFondo !== undefined) data.montoFondo = payload.montoFondo;
+    if (payload.montoFondo !== undefined) {
+      data.montoFondo = payload.montoFondo;
+      // Aumento o disminución del fondo: se refleja en el efectivo.
+      data.saldoInicialEfectivo = r2(Number(caja.saldoInicialEfectivo || 0) + Number(payload.montoFondo) - Number(caja.montoFondo));
+    }
     if (payload.estado !== undefined) data.estado = payload.estado;
     if (payload.consecutivoInicial !== undefined) data.consecutivoInicial = payload.consecutivoInicial;
     if (payload.correosDestino !== undefined) data.correosDestino = listaCorreos(payload.correosDestino.join(',')).join(', ') || null;
@@ -360,13 +405,13 @@ export const cajaMenorService = {
       ],
       order: [['estado', 'DESC'], ['nombre', 'ASC']],
     });
-    const res = await resumenes(cajas.map((c) => c.id));
-    return { esGestor: esGestor(user), cajas: cajas.map((c) => cajaDto(c, res.get(c.id))) };
+    const [res, bol] = await Promise.all([resumenes(cajas.map((c) => c.id)), bolsillos(cajas)]);
+    return { esGestor: esGestor(user), cajas: cajas.map((c) => cajaDto(c, res.get(c.id), bol.get(c.id))) };
   },
 
   async detalle(uuid, user) {
     const caja = await cajaAccesible(uuid, user);
-    return cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
+    return cajaDto(caja, (await resumenes([caja.id])).get(caja.id), (await bolsillos([caja])).get(caja.id));
   },
 
   async listarGastos(uuid, query, user) {
@@ -392,8 +437,11 @@ export const cajaMenorService = {
     const totalRet = r2(rets.reduce((s, x) => s + x.valor, 0));
     payload = { ...payload, concepto: conc.concepto, valor: r2(conc.valor - totalRet) };
     validarGasto(payload);
+    const medioPago = payload.medioPago === 'BANCO' ? 'BANCO' : 'EFECTIVO';
     const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
     if (Number(payload.valor) > saldo + 0.001) throw ApiError.badRequest(`El gasto supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
+    const disponible = (await bolsillos([caja])).get(caja.id)[medioPago === 'BANCO' ? 'banco' : 'efectivo'];
+    if (Number(payload.valor) > disponible + 0.001) throw ApiError.badRequest(`El gasto supera lo que hay en ${MEDIOS[medioPago]} (${fmtPesos(disponible)})`);
     // Lo nuevo (conceptos, proveedor) entra al catálogo; un NIT ya registrado usa el proveedor del catálogo.
     const prov = await cajaMenorCatalogoService.registrarDeGasto({ conceptos: conc.renglones.map((c) => c.concepto), proveedor: payload.proveedor, nit: payload.nit });
     const gasto = await CajaMenorGasto.create({
@@ -408,6 +456,7 @@ export const cajaMenorService = {
       valorBruto: conc.valor,
       totalRetenciones: totalRet,
       valor: r2(payload.valor),
+      medioPago,
       createdBy: user.id,
     });
     await CajaMenorGastoConcepto.bulkCreate(conc.renglones.map((c) => ({ ...c, gastoId: gasto.id })));
@@ -439,6 +488,15 @@ export const cajaMenorService = {
       const { saldo } = cajaDto(caja, (await resumenes([caja.id])).get(caja.id));
       if (Number(payload.valor) - Number(gasto.valor) > saldo + 0.001) throw ApiError.badRequest(`El nuevo valor supera el saldo disponible de la caja ($${saldo.toLocaleString('es-CO')})`);
     }
+    const medioNuevo = payload.medioPago ? (payload.medioPago === 'BANCO' ? 'BANCO' : 'EFECTIVO') : gasto.medioPago || 'EFECTIVO';
+    if (payload.valor !== undefined || medioNuevo !== gasto.medioPago) {
+      const b = (await bolsillos([caja])).get(caja.id);
+      // Lo que ya descontaba este gasto vuelve a su bolsillo (si se registró después de empezar a llevar los bolsillos).
+      const contado = !caja.bolsillosDesde || new Date(gasto.createdAt) > new Date(caja.bolsillosDesde);
+      const disponible = b[medioNuevo === 'BANCO' ? 'banco' : 'efectivo'] + (contado && (gasto.medioPago || 'EFECTIVO') === medioNuevo ? Number(gasto.valor) : 0);
+      const valorNuevo = payload.valor !== undefined ? Number(payload.valor) : Number(gasto.valor);
+      if (valorNuevo > disponible + 0.001) throw ApiError.badRequest(`El gasto supera lo que hay en ${MEDIOS[medioNuevo]} (${fmtPesos(disponible)})`);
+    }
     const data = { updatedBy: user.id };
     if (conc || payload.proveedor !== undefined || payload.nit !== undefined) {
       const prov = await cajaMenorCatalogoService.registrarDeGasto({
@@ -452,6 +510,7 @@ export const cajaMenorService = {
     if (rets) Object.assign(data, { valorBruto: payload.valorBruto, totalRetenciones: payload.totalRetenciones });
     for (const k of ['fecha', 'concepto', 'proveedor', 'nit', 'numeroFactura', 'observacion']) if (payload[k] !== undefined) data[k] = typeof payload[k] === 'string' ? payload[k].trim() || null : payload[k];
     if (payload.valor !== undefined) data.valor = r2(payload.valor);
+    if (payload.medioPago) data.medioPago = medioNuevo;
     await sequelize.transaction(async (transaction) => {
       await gasto.update(data, { transaction });
       if (conc) {
@@ -495,6 +554,105 @@ export const cajaMenorService = {
     await gastoAccesible(g?.uuid, user);
     const archivo = await descargarArchivoDeDrive(s.idDrive);
     return { ...archivo, nombre: s.nombreOriginal, mime: s.mime };
+  },
+
+  // ---------- Efectivo y cuenta bancaria ----------
+  // Retiro (cuenta → efectivo) o consignación (efectivo → cuenta). No cambia el saldo total; no puede dejar negativo el origen.
+  async crearMovimiento(uuid, payload, archivos, user) {
+    const caja = await cajaAccesible(uuid, user, { soloActiva: true });
+    const tipo = payload.tipo === 'CONSIGNACION' ? 'CONSIGNACION' : 'RETIRO';
+    const valor = r2(payload.valor);
+    if (!(valor > 0)) throw ApiError.badRequest('El valor debe ser mayor que cero');
+    const b = (await bolsillos([caja])).get(caja.id);
+    const origen = tipo === 'RETIRO' ? b.banco : b.efectivo;
+    if (valor > origen + 0.001) throw ApiError.badRequest(`No alcanza: en ${tipo === 'RETIRO' ? 'la cuenta bancaria' : 'efectivo'} hay ${fmtPesos(origen)}`);
+    let soporte = {};
+    if (archivos?.length) {
+      try {
+        const subidos = await cargarSoportesCajaMenor({ cajaNombre: caja.nombre, fecha: payload.fecha }, archivos.slice(0, 1));
+        const a = subidos.archivos[0];
+        if (a) soporte = { soporteIdDrive: a.idDrive, soporteUrl: a.urlDrive, soporteNombre: a.nombreOriginal, soporteMime: a.mime };
+      } catch (err) {
+        throw ApiError.badRequest(`No se pudo subir el comprobante a Google Drive: ${err.message}`);
+      }
+    }
+    const m = await CajaMenorMovimiento.create({ cajaId: caja.id, tipo, valor, fecha: payload.fecha, observacion: payload.observacion?.trim() || null, ...soporte, createdBy: user.id });
+    return { uuid: m.uuid };
+  },
+
+  async eliminarMovimiento(movUuid, user) {
+    const m = await CajaMenorMovimiento.findOne({ where: { uuid: movUuid } });
+    if (!m) throw ApiError.notFound('Movimiento no encontrado');
+    const caja = await CajaMenor.findByPk(m.cajaId);
+    if (!(await puedeOperar(caja, user))) throw ApiError.notFound('Movimiento no encontrado');
+    if (!esGestor(user) && m.createdBy !== user.id) throw ApiError.forbidden('Solo quien lo registró o quien administra las cajas puede quitarlo');
+    // Al quitarlo, el dinero vuelve al bolsillo de origen: el destino no puede quedar negativo.
+    const b = (await bolsillos([caja])).get(caja.id);
+    const destino = m.tipo === 'RETIRO' ? b.efectivo : b.banco;
+    if (Number(m.valor) > destino + 0.001) throw ApiError.badRequest('No se puede quitar: ese dinero ya se gastó o se movió');
+    if (m.soporteIdDrive) await eliminarFotoDeDrive(m.soporteIdDrive).catch(() => {});
+    await m.update({ deletedBy: user.id });
+    await m.destroy();
+  },
+
+  async descargarSoporteMovimiento(movUuid, user) {
+    const m = await CajaMenorMovimiento.findOne({ where: { uuid: movUuid } });
+    if (!m?.soporteIdDrive) throw ApiError.notFound('Comprobante no encontrado');
+    await cajaAccesible((await CajaMenor.findByPk(m.cajaId))?.uuid, user);
+    const archivo = await descargarArchivoDeDrive(m.soporteIdDrive);
+    return { ...archivo, nombre: m.soporteNombre, mime: m.soporteMime };
+  },
+
+  // Trazabilidad: todo lo que entró y salió de cada bolsillo, en orden, con los saldos acumulados (lo más reciente primero).
+  async historial(uuid, user) {
+    const caja = await cajaAccesible(uuid, user);
+    const desde = caja.bolsillosDesde || new Date(0);
+    const despues = (f) => f && new Date(f) > new Date(desde);
+    const [gastos, legs, movs] = await Promise.all([
+      CajaMenorGasto.findAll({ where: { cajaId: caja.id }, include: [{ model: User, as: 'creador', attributes: USUARIO_ATTRS }], order: [['id', 'ASC']] }),
+      CajaMenorLegalizacion.findAll({ where: { cajaId: caja.id, estado: 'REEMBOLSADA' }, include: [{ model: User, as: 'reembolsadoPor', attributes: USUARIO_ATTRS }] }),
+      CajaMenorMovimiento.findAll({ where: { cajaId: caja.id }, include: [{ model: User, as: 'creador', attributes: USUARIO_ATTRS }] }),
+    ]);
+    const ymd = (d) => new Date(new Date(d).getTime() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+    const filas = [];
+    for (const g of gastos) {
+      if (!despues(g.createdAt)) continue;
+      const v = -Number(g.valor);
+      filas.push({ tipo: 'GASTO', uuid: g.uuid, fecha: g.fecha, orden: g.createdAt, descripcion: `${g.concepto}${g.proveedor ? ` · ${g.proveedor}` : ''}`, efectivo: g.medioPago === 'BANCO' ? 0 : v, banco: g.medioPago === 'BANCO' ? v : 0, por: nombre(g.creador) });
+    }
+    for (const l of legs) {
+      if (!despues(l.reembolsadoEn)) continue;
+      const v = Number(l.total);
+      const enBanco = l.reembolsoDestino === 'BANCO';
+      filas.push({ tipo: 'REEMBOLSO', uuid: l.uuid, fecha: ymd(l.reembolsadoEn), orden: l.reembolsadoEn, descripcion: `Reembolso de la legalización N.° ${l.numero}${enBanco ? ' (consignado a la cuenta)' : ' (en efectivo)'}`, efectivo: enBanco ? 0 : v, banco: enBanco ? v : 0, por: nombre(l.reembolsadoPor) });
+    }
+    for (const m of movs) {
+      const v = Number(m.valor);
+      const retiro = m.tipo === 'RETIRO';
+      filas.push({
+        tipo: m.tipo,
+        uuid: m.uuid,
+        fecha: m.fecha,
+        orden: m.createdAt,
+        descripcion: `${retiro ? 'Retiro de la cuenta a efectivo' : 'Consignación del efectivo a la cuenta'}${m.observacion ? ` · ${m.observacion}` : ''}`,
+        efectivo: retiro ? v : -v,
+        banco: retiro ? -v : v,
+        por: nombre(m.creador),
+        soporte: m.soporteIdDrive ? { nombre: m.soporteNombre, url: m.soporteUrl } : null,
+        puedeQuitar: esGestor(user) || m.createdBy === user.id,
+      });
+    }
+    filas.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || new Date(a.orden) - new Date(b.orden));
+    let ef = Number(caja.saldoInicialEfectivo || 0);
+    let bc = Number(caja.saldoInicialBanco || 0);
+    const inicial = { tipo: 'INICIAL', fecha: ymd(desde), descripcion: 'Saldo inicial', efectivo: r2(ef), banco: r2(bc), saldoEfectivo: r2(ef), saldoBanco: r2(bc), saldoTotal: r2(ef + bc) };
+    const salida = filas.map((f) => {
+      ef += f.efectivo;
+      bc += f.banco;
+      const { orden: _orden, ...resto } = f;
+      return { ...resto, efectivo: r2(f.efectivo), banco: r2(f.banco), saldoEfectivo: r2(ef), saldoBanco: r2(bc), saldoTotal: r2(ef + bc) };
+    });
+    return { efectivo: r2(ef), banco: r2(bc), movimientos: [inicial, ...salida].reverse() };
   },
 
   // ---------- Legalizaciones ----------
@@ -601,10 +759,10 @@ export const cajaMenorService = {
     });
   },
 
-  async reembolsar(uuid, user) {
+  async reembolsar(uuid, user, destino = 'BANCO') {
     const { leg } = await this.legalizacionAccesible(uuid, user);
     if (leg.estado !== 'PENDIENTE') throw ApiError.badRequest('La legalización ya fue reembolsada');
-    await leg.update({ estado: 'REEMBOLSADA', reembolsadoPorId: user.id, reembolsadoEn: new Date(), updatedBy: user.id });
+    await leg.update({ estado: 'REEMBOLSADA', reembolsoDestino: destino === 'EFECTIVO' ? 'EFECTIVO' : 'BANCO', reembolsadoPorId: user.id, reembolsadoEn: new Date(), updatedBy: user.id });
     return legalizacionDto(leg);
   },
 

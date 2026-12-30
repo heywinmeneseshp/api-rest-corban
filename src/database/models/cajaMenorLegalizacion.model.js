@@ -20,6 +20,8 @@ CajaMenorLegalizacion.init(
     correoEnviadoEn: { type: DataTypes.DATE, allowNull: true, field: 'correo_enviado_en' },
     correoEnviadoPorId: { type: DataTypes.INTEGER, allowNull: true, field: 'correo_enviado_por_id' },
     reembolsadoEn: { type: DataTypes.DATE, allowNull: true, field: 'reembolsado_en' },
+    // A dónde llegó el reembolso: BANCO (consignado a la cuenta) o EFECTIVO.
+    reembolsoDestino: { type: DataTypes.ENUM('EFECTIVO', 'BANCO'), allowNull: true, field: 'reembolso_destino' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },

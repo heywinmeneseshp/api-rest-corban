@@ -20,6 +20,8 @@ CajaMenorGasto.init(
     valorBruto: { type: DataTypes.DECIMAL(14, 2), allowNull: true, field: 'valor_bruto' },
     totalRetenciones: { type: DataTypes.DECIMAL(14, 2), allowNull: false, defaultValue: 0, field: 'total_retenciones' },
     valor: { type: DataTypes.DECIMAL(14, 2), allowNull: false },
+    // Con qué se pagó: EFECTIVO o BANCO (transferencia / tarjeta desde la cuenta).
+    medioPago: { type: DataTypes.ENUM('EFECTIVO', 'BANCO'), allowNull: false, defaultValue: 'EFECTIVO', field: 'medio_pago' },
     observacion: { type: DataTypes.STRING(500), allowNull: true },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },

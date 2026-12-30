@@ -55,6 +55,7 @@ const gasto = {
     })),
   ),
   valor: Joi.number().positive().precision(2),
+  medioPago: Joi.string().valid('EFECTIVO', 'BANCO'),
   conceptos: Joi.alternatives().try(Joi.string().max(20000), Joi.array().max(50).items(Joi.object({ concepto: Joi.string().trim().max(255).required(), cantidad: Joi.number().positive(), valorUnitario: Joi.number().positive().precision(2), valor: Joi.number().positive().precision(2) }).or('valorUnitario', 'valor'))),
 };
 const filtros = Joi.object({ desde: fechaYmd, hasta: fechaYmd, estado: Joi.string().valid('SIN_LEGALIZAR', 'LEGALIZADO') });
@@ -124,8 +125,20 @@ router.delete('/legalizaciones/:uuid', auth, conUuid(), asyncHandler(async (req,
   await cajaMenorService.anularLegalizacion(req.params.uuid, req.user);
   ApiResponse.send(res, { message: 'Legalización quitada; sus gastos quedan sin legalizar' });
 }));
-router.post('/legalizaciones/:uuid/reembolsar', auth, admin, conUuid(), asyncHandler(async (req, res) => {
-  ApiResponse.send(res, { message: 'Legalización reembolsada', data: await cajaMenorService.reembolsar(req.params.uuid, req.user) });
+router.post('/legalizaciones/:uuid/reembolsar', auth, admin, conUuid(Joi.object({ destino: Joi.string().valid('BANCO', 'EFECTIVO') })), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Legalización reembolsada', data: await cajaMenorService.reembolsar(req.params.uuid, req.user, req.body.destino) });
+}));
+
+// ---------- Efectivo y cuenta bancaria ----------
+router.delete('/movimientos/:uuid', auth, conUuid(), asyncHandler(async (req, res) => {
+  await cajaMenorService.eliminarMovimiento(req.params.uuid, req.user);
+  ApiResponse.send(res, { message: 'Movimiento quitado' });
+}));
+router.get('/movimientos/:uuid/soporte', auth, conUuid(), asyncHandler(async (req, res) => {
+  const { stream, nombre: nom, mime } = await cajaMenorService.descargarSoporteMovimiento(req.params.uuid, req.user);
+  res.setHeader('Content-Type', mime || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(nom || 'comprobante')}"`);
+  stream.pipe(res);
 }));
 // PDF de la legalización con los soportes de cada factura anexos (una página por soporte).
 async function pdfLegalizacion(uuid, user) {
@@ -161,6 +174,14 @@ router.post('/:uuid/gastos', auth, uploadSoportesCajaMenor, asyncHandler(async (
   const { error, value } = Joi.object({ ...gasto, fecha: gasto.fecha.required() }).or('conceptos', 'concepto').validate(req.body, { stripUnknown: true });
   if (error) throw ApiError.badRequest(error.details[0].message);
   ApiResponse.send(res, { statusCode: 201, message: 'Gasto registrado', data: await cajaMenorService.crearGasto(req.params.uuid, value, req.files, req.user) });
+}));
+router.get('/:uuid/movimientos', auth, conUuid(), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Movimientos de la caja', data: await cajaMenorService.historial(req.params.uuid, req.user) });
+}));
+router.post('/:uuid/movimientos', auth, uploadSoportesCajaMenor, asyncHandler(async (req, res) => {
+  const { error, value } = Joi.object({ tipo: Joi.string().valid('RETIRO', 'CONSIGNACION').required(), valor: Joi.number().positive().precision(2).required(), fecha: fechaYmd.required(), observacion: Joi.string().trim().max(255).allow('', null) }).validate(req.body, { stripUnknown: true });
+  if (error) throw ApiError.badRequest(error.details[0].message);
+  ApiResponse.send(res, { statusCode: 201, message: value.tipo === 'RETIRO' ? 'Retiro registrado' : 'Consignación registrada', data: await cajaMenorService.crearMovimiento(req.params.uuid, value, req.files, req.user) });
 }));
 router.get('/:uuid/legalizaciones', auth, conUuid(), asyncHandler(async (req, res) => {
   ApiResponse.send(res, { message: 'Legalizaciones', data: await cajaMenorService.listarLegalizaciones(req.params.uuid, req.user) });

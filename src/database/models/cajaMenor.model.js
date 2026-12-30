@@ -17,6 +17,10 @@ CajaMenor.init(
     consecutivoInicial: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1, field: 'consecutivo_inicial' },
     correosDestino: { type: DataTypes.TEXT, allowNull: true, field: 'correos_destino' },
     estado: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    // Dos bolsillos (efectivo / cuenta bancaria): saldo de cada uno al empezar a llevarlos (`bolsillosDesde`).
+    bolsillosDesde: { type: DataTypes.DATE, allowNull: true, field: 'bolsillos_desde' },
+    saldoInicialEfectivo: { type: DataTypes.DECIMAL(14, 2), allowNull: false, defaultValue: 0, field: 'saldo_inicial_efectivo' },
+    saldoInicialBanco: { type: DataTypes.DECIMAL(14, 2), allowNull: false, defaultValue: 0, field: 'saldo_inicial_banco' },
     createdBy: { type: DataTypes.INTEGER, allowNull: true, field: 'created_by' },
     updatedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'updated_by' },
     deletedBy: { type: DataTypes.INTEGER, allowNull: true, field: 'deleted_by' },
