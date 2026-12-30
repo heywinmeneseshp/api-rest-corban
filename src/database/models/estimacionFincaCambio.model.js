@@ -20,6 +20,8 @@ EstimacionFincaCambio.init(
     solicitadoBy: { type: DataTypes.INTEGER, allowNull: true, field: 'solicitado_by' },
     resueltoBy: { type: DataTypes.INTEGER, allowNull: true, field: 'resuelto_by' },
     resueltoAt: { type: DataTypes.DATE, allowNull: true, field: 'resuelto_at' },
+    // Cuándo se avisó la aprobación/rechazo (null = falta avisar; ver avisarResoluciones en estimacionFinca.service.js).
+    avisoEnviadoAt: { type: DataTypes.DATE, allowNull: true, field: 'aviso_enviado_at' },
     // Enviada después del límite de envío: necesita aprobación. Si es la primera de esa semana de registro, estimacionId es null.
     fueraDePlazo: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'fuera_de_plazo' },
   },

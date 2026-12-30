@@ -228,21 +228,50 @@ async function enviarAvisoEstimacion({ tipo, solicitanteId, filas, detalle = '' 
   await enviarNotificacionEstimacion({ tipo, solicitanteId, filas, detalle });
 }
 
-// Aprobaciones/rechazos seguidos (una por semana) se juntan: se espera a que pase un minuto sin resolver otra del mismo
-// solicitante y se envía un solo correo y una sola notificación con todas las semanas.
+// Aprobaciones/rechazos seguidos (una por semana) se avisan juntos: cuando pasa un minuto sin resolver otra del mismo
+// solicitante, sale un solo correo y una sola notificación con todas las semanas. Lo pendiente de avisar queda en la base
+// (aviso_enviado_at = null), así que si el servidor se reinicia se envía al arrancar o en la siguiente revisión.
 const ESPERA_AGRUPAR_MS = 60 * 1000;
-const avisosEnEspera = new Map();
-function avisarResolucionAgrupada({ tipo, solicitanteId, detalle, fila }) {
-  const clave = `${tipo}|${solicitanteId || ''}|${detalle || ''}`;
-  const actual = avisosEnEspera.get(clave) || { tipo, solicitanteId, detalle, filas: [] };
-  clearTimeout(actual.timer);
-  actual.filas.push(fila);
-  actual.timer = setTimeout(() => {
-    avisosEnEspera.delete(clave);
-    enviarAvisoEstimacion({ tipo: actual.tipo, solicitanteId: actual.solicitanteId, detalle: actual.detalle, filas: actual.filas });
-  }, ESPERA_AGRUPAR_MS);
-  actual.timer.unref?.();
-  avisosEnEspera.set(clave, actual);
+let revisando = false;
+export async function avisarResoluciones() {
+  if (revisando) return;
+  revisando = true;
+  try {
+    const pendientes = await EstimacionFincaCambio.findAll({
+      where: { estado: ['APROBADA', 'RECHAZADA'], avisoEnviadoAt: null },
+      include: [
+        { model: Finca, as: 'finca', attributes: ['nombre'] },
+        { model: Semana, as: 'semana', attributes: ['codigo'] },
+      ],
+      order: [['resueltoAt', 'ASC'], ['id', 'ASC']],
+    });
+    const grupos = new Map();
+    for (const c of pendientes) {
+      const clave = `${c.estado}|${c.solicitadoBy || ''}|${c.estado === 'RECHAZADA' ? String(c.motivoRechazo || '').trim() : ''}`;
+      if (!grupos.has(clave)) grupos.set(clave, []);
+      grupos.get(clave).push(c);
+    }
+    const limite = Date.now() - ESPERA_AGRUPAR_MS;
+    for (const lista of grupos.values()) {
+      // Todavía se están resolviendo semanas de este grupo: se espera a que termine.
+      if (Math.max(...lista.map((c) => new Date(c.resueltoAt || 0).getTime())) > limite) continue;
+      const ids = lista.map((c) => c.id);
+      // Se marca antes de enviar: si el envío falla no se repite en bucle (el error queda en el log).
+      const [marcados] = await EstimacionFincaCambio.update({ avisoEnviadoAt: new Date() }, { where: { id: ids, avisoEnviadoAt: null } });
+      if (!marcados) continue;
+      const c0 = lista[0];
+      await enviarAvisoEstimacion({
+        tipo: c0.estado,
+        solicitanteId: c0.solicitadoBy,
+        detalle: c0.estado === 'RECHAZADA' ? `Motivo: ${String(c0.motivoRechazo || '').trim()}` : '',
+        filas: lista.map((c) => ({ finca: c.finca?.nombre, semana: c.semana?.codigo, anterior: c.cajasAnterior, nueva: c.cajasNueva })),
+      });
+    }
+  } catch (error) {
+    logger.error('No se pudieron avisar las re-estimaciones resueltas', { message: error.message });
+  } finally {
+    revisando = false;
+  }
 }
 
 // Notificación (campana de la web + push a la app finca), además del correo:
@@ -934,12 +963,8 @@ export const estimacionFincaService = {
       }
       await cambio.update({ estado: aprobar ? 'APROBADA' : 'RECHAZADA', motivoRechazo: aprobar ? null : String(motivo).trim(), resueltoBy: actorId, resueltoAt: new Date() }, { transaction });
     });
-    avisarResolucionAgrupada({
-      tipo: aprobar ? 'APROBADA' : 'RECHAZADA',
-      solicitanteId: cambio.solicitadoBy,
-      detalle: aprobar ? '' : `Motivo: ${String(motivo).trim()}`,
-      fila: { finca: cambio.finca?.nombre, semana: cambio.semana?.codigo, anterior: cambio.cajasAnterior, nueva: cambio.cajasNueva },
-    });
+    // El aviso sale agrupado un minuto después de la última resolución (ver avisarResoluciones).
+    setTimeout(avisarResoluciones, ESPERA_AGRUPAR_MS + 2000).unref?.();
     return { uuid: cambio.uuid, estado: cambio.estado };
   },
 

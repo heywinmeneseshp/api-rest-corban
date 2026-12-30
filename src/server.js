@@ -9,6 +9,7 @@ import { iniciarJobOpenMeteo } from './jobs/openMeteo.job.js';
 import { iniciarJobInformeAsistencia } from './jobs/informeAsistencia.job.js';
 import { iniciarJobMantenimientoProgramado } from './jobs/mantenimientoProgramado.job.js';
 import { iniciarJobEstimacionLimite } from './jobs/estimacionLimite.job.js';
+import { iniciarJobAvisoEstimacionResuelta } from './jobs/avisoEstimacionResuelta.job.js';
 import { iniciarJobObjetivosSemana } from './jobs/objetivosSemana.job.js';
 import { iniciarJobRespaldoBaseDatos } from './jobs/respaldoBaseDatos.job.js';
 import { logger } from './utils/logger.js';
@@ -51,6 +52,7 @@ const start = async () => {
     iniciarJobInformeAsistencia();
     iniciarJobMantenimientoProgramado();
     iniciarJobEstimacionLimite();
+    iniciarJobAvisoEstimacionResuelta();
     iniciarJobObjetivosSemana();
     iniciarJobRespaldoBaseDatos();
 
