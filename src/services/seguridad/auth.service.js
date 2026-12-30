@@ -44,7 +44,7 @@ const buildTokenPair = async (user, { impersonatedBy } = {}) => {
   const esAdmin = roleNames.includes(ROLES.ADMINISTRADOR);
   const permisosRol = esAdmin
     ? ALL_PERMISSION_CODES
-    : await roleRepository.findPermissionCodesByRoleIds(roleIds);
+    : await roleRepository.findPermissionCodesForUser(roleIds, user.id);
   // Caja menor: quien tiene una caja activa asignada ve el módulo (solo sus cajas), sin depender de su rol.
   // Caja menor: la ve quien es responsable o usuario autorizado de una caja activa.
   const tieneCajaMenor =
@@ -213,7 +213,7 @@ export const authService = {
     // criterio que buildTokenPair.
     const permissions = esAdmin
       ? ALL_PERMISSION_CODES
-      : await roleRepository.findPermissionCodesByRoleIds(roleIds);
+      : await roleRepository.findPermissionCodesForUser(roleIds, fullUser.id);
     const fincaIdsAsignados = esAdmin ? null : await userRepository.findFincaIdsByUserId(fullUser.id);
     const fincaIds = fincaIdsAsignados === null ? null : await expandirFincaIds(fincaIdsAsignados);
     const almacenIds = esAdmin ? null : await userRepository.findAlmacenIdsByUserId(fullUser.id);

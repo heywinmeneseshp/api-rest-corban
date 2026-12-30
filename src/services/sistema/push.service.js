@@ -42,10 +42,9 @@ export const pushService = {
     const filas = await sequelize.query(
       `SELECT DISTINCT u.id
          FROM users u
-         JOIN usuarios_roles ur ON ur.user_id = u.id
-         JOIN rol_permisos rp ON rp.role_id = ur.role_id
-         JOIN permisos p ON p.id = rp.permiso_id AND p.codigo = :codigo
         WHERE u.deleted_at IS NULL AND u.estado = 1
+          AND (EXISTS (SELECT 1 FROM usuarios_roles ur JOIN rol_permisos rp ON rp.role_id = ur.role_id JOIN permisos p ON p.id = rp.permiso_id AND p.codigo = :codigo WHERE ur.user_id = u.id)
+               OR EXISTS (SELECT 1 FROM usuario_permisos up JOIN permisos p ON p.id = up.permiso_id AND p.codigo = :codigo WHERE up.user_id = u.id))
           ${excluirUserId ? 'AND u.id <> :excluirUserId' : ''}
           ${
             fincaId

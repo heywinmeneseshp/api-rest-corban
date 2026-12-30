@@ -1,4 +1,8 @@
 import { Router } from 'express';
+import Joi from 'joi';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import { ApiResponse } from '../../utils/ApiResponse.js';
+import { usuarioPermisoService } from '../../services/seguridad/usuarioPermiso.service.js';
 import { userController } from '../../controllers/seguridad/user.controller.js';
 import { auth } from '../../middlewares/auth.middleware.js';
 import { permission } from '../../middlewares/permission.middleware.js';
@@ -147,6 +151,14 @@ router.delete(
  *     responses:
  *       200: { description: OK }
  */
+// Permisos adicionales del usuario (se suman a los de sus roles). Los edita quien puede asignar permisos a los roles.
+const permisosUsuarioSchema = Joi.object({ body: Joi.object({ permisoUuids: Joi.array().max(500).items(Joi.string().guid()).required() }), params: Joi.object({ uuid: Joi.string().guid().required() }), query: Joi.object({}) });
+router.get('/:uuid/permisos', auth, permission(PERMISSIONS.ROLES_VER), validate(getUserSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Permisos del usuario', data: await usuarioPermisoService.listar(req.params.uuid) });
+}));
+router.put('/:uuid/permisos', auth, permission(PERMISSIONS.ROLES_ASIGNAR_PERMISO), validate(permisosUsuarioSchema), asyncHandler(async (req, res) => {
+  ApiResponse.send(res, { message: 'Permisos adicionales guardados', data: await usuarioPermisoService.guardar(req.params.uuid, req.body.permisoUuids, req.user.id) });
+}));
 router.post('/:uuid/impersonate', auth, requireAdmin, validate(getUserSchema), userController.impersonate);
 
 /**

@@ -1,4 +1,5 @@
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
+import { sequelize } from '../../database/connection.js';
 import { Role, Permiso } from '../../database/associations.js';
 import { RolPermiso } from '../../database/models/pivotModels.js';
 
@@ -72,6 +73,19 @@ export const roleRepository = {
     const codes = roles.flatMap((role) => role.permisos.map((p) => p.codigo));
     return [...new Set(codes)];
   },
+
+  // Permisos de los roles + permisos adicionales del usuario (estos se suman, no quitan).
+  async findPermissionCodesForUser(roleIds, userId) {
+    const deRoles = await this.findPermissionCodesByRoleIds(roleIds);
+    if (!userId) return deRoles;
+    const filas = await sequelize.query('SELECT p.codigo FROM usuario_permisos up JOIN permisos p ON p.id = up.permiso_id WHERE up.user_id = :userId', {
+      replacements: { userId },
+      type: QueryTypes.SELECT,
+    });
+    return [...new Set([...deRoles, ...filas.map((f) => f.codigo)])];
+  },
+
+
 
 };
 
